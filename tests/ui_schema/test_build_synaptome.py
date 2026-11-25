@@ -186,3 +186,13 @@ def test_synapse_group_shows_morphology_locations_before_synaptic_model():
     schema = MEModelSynapticModelPlacementScanConfig.model_json_schema()
     properties = list(schema["$defs"]["SynapticModelPlacer"]["properties"])
     assert properties.index("placement_strategy") < properties.index("synaptic_model")
+
+
+def test_synapse_group_description_is_the_exact_single_line_text():
+    expected = (
+        "Each group places synapses at the selected morphology locations using the chosen "
+        "synaptic model. Location blocks and synaptic models can be reused across groups."
+    )
+    schema = MEModelSynapticModelPlacementScanConfig.model_json_schema()
+    assert schema["properties"]["synapse_groups"]["description"] == expected
+    assert SynapticModelPlacer.model_json_schema()["description"] == expected

@@ -162,9 +162,8 @@ class MEModelSynapticModelPlacementScanConfig(InfoScanConfig):
         default_factory=dict,
         title="Synapse groups",
         description=(
-            "Assign a synaptic model to a set of morphology locations. Each group places one "
-            "synapse at every location of the chosen block. Needs at least one morphology "
-            "locations block and one synaptic model, and each can be reused by several groups."
+            "Each group places synapses at the selected morphology locations using the chosen "
+            "synaptic model. Location blocks and synaptic models can be reused across groups."
         ),
         json_schema_extra={
             SchemaKey.UI_ELEMENT: UIElement.BLOCK_DICTIONARY,

@@ -26,11 +26,7 @@ class BlockGroup(StrEnum):
 
 
 class SynapticModelPlacer(Block):
-    """Assign a synaptic model to a set of morphology locations.
-
-    One synapse is placed at each location, with the model's physiology. A block and a
-    model can be reused by several groups.
-    """
+    """Each group places synapses at the selected morphology locations using the chosen synaptic model. Location blocks and synaptic models can be reused across groups."""  # ruff: ignore[line-too-long]
 
     title: ClassVar[str] = "Synapse group"
 
