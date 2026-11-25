@@ -202,3 +202,9 @@ def test_synapse_group_field_titles_are_action_oriented():
     properties = SynapticModelPlacer.model_json_schema()["properties"]
     assert properties["placement_strategy"]["title"] == "Place synapses at"
     assert properties["synaptic_model"]["title"] == "Using synaptic model"
+
+
+def test_distribution_reference_default_label_is_use_model_default():
+    schema = MEModelSynapticModelPlacementScanConfig.model_json_schema()
+    labels = schema["default_block_reference_labels"]
+    assert labels["AllDistributionsReference"] == "Use model default"

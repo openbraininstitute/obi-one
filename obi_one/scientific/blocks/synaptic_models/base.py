@@ -14,6 +14,7 @@ from obi_one.scientific.blocks.distributions.defaults import (
     DistributionDefault,
     resolve_distribution,
 )
+from obi_one.scientific.blocks.synaptic_models.default_text import describe_default_for_tooltip
 from obi_one.scientific.blocks.synaptic_models.domains import (
     ParameterDomain,
     clip_parameter_samples,
@@ -158,8 +159,13 @@ class SynapticModelBase(Block):
         super().__pydantic_init_subclass__(**kwargs)
         if not cls._parameter_defaults:
             return
-        for tag, (field_name, _default) in cls._parameter_defaults.items():
+        for tag, (field_name, default) in cls._parameter_defaults.items():
             field = cls.model_fields[field_name]
+            units = (field.json_schema_extra or {}).get(SchemaKey.UNITS)
+            # A new description string on this subclass's own FieldInfo: the parent's text is
+            # shared by every subclass, and each subclass has its own default.
+            default_text = describe_default_for_tooltip(default.create(), units)
+            field.description = f"{field.description}\n\n{default_text}"
             field.json_schema_extra = {
                 **(field.json_schema_extra or {}),
                 SchemaKey.REFERENCE_TAG: tag,

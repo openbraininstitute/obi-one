@@ -52,9 +52,7 @@ class MEModelSynapticModelPlacementScanConfig(InfoScanConfig):
         ],
         SchemaKey.DEFAULT_BLOCK_REFERENCE_LABELS: {
             SynapticModelReference.__name__: "Select a synaptic model",
-            AllDistributionsReference.__name__: (
-                "Default: Built-in distribution (see field description)"
-            ),
+            AllDistributionsReference.__name__: "Use model default",
             MorphologyLocationsReference.__name__: "Select morphology locations",
         },
         SchemaKey.PROPERTY_ENDPOINTS: {
