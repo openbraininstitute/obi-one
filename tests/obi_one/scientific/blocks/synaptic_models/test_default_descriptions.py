@@ -112,3 +112,29 @@ def test_schema_publishes_the_default_line():
         properties = model.model_json_schema()["properties"]
         for field_name, _default in model._parameter_defaults.values():
             assert properties[field_name]["description"].endswith(_default_line(model, field_name))
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        (ExcitatoryTsodyksMarkramSynapticModel, "Controls the NMDA component relative to AMPA."),
+        (
+            InhibitoryTsodyksMarkramSynapticModel,
+            (
+                "Controls the GABA-B component relative to GABA-A. A value of 0 disables the "
+                "GABA-B component, leaving GABA-A active."
+            ),
+        ),
+    ],
+)
+def test_conductance_scale_factor_description_is_per_class(model, expected):
+    description = model.model_fields["conductance_scale_factor_distribution"].description
+    assert description.startswith(expected)
+    assert "multiplies the synaptic conductance" not in description
+    _text, default_line = description.split("\n\n")
+    assert default_line == _default_line(model, "conductance_scale_factor_distribution")
+    assert default_line.startswith("Model default: fixed value ")
+    schema_description = model.model_json_schema()["properties"][
+        "conductance_scale_factor_distribution"
+    ]["description"]
+    assert schema_description == description

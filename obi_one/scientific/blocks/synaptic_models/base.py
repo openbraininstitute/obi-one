@@ -134,6 +134,10 @@ class SynapticModelBase(Block):
     # holds a factory and would not serialize.
     _parameter_defaults: ClassVar[dict[ReferenceTag, tuple[str, DistributionDefault]]] = {}
 
+    # Per-class replacement for a field's shared description, keyed by field name, for fields
+    # whose meaning differs between models. The "Model default: ..." line is appended after it.
+    _field_descriptions: ClassVar[dict[str, str]] = {}
+
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs) -> None:  # ruff: ignore[bad-dunder-method-name]
         """Stamp each field this model declares a default for with the tag that names it.
@@ -165,7 +169,8 @@ class SynapticModelBase(Block):
             # A new description string on this subclass's own FieldInfo: the parent's text is
             # shared by every subclass, and each subclass has its own default.
             default_text = describe_default_for_tooltip(default.create(), units)
-            field.description = f"{field.description}\n\n{default_text}"
+            description = cls._field_descriptions.get(field_name, field.description)
+            field.description = f"{description}\n\n{default_text}"
             field.json_schema_extra = {
                 **(field.json_schema_extra or {}),
                 SchemaKey.REFERENCE_TAG: tag,
