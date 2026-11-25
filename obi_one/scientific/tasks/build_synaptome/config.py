@@ -46,8 +46,9 @@ class MEModelSynapticModelPlacementScanConfig(InfoScanConfig):
         SchemaKey.GROUP_ORDER: [
             BlockGroup.INFO,
             BlockGroup.POSTSYNAPTIC_NEURON,
-            BlockGroup.SYNAPTIC_PHYSIOLOGY,
             BlockGroup.SYNAPSE_PLACEMENT,
+            BlockGroup.SYNAPTIC_PHYSIOLOGY,
+            BlockGroup.SYNAPTOME_ASSEMBLY,
         ],
         SchemaKey.DEFAULT_BLOCK_REFERENCE_LABELS: {
             SynapticModelReference.__name__: "Select a synaptic model",
@@ -161,17 +162,16 @@ class MEModelSynapticModelPlacementScanConfig(InfoScanConfig):
         default_factory=dict,
         title="Synapse groups",
         description=(
-            "Combines morphology locations with a synaptic model: each group places one "
-            "synapse at every location of the chosen morphology locations block, using the "
-            "chosen synaptic model. Needs at least one morphology locations block and one "
-            "synaptic model."
+            "Assign a synaptic model to a set of morphology locations. Each group places one "
+            "synapse at every location of the chosen block. Needs at least one morphology "
+            "locations block and one synaptic model, and each can be reused by several groups."
         ),
         json_schema_extra={
             SchemaKey.UI_ELEMENT: UIElement.BLOCK_DICTIONARY,
             SchemaKey.REFERENCE_TYPES: [],
             SchemaKey.SINGULAR_NAME: "Synapse Group",
-            SchemaKey.GROUP: BlockGroup.SYNAPSE_PLACEMENT,
-            SchemaKey.GROUP_ORDER: 1,
+            SchemaKey.GROUP: BlockGroup.SYNAPTOME_ASSEMBLY,
+            SchemaKey.GROUP_ORDER: 0,
         },
     )
 

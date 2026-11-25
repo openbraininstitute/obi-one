@@ -20,30 +20,20 @@ class BlockGroup(StrEnum):
 
     INFO = "Info"
     POSTSYNAPTIC_NEURON = "Postsynaptic neuron"
-    SYNAPTIC_PHYSIOLOGY = "Synaptic physiology"
     SYNAPSE_PLACEMENT = "Synapse placement"
+    SYNAPTIC_PHYSIOLOGY = "Synaptic physiology"
+    SYNAPTOME_ASSEMBLY = "Synaptome assembly"
 
 
 class SynapticModelPlacer(Block):
-    """Combines morphology locations with a synaptic model.
+    """Assign a synaptic model to a set of morphology locations.
 
-    One synapse is placed at each location, with the model's physiology.
+    One synapse is placed at each location, with the model's physiology. A block and a
+    model can be reused by several groups.
     """
 
     title: ClassVar[str] = "Synapse group"
 
-    synaptic_model: SynapticModelReference = Field(
-        title="Synaptic model",
-        description=(
-            "Synaptic model that sets the physiology of every synapse in this group (for "
-            "example conductance, delay and short-term plasticity). Defined in the Synaptic "
-            "models block above."
-        ),
-        json_schema_extra={
-            SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
-            SchemaKey.REFERENCE_TYPES: [SynapticModelReference.__name__],
-        },
-    )
     placement_strategy: MorphologyLocationsReference = Field(
         title="Morphology locations",
         description=(
@@ -57,6 +47,18 @@ class SynapticModelPlacer(Block):
         json_schema_extra={
             SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
             SchemaKey.REFERENCE_TYPES: [MorphologyLocationsReference.__name__],
+        },
+    )
+    synaptic_model: SynapticModelReference = Field(
+        title="Synaptic model",
+        description=(
+            "Synaptic model that sets the physiology of every synapse in this group (for "
+            "example conductance, delay and short-term plasticity). Defined in the Synaptic "
+            "models block."
+        ),
+        json_schema_extra={
+            SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
+            SchemaKey.REFERENCE_TYPES: [SynapticModelReference.__name__],
         },
     )
 

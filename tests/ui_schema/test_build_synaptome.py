@@ -156,3 +156,33 @@ def test_the_form_group_is_named_for_the_postsynaptic_neuron():
     assert "Postsynaptic neuron" in schema["group_order"]
     assert "ME-model" not in schema["group_order"]
     assert schema["properties"]["initialize"]["group"] == "Postsynaptic neuron"
+
+
+def test_build_synaptome_group_and_block_order():
+    schema = MEModelSynapticModelPlacementScanConfig.model_json_schema()
+    assert schema["group_order"] == [
+        "Info",
+        "Postsynaptic neuron",
+        "Synapse placement",
+        "Synaptic physiology",
+        "Synaptome assembly",
+    ]
+    expected = {
+        "info": ("Info", 0),
+        "initialize": ("Postsynaptic neuron", 0),
+        "morphology_locations": ("Synapse placement", 0),
+        "synaptic_models": ("Synaptic physiology", 0),
+        "distributions": ("Synaptic physiology", 1),
+        "synapse_groups": ("Synaptome assembly", 0),
+    }
+    actual = {
+        name: (schema["properties"][name]["group"], schema["properties"][name]["group_order"])
+        for name in expected
+    }
+    assert actual == expected
+
+
+def test_synapse_group_shows_morphology_locations_before_synaptic_model():
+    schema = MEModelSynapticModelPlacementScanConfig.model_json_schema()
+    properties = list(schema["$defs"]["SynapticModelPlacer"]["properties"])
+    assert properties.index("placement_strategy") < properties.index("synaptic_model")
