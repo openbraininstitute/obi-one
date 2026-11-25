@@ -26,12 +26,12 @@ class BlockGroup(StrEnum):
 
 
 class SynapticModelPlacer(Block):
-    """Each group places synapses at the selected morphology locations using the chosen synaptic model. Location blocks and synaptic models can be reused across groups."""  # ruff: ignore[line-too-long]
+    """Choose where to place synapses and which synaptic model to use. Locations and models can be reused across groups."""  # ruff: ignore[line-too-long]
 
     title: ClassVar[str] = "Synapse group"
 
     placement_strategy: MorphologyLocationsReference = Field(
-        title="Morphology locations",
+        title="Place synapses at",
         description=(
             "Morphology locations block that decides where this group's synapses go. One "
             "synapse is placed at each location, so the number of synapses equals the block's "
@@ -46,7 +46,7 @@ class SynapticModelPlacer(Block):
         },
     )
     synaptic_model: SynapticModelReference = Field(
-        title="Synaptic model",
+        title="Using synaptic model",
         description=(
             "Synaptic model that sets the physiology of every synapse in this group (for "
             "example conductance, delay and short-term plasticity). Defined in the Synaptic "
