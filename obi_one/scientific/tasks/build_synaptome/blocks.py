@@ -38,7 +38,7 @@ class SynapticModelPlacer(Block):
         },
     )
     placement_strategy: MorphologyLocationsReference = Field(
-        title="Placement strategy",
+        title="Morphology locations",
         description=(
             "Existing morphology-location block used to place this group's incoming synapses. "
             "The number of locations corresponds to the number of synapses. Each location group "
