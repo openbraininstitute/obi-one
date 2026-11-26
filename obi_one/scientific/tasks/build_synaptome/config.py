@@ -46,9 +46,9 @@ class MEModelSynapticModelPlacementScanConfig(InfoScanConfig):
         SchemaKey.GROUP_ORDER: [
             BlockGroup.INFO,
             BlockGroup.POSTSYNAPTIC_NEURON,
+            BlockGroup.SYNAPTOME_ASSEMBLY,
             BlockGroup.SYNAPSE_PLACEMENT,
             BlockGroup.SYNAPTIC_PHYSIOLOGY,
-            BlockGroup.SYNAPTOME_ASSEMBLY,
         ],
         SchemaKey.DEFAULT_BLOCK_REFERENCE_LABELS: {
             SynapticModelReference.__name__: "Select a synaptic model",

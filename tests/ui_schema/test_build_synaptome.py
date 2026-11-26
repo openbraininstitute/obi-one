@@ -163,9 +163,9 @@ def test_build_synaptome_group_and_block_order():
     assert schema["group_order"] == [
         "Info",
         "Postsynaptic neuron",
+        "Synaptome assembly",
         "Synapse placement",
         "Synaptic physiology",
-        "Synaptome assembly",
     ]
     expected = {
         "info": ("Info", 0),

@@ -20,9 +20,9 @@ class BlockGroup(StrEnum):
 
     INFO = "Info"
     POSTSYNAPTIC_NEURON = "Postsynaptic neuron"
+    SYNAPTOME_ASSEMBLY = "Synaptome assembly"
     SYNAPSE_PLACEMENT = "Synapse placement"
     SYNAPTIC_PHYSIOLOGY = "Synaptic physiology"
-    SYNAPTOME_ASSEMBLY = "Synaptome assembly"
 
 
 class SynapticModelPlacer(Block):
