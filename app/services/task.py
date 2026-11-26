@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from http import HTTPStatus
 from uuid import UUID
 
@@ -385,8 +386,9 @@ def handle_task_failure_callback(
             status=ActivityStatus.error,
         )
 
-    if task_definition.task_type == TaskType.em_cell_mesh_conversion:
-        _settle_failed_mesh_conversion(db_client=db_client, activity=activity)
+    on_failure = FAILURE_HANDLERS.get(task_definition.task_type)
+    if on_failure:
+        on_failure(db_client=db_client, activity=activity)
 
 
 def _settle_failed_mesh_conversion(
@@ -400,6 +402,12 @@ def _settle_failed_mesh_conversion(
     for entity in activity.used or []:
         if entity.type == EntityType.em_cell_mesh:
             settle_failed_conversion(db_client, entity.id)
+
+
+# Cleanup a task type needs when its job fails, after the activity is marked as error.
+FAILURE_HANDLERS: dict[TaskType, Callable[..., None]] = {
+    TaskType.em_cell_mesh_conversion: _settle_failed_mesh_conversion,
+}
 
 
 def estimate_task_resources(

@@ -12,6 +12,7 @@ from obi_one.db_sdk.em_cell_mesh import (
     delete_unfinished_glb_assets,
     download_obj,
     glb_assets,
+    has_earlier_unfinished_conversion,
     obj_assets,
     set_lifecycle_status,
     settle_failed_conversion,
@@ -33,7 +34,8 @@ class EMCellMeshConversionTask(Task):
 
     On any failure the OBJ is deleted and the mesh disqualified. A mesh that already has a GLB
     is only cleaned up and activated, so a repeated run does not convert again. A mesh that is
-    not draft is refused and left as it is.
+    not draft is refused and left as it is. A job whose mesh has an earlier unfinished
+    conversion leaves the mesh to that one.
     """
 
     config: EMCellMeshConversionSingleConfig
@@ -43,9 +45,14 @@ class EMCellMeshConversionTask(Task):
         *,
         db_client: Client,
         entity_cache: bool = False,  # ruff: ignore[unused-method-argument]
-        execution_activity_id: str | None = None,  # ruff: ignore[unused-method-argument]
+        execution_activity_id: str | None = None,
     ) -> None:
         mesh_id = self.config.em_cell_mesh_id
+        if execution_activity_id and has_earlier_unfinished_conversion(
+            db_client, mesh_id, UUID(execution_activity_id)
+        ):
+            L.warning(f"An earlier conversion of EM cell mesh {mesh_id} is unfinished; leaving it")
+            return
         try:
             self._convert(db_client=db_client, mesh_id=mesh_id)
         except Exception:

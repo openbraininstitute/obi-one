@@ -7,6 +7,7 @@ never changed.
 
 import logging
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -30,6 +31,8 @@ from obi_one.scientific.tasks.em_cell_mesh_conversion.config import (
 )
 
 L = logging.getLogger(__name__)
+
+OBJ_MAX_BYTES = 6 * 1024**3
 
 UNFINISHED_ACTIVITY_STATUSES = {
     ActivityStatus.created,
@@ -84,8 +87,7 @@ def set_lifecycle_status(db_client: Client, mesh_id: UUID, status: EntityLifecyc
     L.info(f"EM cell mesh {mesh_id} is now {status}")
 
 
-def has_unfinished_conversion(db_client: Client, mesh_id: UUID) -> bool:
-    """Whether a conversion activity that uses the mesh is still created, pending or running."""
+def _unfinished_conversions(db_client: Client, mesh_id: UUID) -> list[TaskActivity]:
     conversions = db_client.search_entity(
         entity_type=TaskActivity,
         query={
@@ -93,7 +95,28 @@ def has_unfinished_conversion(db_client: Client, mesh_id: UUID) -> bool:
             "task_activity_type": TaskActivityType.em_cell_mesh_conversion__execution,
         },
     )
-    return any(activity.status in UNFINISHED_ACTIVITY_STATUSES for activity in conversions)
+    return [activity for activity in conversions if activity.status in UNFINISHED_ACTIVITY_STATUSES]
+
+
+def has_unfinished_conversion(db_client: Client, mesh_id: UUID) -> bool:
+    """Whether a conversion activity that uses the mesh is still created, pending or running."""
+    return bool(_unfinished_conversions(db_client, mesh_id))
+
+
+def _creation_order(activity: TaskActivity) -> tuple[datetime, str]:
+    return activity.creation_date, str(activity.id)
+
+
+def has_earlier_unfinished_conversion(db_client: Client, mesh_id: UUID, activity_id: UUID) -> bool:
+    """Whether a conversion of the mesh created before ``activity_id`` is still unfinished.
+
+    Of two jobs launched for the same mesh, only the one with the earliest activity converts.
+    """
+    unfinished = _unfinished_conversions(db_client, mesh_id)
+    own = next((activity for activity in unfinished if activity.id == activity_id), None)
+    if own is None:
+        return False
+    return any(_creation_order(activity) < _creation_order(own) for activity in unfinished)
 
 
 def register_conversion_config(db_client: Client, mesh: EMCellMesh) -> TaskConfig:

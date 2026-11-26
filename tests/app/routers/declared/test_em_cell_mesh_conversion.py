@@ -24,9 +24,13 @@ TARGET_MODULE = "app.endpoints.em_cell_mesh_conversion"
 DB_SDK_MODULE = "obi_one.db_sdk.db_sdk"
 
 
-def make_asset(content_type, status=AssetStatus.created):
+def make_asset(content_type, status=AssetStatus.created, size=123):
     return SimpleNamespace(
-        id=uuid4(), label=AssetLabel.cell_surface_mesh, content_type=content_type, status=status
+        id=uuid4(),
+        label=AssetLabel.cell_surface_mesh,
+        content_type=content_type,
+        status=status,
+        size=size,
     )
 
 
@@ -122,6 +126,26 @@ def test_convert_refuses_a_mesh_that_is_not_ready(api, mesh, register_config, ch
     assert response.status_code == HTTPStatus.CONFLICT
     assert match in response.json()["message"]
     register_config.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("size", "status"),
+    [(6 * 1024**3, HTTPStatus.OK), (6 * 1024**3 + 1, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)],
+)
+def test_convert_refuses_an_obj_over_6_gib(api, mesh, register_config, size, status):
+    mesh.assets = [make_asset(ContentType.application_obj, size=size)]
+    launch_info = TaskLaunchInfo(
+        task_type=TaskType.em_cell_mesh_conversion,
+        config_id=uuid4(),
+        activity_id=uuid4(),
+        job_id=uuid4(),
+    )
+
+    with patch(f"{TARGET_MODULE}.task_service.submit_task_job", return_value=launch_info):
+        response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")
+
+    assert response.status_code == status
+    assert register_config.called is (status == HTTPStatus.OK)
 
 
 def test_convert_refuses_a_second_conversion(api, mesh, db_client, register_config):

@@ -37,7 +37,10 @@ The endpoint returns a 409 when the mesh:
 - does not have exactly one fully uploaded OBJ surface mesh, or
 - has a conversion that is created, pending or running.
 
-Two calls at the same time can still both launch a job.
+It returns a 413 when the OBJ is larger than 6 GiB, the most the job's memory holds.
+
+Two calls at the same time can still both launch a job. Only the job whose activity was created
+first converts; the other ends without changing the mesh.
 
 ## OBJ requirements
 

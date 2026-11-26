@@ -18,6 +18,7 @@ from app.schemas.task import TaskLaunchInfo, TaskLaunchSubmit
 from app.services import task as task_service
 from app.types import TaskType
 from obi_one.db_sdk.em_cell_mesh import (
+    OBJ_MAX_BYTES,
     glb_assets,
     has_unfinished_conversion,
     obj_assets,
@@ -32,11 +33,11 @@ router = APIRouter(
 )
 
 
-def _refuse(message: str) -> ApiError:
+def _refuse(message: str, status: HTTPStatus = HTTPStatus.CONFLICT) -> ApiError:
     return ApiError(
         message=message,
         error_code=ApiErrorCode.INVALID_REQUEST,
-        http_status_code=HTTPStatus.CONFLICT,
+        http_status_code=status,
     )
 
 
@@ -51,6 +52,9 @@ def _check_convertible(db_client: entitysdk.Client, mesh: models.EMCellMesh) -> 
     if len(objs) != 1 or objs[0].status != AssetStatus.created:
         msg = "The mesh needs exactly one fully uploaded OBJ surface mesh."
         raise _refuse(msg)
+    if objs[0].size > OBJ_MAX_BYTES:
+        msg = f"The OBJ is larger than {OBJ_MAX_BYTES // 1024**3} GiB."
+        raise _refuse(msg, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
     if has_unfinished_conversion(db_client, mesh.id):
         msg = "A conversion of this mesh is already pending or running."
         raise _refuse(msg)
@@ -77,7 +81,7 @@ def _settle_unless_submitted(db_client: entitysdk.Client, mesh_id: UUID) -> None
     description=(
         "Launches a free task that converts the mesh's OBJ to a Draco GLB, deletes the OBJ and"
         " sets the mesh to active. On failure the OBJ is deleted and the mesh disqualified."
-        " Call it once per mesh: two calls at the same time can both launch a job."
+        " Two calls at the same time can both launch a job; only the earlier one converts."
     ),
 )
 def convert_em_cell_mesh_endpoint(
