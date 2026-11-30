@@ -7,12 +7,12 @@ from uuid import UUID
 import entitysdk.client
 import numpy as np
 from entitysdk.models import ElectricalCellRecording
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
-from app.errors import ApiErrorCode
+from app.errors import ApiErrorCode, file_system_http_error
 from app.logger import L
 
 # --------------------------------------------
@@ -161,7 +161,6 @@ def _make_json_compatible(value: Any) -> Any:
 
 def validate_nwb_file(
     file: Annotated[UploadFile, File(description="NWB file to upload (.nwb)")],
-    background_tasks: BackgroundTasks,
 ) -> NWBValidationResponse:
     """Validates an uploaded .nwb file using registered readers."""
     _validate_nwb_upload(file)
@@ -177,9 +176,6 @@ def validate_nwb_file(
 
         # Validate the file synchronously
         validate_all_nwb_readers(temp_file_path)
-
-        # Schedule cleanup as a background task
-        background_tasks.add_task(_cleanup_temp_file, temp_file_path)
 
         return NWBValidationResponse(
             status="success",
@@ -200,9 +196,6 @@ def validate_nwb_file(
 
     except RuntimeError as e:
         L.error(f"NWB validation failed: {e!s}")
-        # Clean up immediately on error - calling helper
-        _cleanup_temp_file(temp_file_path)
-
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
             detail={
@@ -212,13 +205,9 @@ def validate_nwb_file(
         ) from e
     except OSError as e:
         L.error(f"File system error during NWB validation: {e!s}")
-        # Clean up immediately on error - calling helper
+        raise file_system_http_error(e) from e
+    finally:
         _cleanup_temp_file(temp_file_path)
-
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail={"code": "INTERNAL_ERROR", "detail": f"Internal Server Error: {e!s}"},
-        ) from e
 
 
 def inspect_electrophysiologyrecording(

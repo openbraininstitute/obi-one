@@ -1,5 +1,6 @@
 """Integration tests for the MESH validation endpoint."""
 
+import errno
 import logging
 from http import HTTPStatus
 from io import BytesIO
@@ -165,9 +166,49 @@ def test_validate_mesh_file_os_error(client, valid_mesh_upload, extension):
 
 
 @pytest.mark.parametrize("extension", VALID_EXTENSIONS)
-def test_validate_mesh_file_background_cleanup_scheduled(
-    client, valid_mesh_upload, tmp_path, extension
-):
+def test_validate_mesh_file_disk_full(client, valid_mesh_upload, extension):
+    with patch(
+        "app.endpoints.mesh_validation._save_upload_to_tempfile",
+        side_effect=OSError(errno.ENOSPC, "No space left on device"),
+    ):
+        response = client.post(ROUTE, files=valid_mesh_upload(extension))
+
+    assert response.status_code == HTTPStatus.INSUFFICIENT_STORAGE
+    assert get_error_code(response.json()) == ApiErrorCode.INTERNAL_ERROR
+    assert "no space left" in get_error_detail(response.json()).lower()
+
+
+def test_validate_mesh_file_empty_removes_temp_file(client, empty_mesh_upload, tmp_path):
+    saved_path = tmp_path / "empty.obj"
+    saved_path.write_bytes(b"")
+
+    with patch(
+        "app.endpoints.mesh_validation._save_upload_to_tempfile", return_value=str(saved_path)
+    ):
+        response = client.post(ROUTE, files=empty_mesh_upload(".obj"))
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert not saved_path.exists()
+
+
+def test_validate_mesh_file_unexpected_error_removes_temp_file(client, valid_mesh_upload, tmp_path):
+    saved_path = tmp_path / "crash.glb"
+    saved_path.write_bytes(b"mesh-data")
+
+    with (
+        patch(
+            "app.endpoints.mesh_validation._save_upload_to_tempfile", return_value=str(saved_path)
+        ),
+        patch("app.endpoints.mesh_validation.validate_mesh_reader", side_effect=MemoryError),
+        pytest.raises(MemoryError),
+    ):
+        client.post(ROUTE, files=valid_mesh_upload(".glb"))
+
+    assert not saved_path.exists()
+
+
+@pytest.mark.parametrize("extension", VALID_EXTENSIONS)
+def test_validate_mesh_file_cleanup_after_success(client, valid_mesh_upload, tmp_path, extension):
     saved_path = tmp_path / f"test_cleanup{extension}"
     saved_path.write_bytes(b"mesh-data")
 

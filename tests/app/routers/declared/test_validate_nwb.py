@@ -1,5 +1,6 @@
 """Integration tests for the NWB validation endpoint."""
 
+import errno
 import json
 import uuid
 from http import HTTPStatus
@@ -280,6 +281,40 @@ def test_validate_nwb_file_os_error(client: TestClient, valid_nwb_upload: dict):
 
     assert get_error_code(response_json) == "INTERNAL_ERROR"
     assert os_error_message in get_error_detail(response_json)
+
+
+def test_validate_nwb_file_disk_full(client: TestClient, valid_nwb_upload: dict):
+    with patch(
+        "app.endpoints.validate_electrophysiology_protocol_nwb._save_upload_to_tempfile",
+        side_effect=OSError(errno.ENOSPC, "No space left on device"),
+    ):
+        response = client.post(ROUTE, files=valid_nwb_upload)
+
+    assert response.status_code == HTTPStatus.INSUFFICIENT_STORAGE
+    assert get_error_code(response.json()) == ApiErrorCode.INTERNAL_ERROR
+    assert "no space left" in get_error_detail(response.json()).lower()
+
+
+def test_validate_nwb_file_unexpected_error_removes_temp_file(
+    client: TestClient, valid_nwb_upload: dict, tmp_path: Path
+):
+    saved_path = tmp_path / "crash.nwb"
+    saved_path.write_bytes(b"mock-nwb-data")
+
+    with (
+        patch(
+            "app.endpoints.validate_electrophysiology_protocol_nwb._save_upload_to_tempfile",
+            return_value=str(saved_path),
+        ),
+        patch(
+            "app.endpoints.validate_electrophysiology_protocol_nwb.validate_all_nwb_readers",
+            side_effect=ValueError("unreadable"),
+        ),
+        pytest.raises(ValueError, match="unreadable"),
+    ):
+        client.post(ROUTE, files=valid_nwb_upload)
+
+    assert not saved_path.exists()
 
 
 # -----------------------------------------------------------------

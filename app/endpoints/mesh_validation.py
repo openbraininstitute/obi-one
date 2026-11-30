@@ -5,11 +5,11 @@ from http import HTTPStatus
 from typing import Annotated, NoReturn
 
 import pylmesh
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from app.dependencies.auth import user_verified
-from app.errors import ApiErrorCode
+from app.errors import ApiErrorCode, file_system_http_error
 from app.logger import L
 
 # --------------------------------------------
@@ -131,7 +131,6 @@ def _cleanup_temp_file(temp_path: str) -> None:
 
 def validate_mesh_file(
     file: Annotated[UploadFile, File(description="MESH file to upload (.obj, .glb)")],
-    background_tasks: BackgroundTasks,
 ) -> MESHValidationResponse:
     """Validates an uploaded .obj or .glb file using pylmesh."""
     file_extension = pathlib.Path(file.filename).suffix.lower() if file.filename else ""
@@ -168,8 +167,6 @@ def validate_mesh_file(
 
         validate_mesh_reader(temp_file_path)
 
-        background_tasks.add_task(_cleanup_temp_file, temp_file_path)
-
         return MESHValidationResponse(
             status=ValidationStatus.SUCCESS,
             message="MESH file validation successful.",
@@ -187,7 +184,6 @@ def validate_mesh_file(
 
     except (RuntimeError, ValueError) as e:
         L.error(f"MESH validation failed: {e!s}")
-        _cleanup_temp_file(temp_file_path)
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
             detail={
@@ -197,11 +193,9 @@ def validate_mesh_file(
         ) from e
     except OSError as e:
         L.error(f"File system error during MESH validation: {e!s}")
+        raise file_system_http_error(e) from e
+    finally:
         _cleanup_temp_file(temp_file_path)
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail={"code": "INTERNAL_ERROR", "detail": f"Internal Server Error: {e!s}"},
-        ) from e
 
 
 def activate_test_mesh_endpoint(router: APIRouter) -> None:
