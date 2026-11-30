@@ -79,10 +79,12 @@ class GenerateSimulationTask(Task):
     CONFIG_FILE_NAME: ClassVar[str] = "simulation_config.json"
     NODE_SETS_FILE_NAME: ClassVar[str] = "node_sets.json"
     COMPARTMENT_SETS_FILE_NAME: ClassVar[str] = "compartment_sets.json"
+    SYNAPSES_PER_CELL_FILE_NAME: ClassVar[str] = "synapses_per_cell.npz"
 
     _sonata_config: dict = PrivateAttr(default={})
     _circuit: Circuit | MEModelCircuit | None = PrivateAttr(default=None)
     _entity_cache: bool = PrivateAttr(default=False)
+    _synapses_per_cell_file: Path | None = PrivateAttr(default=None)
     _materialized_compartment_sets: dict[str, MaterializedCompartmentSet] = PrivateAttr(
         default_factory=dict
     )
@@ -138,6 +140,7 @@ class GenerateSimulationTask(Task):
                     / "sonata_circuit"
                     / self._circuit_id
                 )
+                self._synapses_per_cell_file = circuit_dest_dir / self.SYNAPSES_PER_CELL_FILE_NAME
 
             stage_kwargs = {}
             if isinstance(circuit, CircuitFromID) and not self._needs_circuit_morphologies():
@@ -570,7 +573,12 @@ class GenerateSimulationTask(Task):
                     )
                     try:
                         counts = simulation_synapse_counts(
-                            db_client, circuit, self._circuit, neuron_set_ids, spike_files
+                            db_client,
+                            circuit,
+                            self._circuit,
+                            neuron_set_ids,
+                            spike_files,
+                            self._synapses_per_cell_file,
                         )
                     except Exception:  # ruff: ignore[blind-except]
                         # The counts are optional: the estimator falls back to the neurons.

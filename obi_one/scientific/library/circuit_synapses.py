@@ -24,9 +24,6 @@ L = logging.getLogger(__name__)
 MAX_INDEX_BYTES = 32 * 1024 * 1024
 WORST_CASE_SUBSET_DENSITY_VS_AVERAGE = 2.5
 
-# Kept next to the staged circuit config, which the simulations of a campaign share.
-SYNAPSES_FILE_NAME = "synapses_per_cell.npz"
-
 
 class CellSynapses(BaseModel):
     """Synapse counts onto the cells of one population, by source population.
@@ -179,18 +176,6 @@ def load_synapses_per_cell(path: Path) -> dict[str, CellSynapses]:
         for key, value in parts
         if key[0] == "size"
     }
-
-
-def staged_synapses_per_cell(
-    circuit_config_path: Path, read: Callable[[], dict[str, CellSynapses]]
-) -> dict[str, CellSynapses]:
-    """Return a staged circuit's counts, reading them once and saving them beside its config."""
-    path = circuit_config_path.parent / SYNAPSES_FILE_NAME
-    if path.exists():
-        return load_synapses_per_cell(path)
-    synapses = read()
-    save_synapses_per_cell(path, synapses)
-    return synapses
 
 
 def count_synapses_by_source(

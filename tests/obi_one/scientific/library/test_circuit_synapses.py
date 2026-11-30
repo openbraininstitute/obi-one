@@ -17,7 +17,6 @@ from obi_one.scientific.library.circuit_synapses import (
     load_synapses_per_cell,
     read_synapses_per_cell,
     save_synapses_per_cell,
-    staged_synapses_per_cell,
 )
 
 from tests.utils import CIRCUIT_DIR
@@ -209,33 +208,7 @@ def rewrite_node_ranges(circuit, change):
         index["node_id_to_ranges"] = ranges
 
 
-class TestStagedSynapsesPerCell:
-    """The simulations of a campaign share the staged circuit and read its edges once."""
-
-    def test_a_circuit_is_read_once_and_kept_beside_its_config(self, circuit):
-        reads = []
-
-        def read():
-            reads.append(1)
-            return read_synapses_per_cell(circuit)
-
-        first = staged_synapses_per_cell(circuit, read)
-        second = staged_synapses_per_cell(circuit, read)
-
-        assert len(reads) == 1
-        assert (circuit.parent / module.SYNAPSES_FILE_NAME).exists()
-        assert np.array_equal(exact(second[CELLS]), exact(first[CELLS]))
-
-    def test_a_failed_read_leaves_no_file(self, circuit):
-        def fail():
-            msg = "refused"
-            raise OSError(msg)
-
-        with pytest.raises(OSError, match="refused"):
-            staged_synapses_per_cell(circuit, fail)
-
-        assert not (circuit.parent / module.SYNAPSES_FILE_NAME).exists()
-
+class TestSavedSynapsesPerCell:
     @pytest.mark.parametrize("max_index_bytes", [module.MAX_INDEX_BYTES, 0])
     def test_the_file_holds_the_counts_per_cell_and_in_total(
         self, circuit, tmp_path, monkeypatch, max_index_bytes

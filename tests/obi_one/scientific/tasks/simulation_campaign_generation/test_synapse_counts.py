@@ -89,14 +89,31 @@ def db_client(full_circuit, tmp_path, monkeypatch):
     client = RemoteDBClient(circuit_dir=full_circuit.parent)
     staged_circuit = Circuit(name="staged", path=str(staged / "circuit_config.json"))
     monkeypatch.setattr(CircuitFromID, "entity", lambda _self, _client: client.entity)
-    monkeypatch.setattr(CircuitFromID, "stage_circuit", lambda _self, **_: staged_circuit)
+    monkeypatch.setattr(CircuitFromID, "stage_circuit", stage_into(staged_circuit))
     return client
 
 
-def config(blocks=None):
+def stage_into(staged_circuit):
+    """Stage as ``CircuitFromID.stage_circuit`` does: into ``dest_dir``, which it creates."""
+
+    def stage(_self, *, dest_dir, **_):
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        return staged_circuit
+
+    return stage
+
+
+CIRCUIT_ID = str(uuid4())
+
+
+def config(blocks=None, circuit_id=CIRCUIT_ID):
     return build_config(
-        CircuitSimulationSingleConfig, circuit=CircuitFromID(id_str=str(uuid4())), blocks=blocks
+        CircuitSimulationSingleConfig, circuit=CircuitFromID(id_str=circuit_id), blocks=blocks
     )
+
+
+def synapses_file(out, circuit_id=CIRCUIT_ID):
+    return out / "entity_cache" / "sonata_circuit" / circuit_id / "synapses_per_cell.npz"
 
 
 VPM_SYNAPSES = 471  # onto the 10 cells
@@ -183,10 +200,14 @@ def test_the_indices_are_read_in_small_blocks(db_client, tmp_path):
 
 
 def test_a_circuit_is_read_once_for_all_its_simulations(db_client, tmp_path):
+    """With the entity cache, as in the service, the counts are kept with the staged circuit."""
     for i in range(2):
-        generate(config(), tmp_path / "out", db_client=db_client, subdirectory=str(i))
+        generate(
+            config(), tmp_path / "out", db_client=db_client, entity_cache=True, subdirectory=str(i)
+        )
 
     assert len(db_client.opened) == 3
+    assert synapses_file(tmp_path / "out").exists()
     assert [
         u.kwargs["attrs_or_entity"]["number_synapses"] for u in db_client.calls_to("update_entity")
     ] == [N_SYNAPSES] * 2
@@ -212,33 +233,48 @@ def test_a_circuit_that_cannot_be_read_records_the_neurons_only(db_client, tmp_p
 
 def test_another_circuit_is_read_again(db_client, full_circuit, tmp_path, monkeypatch):
     """Each circuit is staged into a directory of its own, where its counts are kept."""
-    generate(config(), tmp_path / "out", db_client=db_client, subdirectory="0")
+    generate(config(), tmp_path / "out", db_client=db_client, entity_cache=True, subdirectory="0")
     other = tmp_path / "other"
     shutil.copytree(full_circuit.parent, other)
     for edges_file in other.rglob("edges.h5"):
         edges_file.unlink()
     other_circuit = Circuit(name="other", path=str(other / "circuit_config.json"))
-    monkeypatch.setattr(CircuitFromID, "stage_circuit", lambda _self, **_: other_circuit)
+    monkeypatch.setattr(CircuitFromID, "stage_circuit", stage_into(other_circuit))
 
-    generate(config(), tmp_path / "out", db_client=db_client, subdirectory="1")
+    generate(
+        config(circuit_id=str(uuid4())),
+        tmp_path / "out",
+        db_client=db_client,
+        entity_cache=True,
+        subdirectory="1",
+    )
 
     assert len(db_client.opened) == 6
 
 
 def test_a_failed_read_is_tried_again_by_the_next_simulation(db_client, tmp_path):
     db_client.fail_with = OSError("Expected 206 for a range request, got 200")
-    generate(config(), tmp_path / "out", db_client=db_client, subdirectory="0")
+    generate(config(), tmp_path / "out", db_client=db_client, entity_cache=True, subdirectory="0")
+    assert not synapses_file(tmp_path / "out").exists()
     db_client.fail_with = None
 
-    generate(config(), tmp_path / "out", db_client=db_client, subdirectory="1")
+    generate(config(), tmp_path / "out", db_client=db_client, entity_cache=True, subdirectory="1")
 
     updates = db_client.calls_to("update_entity")
     assert [u.kwargs["attrs_or_entity"]["number_synapses"] for u in updates] == [0, N_SYNAPSES]
 
 
+def test_without_the_entity_cache_each_simulation_reads_the_indices(db_client, tmp_path):
+    for i in range(2):
+        generate(config(), tmp_path / "out", db_client=db_client, subdirectory=str(i))
+
+    assert len(db_client.opened) == 6
+    assert not list((tmp_path / "out").rglob("synapses_per_cell.npz"))
+
+
 def test_staged_edges_are_read_from_disk(db_client, full_circuit, tmp_path, monkeypatch):
     staged_circuit = Circuit(name="full", path=str(full_circuit))
-    monkeypatch.setattr(CircuitFromID, "stage_circuit", lambda _self, **_: staged_circuit)
+    monkeypatch.setattr(CircuitFromID, "stage_circuit", stage_into(staged_circuit))
 
     generate(config(), tmp_path / "out", db_client=db_client)
 
