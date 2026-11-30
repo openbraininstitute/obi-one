@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from obi_one.core.exception import ConfigValidationError
+from obi_one.core.schema import SchemaKey
 from obi_one.scientific.blocks.neuron_sets.base import NeuronSetPopulationType
 from obi_one.scientific.blocks.neuron_sets.population import PointPopulationNeuronSet
 from obi_one.scientific.blocks.neuron_sets.specific import AllVirtualNeurons
@@ -187,6 +188,36 @@ class TestDefaultNeuronSets:
         config = NestCircuitSimulationSingleConfig.empty_config()
 
         assert config.default_spike_source_population_type(None) is None
+
+
+class TestInitialVoltage:
+    """The NEST runner sets every point neuron's ``V_m`` to ``conditions.v_init``, like NEURON."""
+
+    def test_it_is_offered_with_the_neuron_default(self):
+        field = NestCircuitSimulationSingleConfig.Initialize.model_fields["v_init"]
+
+        assert field.default == pytest.approx(-80.0)
+        assert not field.json_schema_extra.get(SchemaKey.UI_HIDDEN)
+
+    def test_it_is_written_to_the_conditions(self, nest_circuit, tmp_path):
+        result = generate(nest_config(nest_circuit), tmp_path / "out")
+
+        assert result.sonata_config["conditions"]["v_init"] == pytest.approx(-80.0)
+
+    def test_it_is_the_first_frame_of_a_voltage_report(self, nest_circuit, tmp_path):
+        """The test circuit's neurons rest at -70 mV, so they start at -65 mV only from v_init."""
+        config = nest_config(
+            nest_circuit,
+            blocks={"Voltage": SomaVoltageRecording(dt=0.1)},
+            initialize={"simulation_length": SIMULATION_LENGTH, "v_init": -65.0},
+        )
+        result = generate(config, tmp_path / "out")
+        run_in_nest(result.directory)
+
+        _, times, data = read_soma_report(result.directory / "output" / "Voltage.h5", "exc")
+        assert times[0] == pytest.approx(0.0)
+        assert np.allclose(data[0], -65.0)
+        assert np.all(data[-1] < -65.0)
 
 
 class TestRefusedAtGeneration:

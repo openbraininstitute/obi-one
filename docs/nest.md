@@ -46,7 +46,7 @@ The config reuses the shared blocks, restricted to what the runner executes:
 | Synaptic manipulations | `ConnectSynapticManipulation`, `DisconnectSynapticManipulation`, `ScaleWeightSynapticManipulation` |
 | Neuron sets | point and virtual neuron sets |
 
-`SinusoidalCurrentClampSomaticStimulus` is not offered, because NEST samples a sinusoid on the simulation timestep and would ignore its Timestep. Noise, Ornstein-Uhlenbeck, threshold-relative, voltage clamp and electric field stimuli have no NEST module in the spec. The initial voltage and the simulation's neuron set are hidden: NEST ignores `conditions`, and the simulation runs on all point neurons.
+`SinusoidalCurrentClampSomaticStimulus` is not offered, because NEST samples a sinusoid on the simulation timestep and would ignore its Timestep. Noise, Ornstein-Uhlenbeck, threshold-relative, voltage clamp and electric field stimuli have no NEST module in the spec. The simulation's neuron set is hidden, because NEST simulates every point neuron. The initial voltage is offered as for NEURON (default -80 mV): the runner sets every point neuron's `V_m` to it before the simulation starts.
 
 Every untargeted block falls back to `"Default: All Point Neurons"`, except the source of a spike stimulus. When every virtual population of the circuit projects onto a point population, an untargeted spike source is `"Default: All Virtual Neurons"`: the virtual populations of a simplified circuit are its projections, which stay silent unless spikes are replayed from them. Otherwise the source is the point neurons. A manipulation's presynaptic set falls back to the point neurons like the other blocks, so a manipulation of the projections names a virtual neuron set.
 

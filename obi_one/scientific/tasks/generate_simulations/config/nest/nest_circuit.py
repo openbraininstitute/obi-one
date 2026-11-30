@@ -10,7 +10,6 @@ from typing import ClassVar
 from pydantic import Field
 
 from obi_one.core.schema import SchemaKey, UIElement
-from obi_one.core.units import Units
 from obi_one.scientific.tasks.generate_simulations.config.base import (
     DEFAULT_DISTRIBUTION_NAME,
     DEFAULT_TIMESTAMPS_NAME,
@@ -98,17 +97,7 @@ class NestCircuitSimulationScanConfig(NestSimulationScanConfig):
                 SchemaKey.UI_HIDDEN: True,
             },
         )
-        # NEST models start at their own resting potential; the runner ignores `conditions`.
-        v_init: float | list[float] = Field(
-            default=-80.0,
-            title="Initial voltage",
-            description="Initial membrane potential in millivolts (mV). Not used by NEST.",
-            json_schema_extra={
-                SchemaKey.UI_ELEMENT: UIElement.FLOAT_PARAMETER_SWEEP,
-                SchemaKey.UNITS: Units.MILLIVOLTS,
-                SchemaKey.UI_HIDDEN: True,
-            },
-        )
+        # v_init is inherited as it is: the NEST runner sets every point neuron's V_m to it.
 
     initialize: Initialize = Field(
         title="Initialization",
