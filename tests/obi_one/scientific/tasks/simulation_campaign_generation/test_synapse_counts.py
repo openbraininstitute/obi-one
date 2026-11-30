@@ -14,7 +14,6 @@ from uuid import uuid4
 
 import libsonata
 import pytest
-from entitysdk.models import Simulation
 
 from obi_one.core.tuple import NamedTuple
 from obi_one.scientific.blocks.neuron_sets.id import VirtualPopulationIDNeuronSet
@@ -36,7 +35,6 @@ from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest impo
 )
 from tests.utils import CIRCUIT_DIR
 
-ENTITYSDK_FIELDS = dict(Simulation.model_fields)
 N_CELLS = 10
 N_SYNAPSES = 471 + 260 + 176
 
@@ -91,9 +89,6 @@ def db_client(full_circuit, tmp_path, monkeypatch):
     staged_circuit = Circuit(name="staged", path=str(staged / "circuit_config.json"))
     monkeypatch.setattr(CircuitFromID, "entity", lambda _self, _client: client.entity)
     monkeypatch.setattr(CircuitFromID, "stage_circuit", lambda _self, **_: staged_circuit)
-    fields = dict(ENTITYSDK_FIELDS)
-    fields["number_synapses"] = fields["number_neurons"]
-    monkeypatch.setattr(Simulation, "model_fields", fields)
     return client
 
 
@@ -122,16 +117,6 @@ def vpm_replay(sources):
 
 
 @pytest.fixture
-def all_counts(db_client, monkeypatch):
-    """Give entitysdk's Simulation the replay count fields as well."""
-    fields = dict(Simulation.model_fields)
-    for name in ("number_synapses_in_replay", "number_spikes_in_replay"):
-        fields[name] = fields["number_neurons"]
-    monkeypatch.setattr(Simulation, "model_fields", fields)
-    return db_client
-
-
-@pytest.fixture
 def vpm_size(full_circuit):
     return libsonata.CircuitConfig.from_file(str(full_circuit)).node_population("VPM").size
 
@@ -144,29 +129,7 @@ def recorded(db_client):
 def test_the_synapses_onto_the_simulated_cells_are_recorded(db_client, tmp_path):
     generate(config(), tmp_path / "out", db_client=db_client)
 
-    assert recorded(db_client) == {"number_neurons": N_CELLS, "number_synapses": N_SYNAPSES}
-
-
-def test_the_replay_of_a_spike_stimulus_is_recorded(all_counts, tmp_path, vpm_size):
-    sources = range(5)
-
-    generate(config(vpm_replay(sources)), tmp_path / "out", db_client=all_counts)
-
-    share = min(
-        1.0, circuit_synapses.WORST_CASE_SUBSET_DENSITY_VS_AVERAGE * len(sources) / vpm_size
-    )
-    assert recorded(all_counts) == {
-        "number_neurons": N_CELLS,
-        "number_synapses": N_SYNAPSES,
-        "number_synapses_in_replay": round(VPM_SYNAPSES * share),
-        "number_spikes_in_replay": len(sources),
-    }
-
-
-def test_a_simulation_without_spike_inputs_replays_nothing(all_counts, tmp_path):
-    generate(config(), tmp_path / "out", db_client=all_counts)
-
-    assert recorded(all_counts) == {
+    assert recorded(db_client) == {
         "number_neurons": N_CELLS,
         "number_synapses": N_SYNAPSES,
         "number_synapses_in_replay": 0,
@@ -174,10 +137,31 @@ def test_a_simulation_without_spike_inputs_replays_nothing(all_counts, tmp_path)
     }
 
 
-def test_an_entitysdk_with_the_synapses_only_records_them_only(db_client, tmp_path):
-    generate(config(vpm_replay(range(5))), tmp_path / "out", db_client=db_client)
+def test_the_replay_of_a_spike_stimulus_is_recorded(db_client, tmp_path, vpm_size):
+    sources = range(5)
 
-    assert recorded(db_client) == {"number_neurons": N_CELLS, "number_synapses": N_SYNAPSES}
+    generate(config(vpm_replay(sources)), tmp_path / "out", db_client=db_client)
+
+    share = min(
+        1.0, circuit_synapses.WORST_CASE_SUBSET_DENSITY_VS_AVERAGE * len(sources) / vpm_size
+    )
+    assert recorded(db_client) == {
+        "number_neurons": N_CELLS,
+        "number_synapses": N_SYNAPSES,
+        "number_synapses_in_replay": round(VPM_SYNAPSES * share),
+        "number_spikes_in_replay": len(sources),
+    }
+
+
+def test_a_simulation_without_spike_inputs_replays_nothing(db_client, tmp_path):
+    generate(config(), tmp_path / "out", db_client=db_client)
+
+    assert recorded(db_client) == {
+        "number_neurons": N_CELLS,
+        "number_synapses": N_SYNAPSES,
+        "number_synapses_in_replay": 0,
+        "number_spikes_in_replay": 0,
+    }
 
 
 def test_only_the_edges_files_are_opened_remotely(db_client, tmp_path):
@@ -262,15 +246,6 @@ def test_staged_edges_are_read_from_disk(db_client, full_circuit, tmp_path, monk
 
     assert db_client.opened == []
     assert recorded(db_client)["number_synapses"] == N_SYNAPSES
-
-
-def test_an_entitysdk_without_the_field_records_the_neurons_only(db_client, tmp_path, monkeypatch):
-    monkeypatch.setattr(Simulation, "model_fields", ENTITYSDK_FIELDS)
-
-    generate(config(), tmp_path / "out", db_client=db_client)
-
-    assert recorded(db_client) == {"number_neurons": N_CELLS}
-    assert db_client.opened == []
 
 
 def test_a_local_circuit_records_the_neurons_only(db_client, full_circuit, tmp_path):
