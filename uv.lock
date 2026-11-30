@@ -979,16 +979,16 @@ wheels = [
 
 [[package]]
 name = "entitysdk"
-version = "0.22.0"
+version = "0.22.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx2" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8d/3a/cf3d1058f3307f63d125b36cd311a41f2e655e668837b2b4945abffaaed9/entitysdk-0.22.0.tar.gz", hash = "sha256:a8870e47182c035e69fc235ee6de95558f4d6b459350ed2792d8aff1c1d5bc64", size = 90517, upload-time = "2026-11-26T08:35:13.613Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/be/3c/1746c729af0ca97a7a5ad45cb5959755fdd96e6ea33f4c2c188096efebc2/entitysdk-0.22.1.tar.gz", hash = "sha256:f5036fd0608091f1a0d65e09547abe1705733fefd9018e80a374135c017074d1", size = 91124, upload-time = "2026-11-30T12:19:42.946Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/80/fe/0d1406a79df04788082ca853ba3907f60a9eec1356a64dc6297a3a595f39/entitysdk-0.22.0-py3-none-any.whl", hash = "sha256:639c72793ae2009d32dc48553b6d506b401b43f9ff8516bf3877bf0c05231b18", size = 126265, upload-time = "2026-11-26T08:35:12.128Z" },
+    { url = "https://files.pythonhosted.org/packages/76/3f/974a67699053144c7a68a6ca042c69a446d3868545dc28d720a4d6f185e3/entitysdk-0.22.1-py3-none-any.whl", hash = "sha256:d142be5616bc03f72988bd087b6ccc287bf1f9a97b773f0c7caae1c6d19b82c0", size = 127199, upload-time = "2026-11-30T12:19:41.474Z" },
 ]
 
 [[package]]
