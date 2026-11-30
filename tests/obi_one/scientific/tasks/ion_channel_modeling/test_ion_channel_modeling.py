@@ -18,6 +18,7 @@ from obi_one.scientific.mappings_and_registry.config_task_map import (
 from obi_one.scientific.tasks.ion_channel_modeling import task as ion_channel_modeling
 from obi_one.scientific.tasks.ion_channel_modeling.config import (
     HodgkinHuxleyIonChannelModel,
+    HyperpolarizationActivatedIonChannelModel,
     IonChannelFittingScanConfig,
     IonChannelFittingSingleConfig,
     ResolvedModelProperties,
@@ -28,6 +29,7 @@ from obi_one.scientific.tasks.ion_channel_modeling.task import (
     plot_fitted_model,
     plot_in_fresh_process,
 )
+from obi_one.utils.shared_cache import SharedCache
 
 
 def test_get_range_params_stub_requires_ion_channel_builder():
@@ -110,6 +112,8 @@ THALAMUS = SimpleNamespace(id=uuid4(), name="Thalamus", parent_structure_id=GREY
 HUMAN_ROOT = SimpleNamespace(id=uuid4(), name="root", parent_structure_id=None)
 KV62 = SimpleNamespace(id=uuid4(), name="Kv6.2")
 KV11 = SimpleNamespace(id=uuid4(), name="Kv1.1")
+HCN4 = SimpleNamespace(id=uuid4(), name="HCN4")
+HCN_MODEL = {"type": "HyperpolarizationActivatedIonChannelModel"}
 
 
 def _recording(id_, **overrides):
@@ -325,8 +329,8 @@ def test_generate_rejects_an_unresolved_property_before_registering_anything(tmp
     register.assert_not_called()
 
 
-def _task(tmp_path, model_properties=None):
-    form = _scan_config(model_properties).model_dump(exclude={"type"})
+def _task(tmp_path, model_properties=None, **model_type):
+    form = _scan_config(model_properties, **model_type).model_dump(exclude={"type"})
     return IonChannelFittingTask(
         config=IonChannelFittingSingleConfig.model_validate(
             form | {"idx": 0, "coordinate_output_root": tmp_path}
@@ -357,8 +361,8 @@ def _region():
     )
 
 
-def _save(tmp_path, db_client, *, subject, species):
-    task = _task(tmp_path)
+def _save(tmp_path, db_client, *, subject, species, **model_type):
+    task = _task(tmp_path, **model_type)
     properties = ResolvedModelProperties(
         ion_channel_name="Kv6_2",
         temperature=25.0,
@@ -442,7 +446,8 @@ def test_the_fit_uses_the_resolved_properties(tmp_path, monkeypatch):
     write, plot, save = Mock(), Mock(return_value={}), Mock(return_value="model id")
     monkeypatch.setattr(ion_channel_modeling, "extract_all_equations", Mock(return_value={}))
     monkeypatch.setattr(ion_channel_modeling, "write_vgate_output", write)
-    monkeypatch.setattr(ion_channel_modeling, "run_and_log", Mock())
+    compile_ = Mock(return_value=SimpleNamespace(libnrnmech_path=tmp_path / "libnrnmech.so"))
+    monkeypatch.setattr(ion_channel_modeling, "compile_mechanisms", compile_)
     monkeypatch.setattr(ion_channel_modeling, "plot_in_fresh_process", plot)
     monkeypatch.setattr(ion_channel_modeling, "get_range_params_with_units", Mock(return_value=[]))
     monkeypatch.setattr(IonChannelFittingTask, "save", save)
@@ -454,18 +459,58 @@ def test_the_fit_uses_the_resolved_properties(tmp_path, monkeypatch):
     assert model_id == "model id"
     assert write.call_args.kwargs["suffix"] == "kv62_fast"
     assert write.call_args.kwargs["output_name"] == tmp_path / "mechanisms" / "kv62_fast.mod"
+    compile_.assert_called_once_with(
+        output_dir=tmp_path / "mechanisms_build",
+        mechanisms_dirs=[tmp_path / "mechanisms"],
+        simulation_backend=ion_channel_modeling.SimulationBackend.neurodamus,
+        cache_dir=None,
+    )
+    assert plot.call_args.args == (tmp_path, tmp_path / "libnrnmech.so")
     assert plot.call_args.kwargs["mech_suffix"] == "kv62_fast"
     assert plot.call_args.kwargs["temperature"] == pytest.approx(34.0)
     assert save.call_args.kwargs["properties"].brain_region is ISOCORTEX
 
 
 def test_plotting_reports_the_fresh_process_error(tmp_path):
-    with pytest.raises(RuntimeError, match="No compiled mechanisms found"):
-        plot_in_fresh_process(tmp_path)
+    missing_lib = tmp_path / "libnrnmech.so"
+    with pytest.raises(RuntimeError, match="Could not load the compiled mechanisms"):
+        plot_in_fresh_process(tmp_path, missing_lib)
+
+
+def test_a_failed_library_load_in_the_plotting_process_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(neuron, "h", Mock(nrn_load_dll=Mock(return_value=0.0)))
+    run = Mock()
+    monkeypatch.setattr(ion_channel_modeling, "run_ion_channel_model", run)
+    io_path = tmp_path / "plot_fitted_model.pkl"
+    io_path.write_bytes(pickle.dumps((tmp_path / "libnrnmech.so", {})))
+
+    with pytest.raises(RuntimeError, match=r"libnrnmech\.so"):
+        plot_fitted_model(str(io_path))
+
+    run.assert_not_called()
+
+
+def test_the_mechanisms_are_compiled_with_the_shared_cache(tmp_path, monkeypatch):
+    shared_root = tmp_path / "shared-cache"
+    shared_root.mkdir()
+    shared_cache = SharedCache(shared_root)
+    monkeypatch.setattr(ion_channel_modeling, "extract_all_equations", Mock(return_value={}))
+    monkeypatch.setattr(ion_channel_modeling, "write_vgate_output", Mock())
+    compile_ = Mock(return_value=SimpleNamespace(libnrnmech_path=tmp_path / "libnrnmech.so"))
+    monkeypatch.setattr(ion_channel_modeling, "compile_mechanisms", compile_)
+    monkeypatch.setattr(ion_channel_modeling, "plot_in_fresh_process", Mock(return_value={}))
+    monkeypatch.setattr(ion_channel_modeling, "get_range_params_with_units", Mock(return_value=[]))
+    monkeypatch.setattr(IonChannelFittingTask, "save", Mock(return_value="model id"))
+    task = _task(tmp_path)
+    task.shared_cache = shared_cache
+
+    task.execute(db_client=_db_client())
+
+    assert compile_.call_args.kwargs["cache_dir"] == shared_cache.mechanisms_dir
 
 
 def test_the_plotting_process_returns_the_figures_through_its_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(neuron, "load_mechanisms", lambda _path: True)
+    monkeypatch.setattr(neuron, "h", Mock())
     monkeypatch.setattr(
         ion_channel_modeling,
         "run_ion_channel_model",
@@ -477,3 +522,106 @@ def test_the_plotting_process_returns_the_figures_through_its_file(tmp_path, mon
     plot_fitted_model(str(io_path))
 
     assert pickle.loads(io_path.read_bytes()) == {"traces": tmp_path / "kt.pdf"}  # ruff: ignore[suspicious-pickle-usage]
+
+
+def _fit(tmp_path, monkeypatch, **model_type):
+    """Run the task with ion_channel_builder mocked, and return the mocks of its functions."""
+    builder = {
+        "extract_all_equations": Mock(return_value={}),
+        "write_vgate_output": Mock(),
+        "plot_in_fresh_process": Mock(return_value={}),
+        "get_range_params_with_units": Mock(return_value=[]),
+    }
+    for name, mock in builder.items():
+        monkeypatch.setattr(ion_channel_modeling, name, mock)
+    monkeypatch.setattr(ion_channel_modeling, "run_and_log", Mock())
+    # a unit test does not run a CoreNEURON build of the mechanisms
+    monkeypatch.setattr(ion_channel_modeling, "compile_mechanisms", Mock())
+    builder["save"] = Mock(return_value="model id")
+    monkeypatch.setattr(IonChannelFittingTask, "save", builder["save"])
+    _task(tmp_path, **model_type).execute(db_client=_db_client())
+    return builder
+
+
+def test_a_hodgkin_huxley_fit_is_of_an_inactivating_potassium_channel(tmp_path, monkeypatch):
+    builder = _fit(tmp_path, monkeypatch, m_power=3, h_power=2)
+
+    extract_kwargs = builder["extract_all_equations"].call_args.kwargs
+    assert set(extract_kwargs["eq_names"]) == {"minf", "mtau", "hinf", "htau"}
+    # ion_channel_builder's default channel type is the potassium channel
+    assert "channel_type" not in extract_kwargs
+    write_kwargs = builder["write_vgate_output"].call_args.kwargs
+    assert (write_kwargs["ion"], write_kwargs["m_power"], write_kwargs["h_power"]) == ("k", 3, 2)
+    assert "channel_type" not in write_kwargs
+    assert "erev" not in write_kwargs
+    plot_kwargs = builder["plot_in_fresh_process"].call_args.kwargs
+    assert plot_kwargs["mech_current"] == "ik"
+    assert "channel_type" not in plot_kwargs
+    range_vars = builder["save"].call_args.kwargs["range_vars"]
+    assert {"ik": "mA/cm2"} in range_vars
+    assert {"hTau": "ms"} in range_vars
+
+
+def test_a_hyperpolarization_activated_fit_has_no_inactivation(tmp_path, monkeypatch):
+    builder = _fit(tmp_path, monkeypatch, **HCN_MODEL, m_power=2, reversal_potential=-35.0)
+
+    extract_kwargs = builder["extract_all_equations"].call_args.kwargs
+    assert extract_kwargs["eq_names"] == {"minf": "sig_fit_minf", "mtau": "bell_fit_mtau"}
+    assert extract_kwargs["channel_type"] == "hcn"
+    assert extract_kwargs["erev"] == pytest.approx(-35.0)
+    write_kwargs = builder["write_vgate_output"].call_args.kwargs
+    assert (write_kwargs["ion"], write_kwargs["m_power"], write_kwargs["h_power"]) == ("hcn", 2, 0)
+    assert write_kwargs["channel_type"] == "hcn"
+    assert write_kwargs["erev"] == pytest.approx(-35.0)
+    plot_kwargs = builder["plot_in_fresh_process"].call_args.kwargs
+    assert plot_kwargs["mech_current"] == "ihcn"
+    assert plot_kwargs["channel_type"] == "hcn"
+    range_vars = builder["save"].call_args.kwargs["range_vars"]
+    assert {"ihcn": "mA/cm2"} in range_vars
+    assert {"mTau": "ms"} in range_vars
+    assert not any("hInf" in var or "hTau" in var for var in range_vars)
+
+
+@pytest.mark.parametrize("mtau_eq", ["sig_fit_mtau", "thermo_fit_mtau_v2"])
+def test_a_hyperpolarization_activated_model_only_takes_mtau_equations_with_a_peak(mtau_eq):
+    with pytest.raises(ValidationError):
+        HyperpolarizationActivatedIonChannelModel(mtau_eq=mtau_eq)
+
+
+def test_hcn_recordings_are_rejected_with_a_hodgkin_huxley_model():
+    db_client = _db_client({"ion_channel": HCN4}, {"ion_channel": HCN4})
+
+    with pytest.raises(ConfigValidationError, match="HCN4, opened by hyperpolarization"):
+        _scan_config().input_entities(db_client=db_client)
+
+    recordings = _scan_config(**HCN_MODEL).input_entities(db_client=db_client)
+    assert len(recordings) == len(RECORDING_IDS)
+
+
+def test_a_hyperpolarization_activated_model_has_a_nonspecific_current(tmp_path):
+    db_client = _db_client()
+    db_client.register_entity.side_effect = lambda entity: entity
+    mouse = _species("Mus musculus", "NCBITaxon:10090")
+    subject = models.Subject(
+        id=uuid4(), name="Mouse 1", description="", sex=Sex.male, species=mouse
+    )
+
+    (model,) = _save(tmp_path, db_client, subject=subject, species=mouse, **HCN_MODEL)
+
+    assert model.neuron_block.useion == []
+    assert model.neuron_block.nonspecific == [{"ihcn": "mA/cm2"}]
+
+
+def test_a_hodgkin_huxley_model_uses_potassium(tmp_path):
+    db_client = _db_client()
+    db_client.register_entity.side_effect = lambda entity: entity
+    mouse = _species("Mus musculus", "NCBITaxon:10090")
+    subject = models.Subject(
+        id=uuid4(), name="Mouse 1", description="", sex=Sex.male, species=mouse
+    )
+
+    (model,) = _save(tmp_path, db_client, subject=subject, species=mouse)
+
+    (useion,) = model.neuron_block.useion
+    assert (useion.ion_name, useion.read, useion.write) == ("k", ["ek"], ["ik"])
+    assert model.neuron_block.nonspecific == []

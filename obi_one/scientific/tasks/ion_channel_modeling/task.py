@@ -9,16 +9,18 @@ from pathlib import Path
 from typing import Any
 
 from entitysdk.client import Client
-from entitysdk.models import IonChannelModel, NeuronBlock, UseIon
+from entitysdk.models import IonChannelModel, NeuronBlock
 from entitysdk.types import AssetLabel, ContentType
 
 from obi_one.core.task import Task
 from obi_one.scientific.from_id.ion_channel_recording_from_id import IonChannelRecordingFromID
+from obi_one.scientific.library.simulation.neuron.process import compile_mechanisms
 from obi_one.scientific.tasks.ion_channel_modeling.config import (
     IonChannelFittingSingleConfig,
     ResolvedModelProperties,
     generic_subject,
 )
+from obi_one.types import SimulationBackend
 from obi_one.utils.process import run_and_log
 
 try:
@@ -42,6 +44,7 @@ except ImportError:
         stim_timings: dict,
         stim_timings_corrections: dict,
         output_folder: Path,
+        **kwargs: Any,
     ) -> None:
         pass
 
@@ -57,6 +60,8 @@ except ImportError:
         m_power: int,
         h_power: int,
         output_name: str,
+        channel_type: str = "kv",
+        erev: float | None = None,
     ) -> None:
         pass
 
@@ -70,6 +75,7 @@ except ImportError:
         output_folder: Path,
         savefig: bool,  # ruff: ignore[boolean-type-hint-positional-argument]
         show: bool,  # ruff: ignore[boolean-type-hint-positional-argument]
+        **kwargs: Any,
     ) -> None:
         pass
 
@@ -104,21 +110,22 @@ def plot_fitted_model(io_path: str) -> None:
     """Child side of plot_in_fresh_process: reads its arguments from io_path, writes the result."""
     import neuron  # ruff: ignore[import-outside-top-level]
 
-    mechanisms_root, kwargs = pickle.loads(Path(io_path).read_bytes())  # ruff: ignore[suspicious-pickle-usage]
-    if not neuron.load_mechanisms(str(mechanisms_root)):
-        msg = f"No compiled mechanisms found in {mechanisms_root}"
+    libnrnmech_path, kwargs = pickle.loads(Path(io_path).read_bytes())  # ruff: ignore[suspicious-pickle-usage]
+    # nrn_load_dll reports a failed load by returning 0 and printing to stderr, not by raising.
+    if not neuron.h.nrn_load_dll(str(libnrnmech_path)):
+        msg = f"Could not load the compiled mechanisms from {libnrnmech_path}"
         raise RuntimeError(msg)
     Path(io_path).write_bytes(pickle.dumps(run_ion_channel_model(**kwargs)))
 
 
-def plot_in_fresh_process(mechanisms_root: Path, **kwargs: Any) -> Any:
+def plot_in_fresh_process(mechanisms_root: Path, libnrnmech_path: Path, **kwargs: Any) -> Any:
     """NEURON loads a mechanism name only once per process, and every fit of a sweep compiles its
     own mechanism under the same name.
 
     A new interpreter rather than multiprocessing's spawn, which re-runs the caller's script.
     """
     io_path = mechanisms_root / "plot_fitted_model.pkl"
-    io_path.write_bytes(pickle.dumps((mechanisms_root, kwargs)))
+    io_path.write_bytes(pickle.dumps((libnrnmech_path, kwargs)))
     try:
         run_and_log([sys.executable, "-c", PLOT_FITTED_MODEL_COMMAND, str(io_path)])
     except subprocess.CalledProcessError as e:
@@ -231,18 +238,10 @@ class IonChannelFittingTask(Task):
         properties: ResolvedModelProperties,
     ) -> uuid.UUID:
         # reproduce here what is being done in ion_channel_builder.io.write_output
-        useion = UseIon(
-            ion_name="k",  # TODO: fix this
-            read=["ek"],
-            write=["ik"],
-            valence=1,  # putting 1 for K for now. TODO: fix this
-            main_ion=True,
-        )
         neuron_block = NeuronBlock(
             **{"global": [{"celsius": "degree C"}]},
             range=range_vars,
-            useion=[useion],
-            nonspecific=[],
+            **self.config.model_type.neuron_block_currents(),
         )
 
         recording_names = ", ".join(
@@ -312,12 +311,7 @@ class IonChannelFittingTask(Task):
             trace_paths, trace_ljps = self.download_input(db_client=db_client)
 
             model = self.config.model_type
-            eq_names: dict[str, str] = {
-                "minf": model.minf_eq,
-                "mtau": model.mtau_eq,
-                "hinf": model.hinf_eq,
-                "htau": model.htau_eq,
-            }
+            eq_names = model.eq_names()
             # run ion_channel_builder main function to get optimised parameters
             eq_popt = extract_all_equations(
                 data_paths=trace_paths,
@@ -327,6 +321,7 @@ class IonChannelFittingTask(Task):
                 stim_timings=STIM_TIMINGS,
                 stim_timings_corrections=STIM_TIMINGS_CORRECTIONS,
                 output_folder=self.config.coordinate_output_root,
+                **model.fitting_options(),
             )
 
             # create new mod file
@@ -339,43 +334,38 @@ class IonChannelFittingTask(Task):
                 eq_names=eq_names,
                 eq_popt=eq_popt,  # ty:ignore[invalid-argument-type]
                 suffix=properties.ion_channel_name,
-                ion="k",
-                m_power=model.m_power,  # ty:ignore[invalid-argument-type]
-                h_power=model.h_power,  # ty:ignore[invalid-argument-type]
                 output_name=output_name,  # ty:ignore[invalid-argument-type]
-            )
-
-            # Compile into the coordinate folder rather than the process cwd, which concurrent
-            # fits in one worker share. The path is relative because make stops on the "=" of
-            # NAME_EQUALS_VALUE coordinate folders.
-            run_and_log(
-                ["nrnivmodl", "-incflags", "-DDISABLE_REPORTINGLIB", mechanisms_dir.name],
-                cwd=coordinate_root,
+                **model.mod_file_options(),
             )
 
             mech_suffix = properties.ion_channel_name
             figure_paths_dict = plot_in_fresh_process(
                 coordinate_root,
+                # Built in the coordinate folder, not the cwd that concurrent fits share.
+                compile_mechanisms(
+                    output_dir=coordinate_root / "mechanisms_build",
+                    mechanisms_dirs=[mechanisms_dir],
+                    simulation_backend=SimulationBackend.neurodamus,
+                    cache_dir=self.shared_cache.mechanisms_dir if self.shared_cache else None,
+                ).libnrnmech_path,
                 mech_suffix=mech_suffix,
                 # current is defined like this in mod file, see
                 # ion_channel_builder.io.write_output
-                mech_current="ik",
+                mech_current=model.current,
                 temperature=properties.temperature,
                 mech_conductance_name=self.conductance_name(mech_suffix),
                 output_folder=self.config.coordinate_output_root,
                 savefig=True,
                 show=False,
+                **model.plot_options,
             )
 
             # those are hardcoded in ion-channel-builder.io.templates.mod_template.jinja2
             range_vars = [
                 {f"g{mech_suffix}bar": "S/cm2"},
                 {f"g{mech_suffix}": "S/cm2"},
-                {"ik": "mA/cm2"},
-                {"mInf": None},
-                {"mTau": "ms"},
-                {"hInf": None},
-                {"hTau": "ms"},
+                {model.current: "mA/cm2"},
+                *model.gating_range_vars,
             ]
             range_vars += get_range_params_with_units(eq_names)
 

@@ -182,6 +182,22 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
         ),
     ),
     TaskDefinitionLegacy(
+        task_type=TaskType.circuit_simulation_nest_machine,
+        config_type=models.Simulation,
+        activity_type=models.SimulationExecution,
+        code=_obi_one_code("nest.txt"),
+        resources=MachineResources(
+            cores=1,
+            memory=8,
+            timelimit="02:00",
+            compute_cell="local",
+            placement_type_map={
+                "cell_a": MachinePlacementType.fargate,
+                "cell_b": MachinePlacementType.azure_container_apps,
+            },
+        ),
+    ),
+    TaskDefinitionLegacy(
         task_type=TaskType.circuit_simulation_neurodamus_cluster,
         config_type=models.Simulation,
         activity_type=models.SimulationExecution,
@@ -216,7 +232,7 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
         task_type=TaskType.memodel_build,
         config_type=TaskConfigType.memodel_build__config,
         activity_type=TaskActivityType.memodel_build__execution,
-        code=_obi_one_code("memodel_build.txt"),
+        code=_neurodamus_image_code(),
         resources=MachineResources(
             cores=4,
             memory=8,
@@ -226,6 +242,7 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
                 "cell_a": MachinePlacementType.ecs_ec2,
                 "cell_b": MachinePlacementType.azure_container_apps,
             },
+            image_type=MachineExecutorImageType.python_3_12_openmpi5_neuron9_neurodamus,
         ),
     ),
     TaskDefinitionLegacy(
