@@ -53,7 +53,7 @@ hyperframe==6.1.0
 idna==3.20
 igor2==0.5.13
 importlib-resources==7.1.0
-ion-channel-builder==0.0.19
+ion-channel-builder==0.0.22
 ipython==9.17.1
 ipython-pygments-lexers==1.1.1
 jedi==0.20.0
