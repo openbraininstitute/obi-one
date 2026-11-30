@@ -34,7 +34,6 @@ from obi_one.scientific.library.compartment_sets import MaterializedCompartmentS
 from obi_one.scientific.library.ion_channel_model_circuit import CircuitFromIonChannelModels
 from obi_one.scientific.library.memodel_circuit import MEModelCircuit
 from obi_one.scientific.library.simulation_synapses import (
-    SimulationCounts,
     replay_spike_files,
     simulation_synapse_counts,
 )
@@ -552,7 +551,7 @@ class GenerateSimulationTask(Task):
 
     def _update_simulation_counts(self, db_client: Client | None) -> None:
         if db_client:
-            counts = SimulationCounts()
+            number_synapses, number_synapses_in_replay, number_spikes_in_replay = 0, 0, 0
             if hasattr(self.config, "neuron_sets") and hasattr(self.config.initialize, "node_set"):
                 neuron_set = self.config.initialize.node_set
                 if neuron_set is None:
@@ -572,7 +571,11 @@ class GenerateSimulationTask(Task):
                         self._sonata_config, self.config.coordinate_output_root
                     )
                     try:
-                        counts = simulation_synapse_counts(
+                        (
+                            number_synapses,
+                            number_synapses_in_replay,
+                            number_spikes_in_replay,
+                        ) = simulation_synapse_counts(
                             db_client,
                             circuit,
                             self._circuit,
@@ -594,9 +597,9 @@ class GenerateSimulationTask(Task):
                 entity_type=Simulation,
                 attrs_or_entity={
                     "number_neurons": number_neurons,
-                    "number_synapses": counts.number_synapses,
-                    "number_synapses_in_replay": counts.number_synapses_in_replay,
-                    "number_spikes_in_replay": counts.number_spikes_in_replay,
+                    "number_synapses": number_synapses,
+                    "number_synapses_in_replay": number_synapses_in_replay,
+                    "number_spikes_in_replay": number_spikes_in_replay,
                 },
             )
 
