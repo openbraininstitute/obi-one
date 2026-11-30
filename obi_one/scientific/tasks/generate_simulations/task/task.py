@@ -546,7 +546,7 @@ class GenerateSimulationTask(Task):
 
             self._sonata_config["compartment_sets_file"] = self.COMPARTMENT_SETS_FILE_NAME
 
-    def _update_simulation_number_neurons(self, db_client: Client | None) -> None:
+    def _update_simulation_counts(self, db_client: Client | None) -> None:
         if db_client:
             counts = {}
             if hasattr(self.config, "neuron_sets") and hasattr(self.config.initialize, "node_set"):
@@ -738,7 +738,7 @@ class GenerateSimulationTask(Task):
         self.config.validate_sonata_config(self._sonata_config, self._circuit)
         self._resolve_neuron_sets_and_write_simulation_node_sets_file()
         self._write_materialized_compartment_sets_file()
-        self._update_simulation_number_neurons(db_client)
+        self._update_simulation_counts(db_client)
         array_ids = self._recording_array_ids()
         if db_client and array_ids:
             self._link_recording_arrays_to_simulation(db_client, array_ids)
