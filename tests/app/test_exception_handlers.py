@@ -1,5 +1,6 @@
 """Tests for application-wide exception handlers."""
 
+import errno
 from http import HTTPStatus
 
 import pytest
@@ -7,6 +8,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from app.application import (
+    DISK_FULL_MESSAGE,
     http_exception_handler,
     unhandled_exception_handler,
 )
@@ -109,3 +111,22 @@ class TestUnhandledExceptionHandler:
         assert body.error_code == ApiErrorCode.INTERNAL_ERROR
         assert body.message == "RuntimeError"
         assert body.details[0]["msg"] == "RuntimeError"
+
+    @pytest.mark.anyio
+    async def test_disk_full_returns_insufficient_storage(self):
+        error = OSError(errno.ENOSPC, "No space left on device")
+        response = await unhandled_exception_handler(_request(), error)
+
+        assert response.status_code == HTTPStatus.INSUFFICIENT_STORAGE
+        body = ErrorResponse.model_validate_json(bytes(response.body))
+        assert body.error_code == ApiErrorCode.INTERNAL_ERROR
+        assert body.message == DISK_FULL_MESSAGE
+
+    @pytest.mark.anyio
+    async def test_other_os_error_stays_internal_error(self):
+        error = OSError(errno.EACCES, "Permission denied")
+        response = await unhandled_exception_handler(_request(), error)
+
+        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+        body = ErrorResponse.model_validate_json(bytes(response.body))
+        assert "Permission denied" in body.message

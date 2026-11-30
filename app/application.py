@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import logging
 import os
 from collections.abc import AsyncGenerator
@@ -176,13 +177,18 @@ async def http_exception_handler(request: Request, exception: StarletteHTTPExcep
     )
 
 
+DISK_FULL_MESSAGE = "The server has no space left to process this request. Try again later."
+
+
 async def unhandled_exception_handler(request: Request, exception: Exception) -> Response:
-    """Return a structured 500 for otherwise-unhandled exceptions.
+    """Return a structured 500 for otherwise-unhandled exceptions, or a 507 when the disk is full.
 
     Lets endpoints propagate server failures (for example ``OSError`` during file conversion)
-    instead of catching them only to rebuild an HTTP 500 by hand.
+    instead of catching them only to rebuild an HTTP error by hand.
     """
-    message = str(exception) or exception.__class__.__name__
+    disk_full = isinstance(exception, OSError) and exception.errno == errno.ENOSPC
+    message = DISK_FULL_MESSAGE if disk_full else str(exception) or exception.__class__.__name__
+    status = HTTPStatus.INSUFFICIENT_STORAGE if disk_full else HTTPStatus.INTERNAL_SERVER_ERROR
     err_content = ErrorResponse(
         message=message,
         error_code=ApiErrorCode.INTERNAL_ERROR,
@@ -191,7 +197,7 @@ async def unhandled_exception_handler(request: Request, exception: Exception) ->
     L.exception("Unhandled error in %s %s: %s", request.method, request.url, err_content)
     return Response(
         media_type="application/json",
-        status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+        status_code=status,
         content=err_content.model_dump_json(),
     )
 

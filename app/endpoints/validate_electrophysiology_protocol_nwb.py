@@ -1,7 +1,6 @@
-import pathlib
 import tempfile
 from http import HTTPStatus
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any
 from uuid import UUID
 
 import entitysdk.client
@@ -12,8 +11,10 @@ from pydantic import BaseModel
 
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
-from app.errors import ApiErrorCode, file_system_http_error
+from app.dependencies.file import TempDirDep
+from app.errors import ApiErrorCode
 from app.logger import L
+from app.services import file as file_service
 
 # --------------------------------------------
 
@@ -21,10 +22,6 @@ router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(
 
 # Max file size: 150 MB
 MAX_FILE_SIZE = 150 * 1024 * 1024
-
-
-class FileTooLargeError(Exception):
-    """Raised when an uploaded file exceeds the maximum allowed size."""
 
 
 def inspect_nwb_file_contents(nwb_file_path: str) -> dict[str, Any]:
@@ -59,93 +56,6 @@ class NWBInspectionResponse(BaseModel):
 # -------------------------------------------------------------------------------------------------
 
 
-def _handle_empty_file(file: UploadFile) -> NoReturn:
-    """Handle empty file upload by raising an appropriate HTTPException."""
-    L.error(f"Empty file uploaded: {file.filename}")
-    raise HTTPException(
-        status_code=HTTPStatus.BAD_REQUEST,
-        detail={
-            "code": ApiErrorCode.INVALID_REQUEST,
-            "detail": "Uploaded file is empty",
-        },
-    )
-
-
-# Helper function to abstract the raise statement
-def _handle_file_too_large() -> NoReturn:
-    """Handles cleanup and raises error when file size limit exceeded."""
-    max_mb = MAX_FILE_SIZE / (1024 * 1024)
-    msg = f"File size exceeds the limit of {max_mb:.0f} MB"
-    raise FileTooLargeError(msg)
-
-
-def _save_upload_to_tempfile(file: UploadFile, suffix: str) -> str:
-    """Save UploadFile to a temporary file synchronously."""
-    chunk_size = 1024 * 1024  # 1 MB
-    total_size = 0  # Track total size written
-
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_file:
-        temp_path = temp_file.name
-
-        try:  # ruff: ignore[too-many-statements-in-try-clause]
-            file.file.seek(0)  # Reset pointer
-            while True:
-                # Use chunk_size
-                chunk = file.file.read(chunk_size)
-                if not chunk:
-                    break
-
-                chunk_len = len(chunk)
-                total_size += chunk_len
-
-                # Check size limit before writing
-                if total_size > MAX_FILE_SIZE:
-                    _handle_file_too_large()
-
-                temp_file.write(chunk)
-        except Exception:
-            # Cleanup for any exception during reading/writing
-            if pathlib.Path(temp_path).exists():
-                pathlib.Path(temp_path).unlink(missing_ok=True)
-            raise
-        else:
-            return temp_path
-
-
-def _cleanup_temp_file(temp_path: str) -> None:
-    """Background task or immediate cleanup utility to clean up temporary file."""
-    if temp_path and pathlib.Path(temp_path).exists():
-        try:
-            pathlib.Path(temp_path).unlink()
-            L.debug(f"Cleaned up temp file: {temp_path}")
-        except OSError as e:
-            L.warning(f"Failed to delete temp NWB file: {e}")
-
-
-def _validate_nwb_upload(file: UploadFile) -> None:
-    """Validate the NWB filename and declared file size."""
-    file_extension = pathlib.Path(file.filename).suffix.lower() if file.filename else ""
-    if file_extension != ".nwb":
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail={
-                "code": ApiErrorCode.INVALID_REQUEST,
-                "detail": "Invalid file extension. Must be .nwb",
-            },
-        )
-
-    max_mb = MAX_FILE_SIZE / (1024 * 1024)
-    if file.size is not None and file.size > MAX_FILE_SIZE:
-        L.error(f"NWB upload failed: File too large (Max: {max_mb:.0f} MB) based on file.size.")
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail={
-                "code": ApiErrorCode.INVALID_REQUEST,
-                "detail": f"Uploaded file is too large. Max size: {max_mb:.0f} MB.",
-            },
-        )
-
-
 def _make_json_compatible(value: Any) -> Any:
     """Convert NumPy-backed BluePyEfe results to JSON-compatible values."""
     if isinstance(value, np.ndarray):
@@ -161,39 +71,20 @@ def _make_json_compatible(value: Any) -> Any:
 
 def validate_nwb_file(
     file: Annotated[UploadFile, File(description="NWB file to upload (.nwb)")],
+    temp_dir: TempDirDep,
 ) -> NWBValidationResponse:
     """Validates an uploaded .nwb file using registered readers."""
-    _validate_nwb_upload(file)
-
-    temp_file_path = ""
+    nwb_file = file_service.save_upload_file(
+        upload_file=file,
+        output_dir=temp_dir,
+        output_stem="input",
+        allowed_extensions={".nwb"},
+        force_lower_case=True,
+        max_file_size=MAX_FILE_SIZE,
+    )
 
     try:
-        # Save upload synchronously
-        temp_file_path = _save_upload_to_tempfile(file, suffix=".nwb")
-
-        if pathlib.Path(temp_file_path).stat().st_size == 0:
-            _handle_empty_file(file)
-
-        # Validate the file synchronously
-        validate_all_nwb_readers(temp_file_path)
-
-        return NWBValidationResponse(
-            status="success",
-            message="NWB file validation successful.",
-        )
-
-    except FileTooLargeError:
-        max_mb = MAX_FILE_SIZE / (1024 * 1024)
-        L.error(f"NWB upload failed: File too large (Max: {max_mb:.0f} MB)")
-        # Cleanup is handled inside _save_upload_to_tempfile
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail={
-                "code": ApiErrorCode.INVALID_REQUEST,
-                "detail": f"Uploaded file is too large. Max size: {max_mb:.0f} MB.",
-            },
-        ) from None
-
+        validate_all_nwb_readers(str(nwb_file))
     except RuntimeError as e:
         L.error(f"NWB validation failed: {e!s}")
         raise HTTPException(
@@ -203,11 +94,11 @@ def validate_nwb_file(
                 "detail": f"NWB validation failed: {e!s}",
             },
         ) from e
-    except OSError as e:
-        L.error(f"File system error during NWB validation: {e!s}")
-        raise file_system_http_error(e) from e
-    finally:
-        _cleanup_temp_file(temp_file_path)
+
+    return NWBValidationResponse(
+        status="success",
+        message="NWB file validation successful.",
+    )
 
 
 def inspect_electrophysiologyrecording(

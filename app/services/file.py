@@ -65,6 +65,7 @@ def save_upload_file(
     output_stem: str,
     allowed_extensions: set[str],
     force_lower_case: bool,
+    max_file_size: int = MAX_FILE_SIZE,
 ) -> Path:
     """Validate the upload file and save it to the given directory.
 
@@ -74,18 +75,22 @@ def save_upload_file(
         output_stem: stem of the output file (without extension).
         allowed_extensions: set of allowed file extensions (e.g. {".swc", ".h5", ".asc"}).
         force_lower_case: whether to convert the file extension to lower case before validating it.
+        max_file_size: largest accepted upload, in bytes.
     """
     _validate_file_size(
         size=upload_file.size,
-        max_file_size=MAX_FILE_SIZE,
+        max_file_size=max_file_size,
     )
     file_extension = _validate_file_extension(
         filename=upload_file.filename,
         allowed_extensions=allowed_extensions,
         force_lower_case=force_lower_case,
     )
-    output_file = output_dir / f"{output_stem}{file_extension}"
+    return write_upload_file(upload_file, output_dir / f"{output_stem}{file_extension}")
 
+
+def write_upload_file(upload_file: UploadFile, output_file: Path) -> Path:
+    """Write the upload to the given path, without validating it."""
     with output_file.open("wb") as f:
         shutil.copyfileobj(upload_file.file, f)
 

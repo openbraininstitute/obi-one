@@ -1,12 +1,9 @@
 """Api exceptions."""
 
 import dataclasses
-import errno
 from enum import StrEnum
 from http import HTTPStatus
 from typing import Any
-
-from fastapi import HTTPException
 
 
 class AuthErrorReason(StrEnum):
@@ -91,20 +88,4 @@ def internal_error(message: str) -> ApiError:
         error_code=ApiErrorCode.INTERNAL_ERROR,
         http_status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
         details=_as_details(message),
-    )
-
-
-def file_system_http_error(error: OSError) -> HTTPException:
-    """A file system failure while handling an upload; a full disk is a 507, not a generic 500."""
-    if error.errno == errno.ENOSPC:
-        return HTTPException(
-            status_code=HTTPStatus.INSUFFICIENT_STORAGE,
-            detail={
-                "code": ApiErrorCode.INTERNAL_ERROR,
-                "detail": "The server has no space left to check this file. Try again later.",
-            },
-        )
-    return HTTPException(
-        status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-        detail={"code": ApiErrorCode.INTERNAL_ERROR, "detail": f"Internal Server Error: {error!s}"},
     )
