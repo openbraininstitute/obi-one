@@ -28,6 +28,7 @@ from obi_one.scientific.library.simulation.nest.constants import (
     IGNORED_KEYS,
     NODE_TYPES,
     TYPE_NEST_CHEMICAL,
+    TYPE_NEST_POINT,
     TYPE_VIRTUAL,
     split_model_template,
 )
@@ -144,8 +145,7 @@ class NestSonataNetwork:
         )
         self._reports = self._check_reports()
 
-    @staticmethod
-    def _warn_ignored(raw: dict) -> None:
+    def _warn_ignored(self, raw: dict) -> None:
         for path in IGNORED_KEYS:
             section = raw
             for key in path[:-1]:
@@ -158,6 +158,22 @@ class NestSonataNetwork:
         for name, spec in raw.get("inputs", {}).items():
             if "represents_physical_electrode" in spec:
                 L.warning("Input '%s': 'represents_physical_electrode' is ignored by NEST.", name)
+        # Generated configs always set a top-level node_set for all point neurons; warn only when
+        # it is a proper subset that would otherwise be dropped silently.
+        if "node_set" in raw and not self._node_set_covers_all_nest_point(raw["node_set"]):
+            L.warning("'node_set' is ignored by NEST.")
+
+    def _node_set_covers_all_nest_point(self, node_set: str) -> bool:
+        try:
+            for name, meta in self._node_populations.items():
+                if meta["type"] != TYPE_NEST_POINT:
+                    continue
+                size = self._circuit.node_population(name).size
+                if set(self._node_set_ids(node_set, name).tolist()) != set(range(size)):
+                    return False
+        except ValueError:
+            return True  # unresolved set: do not warn; materialize will fail where it is used
+        return True
 
     def _check_reports(self) -> dict[str, soma_reports.Frames]:
         """The frames of each enabled report; only soma reports of ``v`` are supported."""

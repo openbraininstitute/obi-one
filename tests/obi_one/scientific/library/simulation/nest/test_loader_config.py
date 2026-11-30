@@ -9,7 +9,10 @@ from obi_one.scientific.library.simulation.nest import constants
 from obi_one.scientific.library.simulation.nest.simulate_nest import NestSonataNetwork
 from obi_one.utils.io import load_json, write_json
 
-from tests.obi_one.scientific.library.simulation.nest._circuits import write_nest_circuit
+from tests.obi_one.scientific.library.simulation.nest._circuits import (
+    write_cells_circuit,
+    write_nest_circuit,
+)
 
 
 @pytest.fixture
@@ -98,7 +101,6 @@ def test_rejects_point_process_population(circuit):
 
 def test_keys_that_nest_ignores_are_reported(circuit, caplog):
     config = load_json(circuit.simulation_config)
-    config["node_set"] = "exc"
     config["conditions"] = {"celsius": 34.0, "v_init": -80.0}
     config["run"].update(
         {"spike_threshold": -30, "integration_method": "euler", "nsteps_block": 1000}
@@ -108,7 +110,6 @@ def test_keys_that_nest_ignores_are_reported(circuit, caplog):
     with caplog.at_level(logging.WARNING):
         NestSonataNetwork(circuit.simulation_config)
     for key in (
-        "node_set",
         "conditions.celsius",
         "run.spike_threshold",
         "run.integration_method",
@@ -117,6 +118,22 @@ def test_keys_that_nest_ignores_are_reported(circuit, caplog):
         assert f"'{key}' is ignored by NEST" in caplog.text
     assert "'conditions.v_init' is ignored by NEST" not in caplog.text
     assert "Input 'input_spikes': 'represents_physical_electrode' is ignored" in caplog.text
+
+
+def test_node_set_warns_only_when_it_is_a_subset(tmp_path, caplog):
+    circuit = write_cells_circuit(tmp_path, n=3)
+    config = load_json(circuit.simulation_config)
+    config["node_set"] = "cells"
+    write_json(config, circuit.simulation_config)
+    with caplog.at_level(logging.WARNING):
+        NestSonataNetwork(circuit.simulation_config)
+    assert "'node_set' is ignored by NEST" not in caplog.text
+
+    config["node_set"] = "first"
+    write_json(config, circuit.simulation_config)
+    with caplog.at_level(logging.WARNING):
+        NestSonataNetwork(circuit.simulation_config)
+    assert "'node_set' is ignored by NEST" in caplog.text
 
 
 def test_no_warning_without_ignored_keys(circuit, caplog):

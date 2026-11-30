@@ -1,8 +1,8 @@
 """Compile NESTML models against the NEST installed in the environment.
 
 NESTML builds a NEST extension module with CMake, using the ``nest-config`` of the NEST prefix
-(``nest.build_info["prefix"]``). A NEST built from source, such as the NEST runtime image, or a
-conda NEST has a valid prefix and is used as it is.
+(``nest.build_info["prefix"]``). A NEST built from source or a conda NEST has a valid prefix and is
+used as it is.
 
 The PyPI ``nest-simulator`` wheel has none. NEST itself runs, but its build metadata is not
 relocatable, so NESTML cannot build against it:

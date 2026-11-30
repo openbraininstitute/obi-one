@@ -5,7 +5,6 @@ NEURON_TYPES = frozenset({TYPE_NEST_POINT})
 NODE_TYPES = NEURON_TYPES | {TYPE_VIRTUAL}
 
 IGNORED_KEYS = (
-    ("node_set",),
     ("run", "spike_threshold"),
     ("run", "integration_method"),
     ("run", "nsteps_block"),
