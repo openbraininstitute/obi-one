@@ -135,6 +135,9 @@ class NestSonataNetwork:
         self._report_recorders: dict = {}
         self._base_weights: dict = {}
         raw = json.loads(sim.expanded_json)
+        # libsonata defaults conditions.v_init even when absent; only an explicit value is applied.
+        raw_conditions = raw.get("conditions") or {}
+        self._v_init = float(raw_conditions["v_init"]) if "v_init" in raw_conditions else None
         self._warn_ignored(raw)
         self._overrides = connection_overrides.parse_overrides(
             raw.get("connection_overrides", []), self.dt
@@ -149,6 +152,9 @@ class NestSonataNetwork:
                 section = section.get(key, {})
             if path[-1] in section:
                 L.warning("'%s' is ignored by NEST.", ".".join(path))
+        for key in raw.get("conditions") or {}:
+            if key != "v_init":
+                L.warning("'conditions.%s' is ignored by NEST.", key)
         for name, spec in raw.get("inputs", {}).items():
             if "represents_physical_electrode" in spec:
                 L.warning("Input '%s': 'represents_physical_electrode' is ignored by NEST.", name)
@@ -248,12 +254,7 @@ class NestSonataNetwork:
 
     @property
     def tstop(self) -> float:
-        if "tstop" in self._run:
-            return float(self._run["tstop"])
-        if "duration" in self._run:
-            return float(self._run["duration"])
-        msg = "Simulation time 'tstop' or 'duration' must be specified in the configuration file."
-        raise ValueError(msg)
+        return float(self._run["tstop"])
 
     @property
     def dt(self) -> float:
@@ -278,6 +279,9 @@ class NestSonataNetwork:
                 continue
             population = self._circuit.node_population(name)
             self._node_collections[name] = self._create_neurons(name, population)
+        if self._v_init is not None:
+            for collection in self._node_collections.values():
+                collection.set({"V_m": self._v_init})
         self._are_nodes_created = True
         return self._node_collections
 

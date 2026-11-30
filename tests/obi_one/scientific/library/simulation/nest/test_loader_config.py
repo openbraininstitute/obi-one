@@ -98,7 +98,8 @@ def test_rejects_point_process_population(circuit):
 
 def test_keys_that_nest_ignores_are_reported(circuit, caplog):
     config = load_json(circuit.simulation_config)
-    config["conditions"] = {"celsius": 34.0}
+    config["node_set"] = "exc"
+    config["conditions"] = {"celsius": 34.0, "v_init": -80.0}
     config["run"].update(
         {"spike_threshold": -30, "integration_method": "euler", "nsteps_block": 1000}
     )
@@ -106,8 +107,15 @@ def test_keys_that_nest_ignores_are_reported(circuit, caplog):
     write_json(config, circuit.simulation_config)
     with caplog.at_level(logging.WARNING):
         NestSonataNetwork(circuit.simulation_config)
-    for key in ("conditions", "run.spike_threshold", "run.integration_method", "run.nsteps_block"):
+    for key in (
+        "node_set",
+        "conditions.celsius",
+        "run.spike_threshold",
+        "run.integration_method",
+        "run.nsteps_block",
+    ):
         assert f"'{key}' is ignored by NEST" in caplog.text
+    assert "'conditions.v_init' is ignored by NEST" not in caplog.text
     assert "Input 'input_spikes': 'represents_physical_electrode' is ignored" in caplog.text
 
 
