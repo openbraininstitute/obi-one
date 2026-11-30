@@ -9,6 +9,7 @@ refactor of the task's internals.
 
 import inspect
 import json
+import shutil
 import typing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -320,10 +321,43 @@ def me_model_with_synapses_circuit():
     )
 
 
+def copy_point_circuit(
+    directory: Path, *, target_simulator: str | None, nest: bool = False
+) -> Circuit:
+    """Copy the drosophila point circuit into ``directory``, declaring ``target_simulator``.
+
+    ``None`` drops the declaration. ``nest`` relabels the nodes and edges with the NEST types.
+    """
+    shutil.copytree(POINT_CIRCUIT_PATH.parent, directory)
+    path = directory / POINT_CIRCUIT_PATH.name
+    sonata = json.loads(path.read_text())
+    sonata.pop("target_simulator")
+    if target_simulator is not None:
+        sonata["target_simulator"] = target_simulator
+    if nest:
+        sonata["networks"]["nodes"][0]["populations"][POINT_POPULATION]["type"] = "nest_point"
+        for edge_population in sonata["networks"]["edges"][0]["populations"].values():
+            edge_population["type"] = "nest_chemical"
+    path.write_text(json.dumps(sonata))
+    return Circuit(name=directory.name, path=str(path))
+
+
 @pytest.fixture
 def point_circuit():
-    """The synthetic drosophila point-neuron circuit used by Brian2 and LearningEngine."""
+    """The synthetic drosophila point-neuron circuit, a Brian2 circuit."""
     return Circuit(name="drosophila", path=str(POINT_CIRCUIT_PATH))
+
+
+@pytest.fixture
+def undeclared_point_circuit(tmp_path):
+    """The drosophila point circuit with no ``target_simulator``, accepted by every config."""
+    return copy_point_circuit(tmp_path / "drosophila", target_simulator=None)
+
+
+@pytest.fixture
+def learning_engine_point_circuit(tmp_path):
+    """The drosophila point circuit, declared as a LearningEngine circuit."""
+    return copy_point_circuit(tmp_path / "drosophila", target_simulator="LearningEngine")
 
 
 @pytest.fixture
@@ -377,12 +411,14 @@ def brian2_config(point_circuit):
 
 
 @pytest.fixture
-def learning_engine_config(point_circuit):
+def learning_engine_config(learning_engine_point_circuit):
     """Factory building a ``LearningEngineCircuitSimulationSingleConfig``."""
 
     def _build(**kwargs):
         return build_config(
-            LearningEngineCircuitSimulationSingleConfig, circuit=point_circuit, **kwargs
+            LearningEngineCircuitSimulationSingleConfig,
+            circuit=learning_engine_point_circuit,
+            **kwargs,
         )
 
     return _build
