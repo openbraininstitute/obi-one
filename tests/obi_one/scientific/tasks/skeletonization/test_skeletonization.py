@@ -476,8 +476,8 @@ def test_create_process_outputs_success(tmp_path, segment_spines, combined_name)
         morph.as_immutable().points
     )
     assert result.asc_morphology_file.exists()
-    if segment_spines:
-        assert combined_path.exists()
+    assert combined_path.exists() == segment_spines
+    assert not (out / "morph.h5").exists()
 
 
 def test_register_output_resource_creates_protocol_when_missing(
@@ -832,6 +832,7 @@ def test_create_process_outputs_without_spines_found(tmp_path):
     )
 
     assert result.h5_combined_morphology_file is None
+    assert not (tmp_path / "morph_with_spines.h5").exists()
 
 
 def test_execute_describes_morphology_without_spines_found(skeletonization_single_config):
