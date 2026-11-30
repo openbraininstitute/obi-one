@@ -1,12 +1,18 @@
 """Tests for application-wide exception handlers."""
 
+import errno
 from http import HTTPStatus
+from typing import Annotated
+from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.testclient import TestClient
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 
 from app.application import (
+    DISK_FULL_MESSAGE,
     http_exception_handler,
     unhandled_exception_handler,
 )
@@ -89,6 +95,42 @@ class TestHttpExceptionHandler:
         assert body.message == "HTTP error"
         assert body.details == "missing"
 
+    @pytest.mark.anyio
+    async def test_disk_full_cause_returns_insufficient_storage(self):
+        error = HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail="parse failed")
+        error.__cause__ = OSError(errno.ENOSPC, "No space left on device")
+        response = await http_exception_handler(_request(), error)
+
+        assert response.status_code == HTTPStatus.INSUFFICIENT_STORAGE
+        body = ErrorResponse.model_validate_json(bytes(response.body))
+        assert body.error_code == ApiErrorCode.INTERNAL_ERROR
+        assert body.message == DISK_FULL_MESSAGE
+
+
+def test_full_disk_while_parsing_upload_returns_insufficient_storage():
+    app = FastAPI(
+        exception_handlers={
+            StarletteHTTPException: http_exception_handler,
+            Exception: unhandled_exception_handler,
+        }
+    )
+
+    @app.post("/upload")
+    def upload(file: Annotated[UploadFile, File()]) -> None:
+        pass
+
+    def full_disk(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    # Starlette spools parts over 1 MiB to a TemporaryFile while parsing the form.
+    with patch("tempfile.TemporaryFile", side_effect=full_disk):
+        response = TestClient(app).post(
+            "/upload", files={"file": ("big.glb", b"x" * (2 * 1024 * 1024))}
+        )
+
+    assert response.status_code == HTTPStatus.INSUFFICIENT_STORAGE
+    assert response.json()["message"] == DISK_FULL_MESSAGE
+
 
 class TestUnhandledExceptionHandler:
     @pytest.mark.anyio
@@ -109,3 +151,22 @@ class TestUnhandledExceptionHandler:
         assert body.error_code == ApiErrorCode.INTERNAL_ERROR
         assert body.message == "RuntimeError"
         assert body.details[0]["msg"] == "RuntimeError"
+
+    @pytest.mark.anyio
+    async def test_disk_full_returns_insufficient_storage(self):
+        error = OSError(errno.ENOSPC, "No space left on device")
+        response = await unhandled_exception_handler(_request(), error)
+
+        assert response.status_code == HTTPStatus.INSUFFICIENT_STORAGE
+        body = ErrorResponse.model_validate_json(bytes(response.body))
+        assert body.error_code == ApiErrorCode.INTERNAL_ERROR
+        assert body.message == DISK_FULL_MESSAGE
+
+    @pytest.mark.anyio
+    async def test_other_os_error_stays_internal_error(self):
+        error = OSError(errno.EACCES, "Permission denied")
+        response = await unhandled_exception_handler(_request(), error)
+
+        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+        body = ErrorResponse.model_validate_json(bytes(response.body))
+        assert "Permission denied" in body.message
