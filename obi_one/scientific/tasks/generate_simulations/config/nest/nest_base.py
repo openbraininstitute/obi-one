@@ -37,6 +37,7 @@ from obi_one.scientific.unions_and_references.combined_neuron_sets import (
     AllPopulationNeuronSetReference,
 )
 from obi_one.scientific.unions_and_references.neuron_sets import (
+    BaseNeuronSetReference,
     PointNeuronSetReference,
     VirtualNeuronSetReference,
 )
@@ -68,6 +69,13 @@ NEST_RECORDED_SAMPLE_BYTES = 104
 MAX_NEST_RECORDED_SAMPLES = 40_000_000
 
 CLAMP_MODULES = frozenset({"linear", "pulse", "sinusoidal"})
+
+# The block dictionaries whose blocks reference neuron sets, and what to call such a block.
+BLOCKS_USING_NEURON_SETS = {
+    "stimuli": "Stimulus",
+    "recordings": "Recording",
+    "synaptic_manipulations": "Synaptic manipulation",
+}
 
 # The keys of a node set clause that select nodes by something other than a node attribute.
 NODE_SET_SELECTION_KEYS = frozenset({"population", "node_id"})
@@ -233,11 +241,16 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
 
     @override
     def validate_sonata_config(self, sonata_config: dict, circuit: Circuit | None) -> None:
-        """Refuse the inputs and connection overrides the NEST runner would refuse when it runs.
+        """Refuse what the NEST runner would refuse, or fail on, when it runs.
 
         The checks are the runner's own: its parsing of the connection overrides and of a pulse
         train, and its requirement that a current clamp injects into at least one point neuron.
+        Every neuron set a block uses must also resolve to a neuron: the runner fails on a node
+        set that filters on an attribute the circuit lacks, and does nothing with an empty one.
         """
+        if circuit is not None:
+            self._check_neuron_sets_resolve(circuit)
+
         try:
             connection_overrides.parse_overrides(
                 sonata_config.get("connection_overrides", []), self.timestep
@@ -263,21 +276,40 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
             if entry["module"] in CLAMP_MODULES and circuit is not None:
                 self._check_clamp_targets_point_neurons(name, entry["node_set"], circuit)
 
+    def _check_neuron_sets_resolve(self, circuit: Circuit) -> None:
+        """Refuse a neuron set used by a stimulus, recording or manipulation that has no neuron.
+
+        A simplified circuit keeps the node sets of the circuit it was made from, such as
+        ``Excitatory = {"synapse_class": "EXC"}``, while its populations lack most of the
+        attributes those filter on. Such a set resolves to no neuron here, and fails the run.
+        """
+        for dict_name, kind in BLOCKS_USING_NEURON_SETS.items():
+            for block_name, block in getattr(self, dict_name, {}).items():
+                for field_name, field in type(block).model_fields.items():
+                    reference = getattr(block, field_name)
+                    if not isinstance(reference, BaseNeuronSetReference):
+                        continue
+                    neuron_set = reference.block
+                    ids = neuron_set.get_neuron_ids(circuit)
+                    if any(len(node_ids) for node_ids in ids.values()):
+                        continue
+                    msg = (
+                        f"{kind} '{block_name}': its {(field.title or field_name).lower()} "
+                        f"'{neuron_set.block_name}' resolves to no neuron"
+                    )
+                    missing = _missing_node_set_attributes(neuron_set, circuit)
+                    if missing:
+                        msg += (
+                            f", because it filters on {', '.join(repr(a) for a in missing)}, "
+                            f"which no population of circuit '{circuit.name}' has"
+                        )
+                    raise ConfigValidationError(msg + ".")
+
     def _check_clamp_targets_point_neurons(
         self, name: str, node_set: str, circuit: Circuit
     ) -> None:
         nodes = circuit.sonata_circuit.nodes
-        neuron_set = self.neuron_sets[node_set]  # ty:ignore[unresolved-attribute]
-        ids = neuron_set.get_neuron_ids(circuit)
-        if not any(len(node_ids) for node_ids in ids.values()):
-            msg = f"Stimulus '{name}': its neuron set '{node_set}' resolves to no neuron"
-            missing = _missing_node_set_attributes(neuron_set, circuit)
-            if missing:
-                msg += (
-                    f", because it filters on {', '.join(repr(a) for a in missing)}, which no "
-                    f"population of circuit '{circuit.name}' has"
-                )
-            raise ConfigValidationError(msg + ".")
+        ids = self.neuron_sets[node_set].get_neuron_ids(circuit)  # ty:ignore[unresolved-attribute]
         if not any(
             len(node_ids)
             for population, node_ids in ids.items()

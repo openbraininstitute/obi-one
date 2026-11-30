@@ -61,7 +61,8 @@ Generation refuses, before anything is written, what the runner would refuse onc
 - a recording whose Timestep is not a multiple of 0.025 ms;
 - a synaptic manipulation timed between two steps;
 - a pulse longer than its period;
-- a current clamp whose neuron set contains no `nest_point` neuron. When the set resolves to no neuron at all, the message names the node attributes it filters on that no population has: a simplified circuit keeps the node sets of the circuit it came from, such as `Excitatory = {"synapse_class": "EXC"}`, but not the attributes they filter on;
+- a current clamp whose neuron set contains no `nest_point` neuron;
+- a neuron set, used by any stimulus, recording or synaptic manipulation, that resolves to no neuron. The runner would fail on a node set filtering on an attribute the circuit lacks, and do nothing with an empty one. A simplified circuit keeps the node sets of the circuit it came from, such as `Excitatory = {"synapse_class": "EXC"}`, but not the attributes they filter on, so the message names those attributes;
 - recordings over the memory limit.
 
 The connection override and pulse checks call the runner's own parsing (`connection_overrides.parse_overrides`, `current_clamps.pulse_steps`), and the recording frames come from `soma_reports.Frames`, so generation and the runner agree.

@@ -14,6 +14,7 @@ their declared defaults, then the generation task runs on the result.
 import json
 import re
 import shutil
+import typing
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -23,12 +24,33 @@ import pytest
 
 from obi_one.core.exception import ConfigValidationError
 from obi_one.core.schema import SchemaKey
+from obi_one.core.tuple import NamedTuple
+from obi_one.scientific.blocks.neuron_sets.combined import (
+    PointCombinedNeuronSet,
+    VirtualCombinedNeuronSet,
+)
+from obi_one.scientific.blocks.neuron_sets.id import (
+    PointPopulationIDNeuronSet,
+    VirtualPopulationIDNeuronSet,
+)
 from obi_one.scientific.blocks.neuron_sets.population import (
     PointPopulationNeuronSet,
     VirtualPopulationNeuronSet,
 )
-from obi_one.scientific.blocks.neuron_sets.predefined import PointPopulationPredefinedNeuronSet
-from obi_one.scientific.blocks.neuron_sets.specific import AllVirtualNeurons
+from obi_one.scientific.blocks.neuron_sets.predefined import (
+    PointPopulationPredefinedNeuronSet,
+    VirtualPopulationPredefinedNeuronSet,
+)
+from obi_one.scientific.blocks.neuron_sets.property import (
+    NeuronPropertyFilter,
+    PointPopulationPropertyNeuronSet,
+    VirtualPopulationPropertyNeuronSet,
+)
+from obi_one.scientific.blocks.neuron_sets.specific import (
+    AllPointNeurons,
+    AllPopulationNeurons,
+    AllVirtualNeurons,
+)
 from obi_one.scientific.blocks.recordings.soma import (
     SimulationDtSomaVoltageRecording,
     SomaVoltageRecording,
@@ -59,7 +81,10 @@ from obi_one.scientific.tasks.generate_simulations.config.nest.nest_circuit impo
 from obi_one.scientific.unions_and_references.combined_neuron_sets import (
     NestSimulationNeuronSetUnion,
 )
+from obi_one.scientific.unions_and_references.manipulations import SynapticManipulationsUnion
+from obi_one.scientific.unions_and_references.recordings import NestRecordingUnion
 from obi_one.scientific.unions_and_references.reference_tags import ReferenceTag
+from obi_one.scientific.unions_and_references.stimuli import NestCircuitStimulusUnion
 
 from tests.obi_one.scientific.library.simulation.nest._circuits import (
     read_soma_report,
@@ -69,7 +94,6 @@ from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest impo
     FakeDBClient,
     build_config,
     generate as run_generation_task,
-    union_member_names,
 )
 
 POINT_DEFAULT = "Default: All Point Neurons"
@@ -119,15 +143,48 @@ def run_in_nest(directory: Path) -> None:
     simulate_nest.run_simulation(directory / "simulation_config.json", num_threads=1)
 
 
-class TestOfferedNeuronSets:
-    def test_point_and_virtual_sets_are_offered(self):
-        """Spikes are replayed from the virtual populations, so they can be named as sources."""
-        members = union_member_names(NestSimulationNeuronSetUnion)
+def offered(union) -> set[str]:
+    """The block classes a union offers, without the deprecated ones the form shows disabled."""
+    members = typing.get_args(typing.get_args(union)[0]) or (typing.get_args(union)[0],)
+    return {cls.__name__ for cls in members if "(deprecated)" not in (cls.title or "")}
 
-        assert "AllPointNeurons" in members
-        assert "AllVirtualNeurons" in members
-        assert "VirtualPopulationNeuronSet" in members
-        assert "AllBiophysicalNeurons" not in members
+
+class TestOfferedBlocks:
+    """The form offers exactly the blocks the NEST runner executes; each is run below."""
+
+    def test_stimuli(self):
+        assert offered(NestCircuitStimulusUnion) == {
+            "ConstantCurrentClampSomaticStimulus",
+            "LinearCurrentClampSomaticStimulus",
+            "MultiPulseCurrentClampSomaticStimulus",
+            "SimulationDtSinusoidalCurrentClampSomaticStimulus",
+            "PoissonSpikeStimulus",
+            "FullySynchronousSpikeStimulus",
+            "SinusoidalPoissonSpikeStimulus",
+            "InterSpikeIntervalDistributionSpikeStimulus",
+            "SpikeTimeDistributionSpikeStimulus",
+        }
+
+    def test_recordings(self):
+        assert offered(NestRecordingUnion) == {
+            "SomaVoltageRecording",
+            "TimeWindowSomaVoltageRecording",
+            "SimulationDtSomaVoltageRecording",
+            "SimulationDtTimeWindowSomaVoltageRecording",
+        }
+
+    def test_neuron_sets(self):
+        """Spikes are replayed from the virtual populations, so they can be named as sources."""
+        assert offered(NestSimulationNeuronSetUnion) == set(POINT_SETS) | set(VIRTUAL_SETS) | {
+            "AllPopulationNeurons"
+        }
+
+    def test_manipulations(self):
+        assert offered(SynapticManipulationsUnion) == {
+            "ConnectSynapticManipulation",
+            "DisconnectSynapticManipulation",
+            "ScaleWeightSynapticManipulation",
+        }
 
 
 class TestCircuitValidation:
@@ -360,27 +417,46 @@ class TestRefusedAtGeneration:
         ):
             generate(config, tmp_path / "out")
 
-    def test_a_current_clamp_on_no_point_neuron(self, nest_circuit, tmp_path):
+    @pytest.mark.parametrize(
+        ("role", "message"),
+        [
+            ("clamp", "Stimulus 'Uses': its target"),
+            ("recording", "Recording 'Uses': its neuron set"),
+            ("spike target", "Stimulus 'Uses': its neuron set (target)"),
+            ("manipulation target", "Synaptic manipulation 'Uses': its postsynaptic neuron set"),
+            ("manipulation source", "Synaptic manipulation 'Uses': its presynaptic neuron set"),
+        ],
+    )
+    def test_an_empty_neuron_set(self, nest_circuit, tmp_path, role, message):
+        """The runner would record or act on nothing, so the set is refused wherever it is used."""
         nobody = PointPopulationNeuronSet(population="exc", sample_percentage=0.0)
-        config = nest_config(
-            nest_circuit,
-            blocks={
-                "Nobody": nobody,
-                "Clamp": lambda: ConstantCurrentClampSomaticStimulus(
-                    neuron_set=nobody.ref, duration=10.0
-                ),
-            },
-        )
+        uses = {
+            "clamp": lambda: ConstantCurrentClampSomaticStimulus(
+                neuron_set=nobody.ref, duration=10.0
+            ),
+            "recording": lambda: SomaVoltageRecording(neuron_set=nobody.ref),
+            "spike target": lambda: PoissonSpikeStimulus(
+                targeted_neuron_set=nobody.ref, duration=10.0
+            ),
+            "manipulation target": lambda: DisconnectSynapticManipulation(
+                postsynaptic_neuron_set=nobody.ref
+            ),
+            "manipulation source": lambda: DisconnectSynapticManipulation(
+                presynaptic_neuron_set=nobody.ref
+            ),
+        }[role]
+        config = nest_config(nest_circuit, blocks={"Nobody": nobody, "Uses": uses})
 
         with pytest.raises(
-            ConfigValidationError, match=re.escape("neuron set 'Nobody' resolves to no neuron.")
+            ConfigValidationError, match=re.escape(f"{message} 'Nobody' resolves to no neuron.")
         ):
             generate(config, tmp_path / "out")
 
-    def test_a_current_clamp_on_a_node_set_filtering_on_a_missing_attribute(
-        self, nest_circuit, tmp_path
-    ):
-        """A simplified circuit keeps node sets of its original whose attributes it dropped."""
+    def test_a_node_set_filtering_on_a_missing_attribute(self, nest_circuit, tmp_path):
+        """A simplified circuit keeps node sets of its original whose attributes it dropped.
+
+        The runner would fail on such a set, wherever it is used, once the simulation runs.
+        """
         node_sets_path = Path(nest_circuit.path).parent / "node_sets.json"
         node_sets = json.loads(node_sets_path.read_text(encoding="utf-8"))
         node_sets["Excitatory"] = {"synapse_class": "EXC"}
@@ -390,17 +466,15 @@ class TestRefusedAtGeneration:
             nest_circuit,
             blocks={
                 "Excitatory": excitatory,
-                "Clamp": lambda: ConstantCurrentClampSomaticStimulus(
-                    neuron_set=excitatory.ref, duration=10.0
-                ),
+                "Voltage": lambda: SomaVoltageRecording(neuron_set=excitatory.ref),
             },
         )
 
         with pytest.raises(
             ConfigValidationError,
             match=re.escape(
-                "its neuron set 'Excitatory' resolves to no neuron, because it filters on "
-                "'synapse_class', which no population of circuit 'nest' has."
+                "Recording 'Voltage': its neuron set 'Excitatory' resolves to no neuron, because "
+                "it filters on 'synapse_class', which no population of circuit 'nest' has."
             ),
         ):
             generate(config, tmp_path / "out")
@@ -505,3 +579,158 @@ class TestRunsInNest:
 
         assert cut
         assert all(time < 50.0 for time in cut)
+
+
+def _point_sets() -> dict:
+    """Point sets on the test circuit, with the ``exc`` neurons each selects."""
+    first, second = (
+        PointPopulationIDNeuronSet(population="exc", neuron_ids=NamedTuple(name=n, elements=e))
+        for n, e in (("first", [0, 1]), ("third", [2]))
+    )
+    return {
+        "PointPopulationPropertyNeuronSet": (
+            lambda: PointPopulationPropertyNeuronSet(
+                population="exc",
+                property_filter=NeuronPropertyFilter(
+                    filter_dict={"model_template": ["iaf_psc_alpha_type1"]}
+                ),
+            ),
+            {},
+            [0, 1],
+        ),
+        "PointPopulationIDNeuronSet": (
+            lambda: PointPopulationIDNeuronSet(
+                population="exc", neuron_ids=NamedTuple(name="ids", elements=[0, 2])
+            ),
+            {},
+            [0, 2],
+        ),
+        "PointPopulationNeuronSet": (
+            lambda: PointPopulationNeuronSet(population="exc"),
+            {},
+            [0, 1, 2, 3],
+        ),
+        "AllPointNeurons": (AllPointNeurons, {}, [0, 1, 2, 3]),
+        "PointPopulationPredefinedNeuronSet": (
+            lambda: PointPopulationPredefinedNeuronSet(node_set="exc", population="exc"),
+            {},
+            [0, 1, 2, 3],
+        ),
+        "PointCombinedNeuronSet": (
+            lambda: PointCombinedNeuronSet(
+                base_neuron_set=first.ref, combined_with=((second.ref, "union"),)
+            ),
+            {"First": first, "Third": second},
+            [0, 1, 2],
+        ),
+    }
+
+
+def _virtual_sets() -> dict:
+    """Virtual sets on the test circuit; each holds input 0, whose edge reaches exc 0."""
+    first, second = (
+        VirtualPopulationIDNeuronSet(population="input", neuron_ids=NamedTuple(name=n, elements=e))
+        for n, e in (("first", [0]), ("second", [1]))
+    )
+    return {
+        "VirtualPopulationPropertyNeuronSet": (
+            lambda: VirtualPopulationPropertyNeuronSet(
+                population="input",
+                property_filter=NeuronPropertyFilter(filter_dict={"model_type": ["virtual"]}),
+            ),
+            {},
+        ),
+        "VirtualPopulationIDNeuronSet": (
+            lambda: VirtualPopulationIDNeuronSet(
+                population="input", neuron_ids=NamedTuple(name="ids", elements=[0])
+            ),
+            {},
+        ),
+        "VirtualPopulationNeuronSet": (lambda: VirtualPopulationNeuronSet(population="input"), {}),
+        "AllVirtualNeurons": (AllVirtualNeurons, {}),
+        "VirtualPopulationPredefinedNeuronSet": (
+            lambda: VirtualPopulationPredefinedNeuronSet(node_set="input", population="input"),
+            {},
+        ),
+        "VirtualCombinedNeuronSet": (
+            lambda: VirtualCombinedNeuronSet(
+                base_neuron_set=first.ref, combined_with=((second.ref, "union"),)
+            ),
+            {"First": first, "Second": second},
+        ),
+        "AllPopulationNeurons": (AllPopulationNeurons, {}),
+    }
+
+
+POINT_SETS = list(_point_sets())
+VIRTUAL_SETS = [name for name in _virtual_sets() if name != "AllPopulationNeurons"]
+
+
+class TestEveryNeuronSetRunsInNest:
+    """Each neuron set the form offers generates and runs in NEST, in the role it is offered for."""
+
+    @pytest.mark.parametrize("set_type", POINT_SETS)
+    def test_a_point_set_as_clamp_target_and_recording(self, nest_circuit, tmp_path, set_type):
+        factory, operands, expected = _point_sets()[set_type]
+        made = {}  # A combined set references its operands, so it is made after them.
+        config = nest_config(
+            nest_circuit,
+            blocks={
+                **operands,
+                "Set": lambda: made.setdefault("set", factory()),
+                "Clamp": lambda: ConstantCurrentClampSomaticStimulus(
+                    neuron_set=made["set"].ref, duration=10.0, amplitude=0.0
+                ),
+                "Voltage": lambda: SomaVoltageRecording(neuron_set=made["set"].ref, dt=1.0),
+            },
+            initialize={"simulation_length": 20.0},
+        )
+
+        result = generate(config, tmp_path / "out")
+        run_in_nest(result.directory)
+
+        node_ids, _, _ = read_soma_report(result.directory / "output" / "Voltage.h5", "exc")
+        assert sorted(node_ids) == expected
+
+    @pytest.mark.parametrize("set_type", [*VIRTUAL_SETS, "AllPopulationNeurons"])
+    def test_a_virtual_set_as_spike_source(self, nest_circuit, tmp_path, set_type):
+        factory, operands = _virtual_sets()[set_type]
+        made = {}  # A combined set references its operands, so it is made after them.
+        ticks = RegularTimestamps(start_time=5.0, number_of_repetitions=3, interval=10.0)
+        config = nest_config(
+            nest_circuit,
+            blocks={
+                **operands,
+                "Ticks": ticks,
+                "Set": lambda: made.setdefault("set", factory()),
+                "Replay": lambda: FullySynchronousSpikeStimulus(
+                    source_neuron_set=made["set"].ref, timestamps=ticks.ref
+                ),
+            },
+            initialize={"simulation_length": 40.0},
+        )
+
+        result = generate(config, tmp_path / "out")
+        run_in_nest(result.directory)
+
+        assert spike_times(result.directory)
+
+    def test_all_neurons_as_a_manipulation_source(self, nest_circuit, tmp_path):
+        """Added through ``ScanConfig.add``, which looks its reference type up in the registry."""
+        ticks = RegularTimestamps(start_time=5.0, number_of_repetitions=3, interval=10.0)
+        everyone = AllPopulationNeurons()
+        config = nest_config(
+            nest_circuit,
+            blocks={
+                "Ticks": ticks,
+                "Everyone": everyone,
+                "Replay": lambda: FullySynchronousSpikeStimulus(timestamps=ticks.ref),
+                "Cut": lambda: DisconnectSynapticManipulation(presynaptic_neuron_set=everyone.ref),
+            },
+            initialize={"simulation_length": 40.0},
+        )
+
+        result = generate(config, tmp_path / "out")
+        run_in_nest(result.directory)
+
+        assert not spike_times(result.directory)
