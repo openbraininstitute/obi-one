@@ -7,7 +7,6 @@ from pathlib import Path
 
 import libsonata
 from entitysdk.client import Client
-from pydantic import BaseModel, ConfigDict
 
 from obi_one.db_sdk.circuit import circuit_file_opener
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
@@ -21,16 +20,6 @@ from obi_one.scientific.library.circuit_synapses import (
 )
 from obi_one.scientific.library.constants import SONATA
 from obi_one.scientific.library.replay_inputs import count_replay, replayed_synapses
-
-
-class SimulationCounts(BaseModel):
-    """The counts the estimator sizes a simulation from; 0 is not counted."""
-
-    model_config = ConfigDict(frozen=True)
-
-    number_synapses: int = 0
-    number_synapses_in_replay: int = 0
-    number_spikes_in_replay: int = 0
 
 
 def replay_spike_files(sonata_config: dict, directory: Path) -> list[Path]:
@@ -49,7 +38,7 @@ def simulation_synapse_counts(
     node_ids: dict[str, list[int]],
     spike_files: list[Path],
     synapses_file: Path | None = None,
-) -> SimulationCounts:
+) -> tuple[int, int, int]:
     """Count the synapses onto the simulated cells, those with a replayed source, and the spikes.
 
     Args:
@@ -60,6 +49,9 @@ def simulation_synapse_counts(
         spike_files: The spike files of the simulation's replay inputs.
         synapses_file: Where the synapses per cell of the circuit are kept for the next
             simulations of the campaign: loaded if it exists, written otherwise.
+
+    Returns:
+        ``number_synapses``, ``number_synapses_in_replay`` and ``number_spikes_in_replay``.
     """
     if synapses_file is not None and synapses_file.exists():
         synapses = load_synapses_per_cell(synapses_file)
@@ -84,8 +76,4 @@ def simulation_synapse_counts(
         sizes = {pop: config.node_population(pop).size for pop in config.node_populations}
         replay = count_replay(spike_files, sizes)
         replayed, spikes = replayed_synapses(by_source, replay.sources, sizes), replay.spikes
-    return SimulationCounts(
-        number_synapses=round(sum(by_source.values())),
-        number_synapses_in_replay=replayed,
-        number_spikes_in_replay=spikes,
-    )
+    return round(sum(by_source.values())), replayed, spikes
