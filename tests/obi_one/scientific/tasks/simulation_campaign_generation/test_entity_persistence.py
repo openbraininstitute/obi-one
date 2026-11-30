@@ -37,6 +37,8 @@ from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest impo
     generate,
 )
 
+NOT_COUNTED = {"number_synapses": 0, "number_synapses_in_replay": 0, "number_spikes_in_replay": 0}
+
 ARRAY_ID = "9f8ac5a5-4b6c-4e57-9a2f-2e3f7d0b1c44"
 OTHER_ARRAY_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 # LFP recordings need CoreNEURON.
@@ -186,7 +188,7 @@ class TestNeuronCount:
 
         updates = db_client.calls_to("update_entity")
         assert len(updates) == 1
-        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 4}
+        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 4} | NOT_COUNTED
 
     def test_the_default_target_counts_the_whole_population(
         self, circuit_config, tmp_path, db_client
@@ -194,14 +196,14 @@ class TestNeuronCount:
         generate(circuit_config(), tmp_path, db_client=db_client)
 
         updates = db_client.calls_to("update_entity")
-        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 10}
+        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 10} | NOT_COUNTED
 
     def test_an_me_model_always_counts_one_neuron(self, me_model_config, tmp_path, db_client):
         """An ME model config has no neuron_sets dictionary, so the count is fixed at one."""
         generate(me_model_config(), tmp_path, db_client=db_client)
 
         updates = db_client.calls_to("update_entity")
-        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 1}
+        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 1} | NOT_COUNTED
 
     def test_the_update_targets_the_simulation_entity(self, circuit_config, tmp_path, db_client):
         config = circuit_config()

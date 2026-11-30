@@ -36,6 +36,7 @@ from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest impo
 from tests.utils import CIRCUIT_DIR
 
 N_CELLS = 10
+NOT_COUNTED = {"number_synapses": 0, "number_synapses_in_replay": 0, "number_spikes_in_replay": 0}
 N_SYNAPSES = 471 + 260 + 176
 
 
@@ -205,7 +206,7 @@ def test_a_circuit_that_cannot_be_read_records_the_neurons_only(db_client, tmp_p
     with caplog.at_level(logging.WARNING):
         generate(config(), tmp_path / "out", db_client=db_client)
 
-    assert recorded(db_client) == {"number_neurons": N_CELLS}
+    assert recorded(db_client) == {"number_neurons": N_CELLS} | NOT_COUNTED
     assert "are not counted" in caplog.text
 
 
@@ -232,10 +233,7 @@ def test_a_failed_read_is_tried_again_by_the_next_simulation(db_client, tmp_path
     generate(config(), tmp_path / "out", db_client=db_client, subdirectory="1")
 
     updates = db_client.calls_to("update_entity")
-    assert [u.kwargs["attrs_or_entity"].get("number_synapses") for u in updates] == [
-        None,
-        N_SYNAPSES,
-    ]
+    assert [u.kwargs["attrs_or_entity"]["number_synapses"] for u in updates] == [0, N_SYNAPSES]
 
 
 def test_staged_edges_are_read_from_disk(db_client, full_circuit, tmp_path, monkeypatch):
@@ -255,4 +253,4 @@ def test_a_local_circuit_records_the_neurons_only(db_client, full_circuit, tmp_p
 
     generate(local, tmp_path / "out", db_client=db_client)
 
-    assert recorded(db_client) == {"number_neurons": N_CELLS}
+    assert recorded(db_client) == {"number_neurons": N_CELLS} | NOT_COUNTED
