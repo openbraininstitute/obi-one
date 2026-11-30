@@ -67,6 +67,7 @@ class SkeletonizationTask(Task):
                     else f"Reconstructed morphology of neuron {cell_id}"
                 ),
                 em_dense_reconstruction_dataset=em_dense_reconstruction_dataset,
+                dense_reconstruction_cell_id=cell_id,
             ),
             parameters=ProcessParameters(
                 mesh_path=em_cell_mesh_asset.path,
@@ -122,6 +123,11 @@ class SkeletonizationTask(Task):
             work_dir=work_dir,
             parameters=inputs.parameters,
         )
+        if inputs.parameters.segment_spines and outputs.h5_combined_morphology_file is None:
+            inputs.metadata.cell_morphology_description = (
+                f"Reconstructed morphology of neuron "
+                f"{inputs.metadata.dense_reconstruction_cell_id}. No spines were found."
+            )
         generated_entity = None
         if execution_activity_id is not None:
             L.info("Registering entities...")

@@ -93,7 +93,7 @@ def _create_process_outputs(
             - H5 morphology file (derived from SWC)
             - SWC morphology file
             - ASC morphology file
-            - Combined H5 morphology file with spines, if spines were segmented
+            - Combined H5 morphology file with spines, if spines were segmented and found
 
     Raises:
         OBIONEError
@@ -122,16 +122,14 @@ def _create_process_outputs(
         msg = f"No HDF5 morphology file {h5_path.name} found in the output location"
         raise OBIONEError(msg)
 
-    if segment_spines and not _has_spines(spiny_morph_path):
-        msg = "No spines were found. Disable 'Remove spines from skeleton' to skeletonize it."
-        raise OBIONEError(msg)
-
     # Rename the combined morphology by adding "_with_spines" suffix
     combined_morph_path = None
-    if segment_spines:
+    if segment_spines and _has_spines(spiny_morph_path):
         combined_morph_path = spiny_morph_path.rename(
             spiny_morph_path.with_name(f"{stem_name}{SPINY_MORPH_PATH_SUFFIX}.h5")
         )
+    elif segment_spines:
+        L.warning("No spines were found: the morphology is registered without spines.")
 
     # Produce complimentary ASC morphologies from the original SWC
     morpho = morphio.mut.Morphology(str(h5_path))

@@ -819,12 +819,38 @@ def test_create_single_entity_with_config(
     assert len(asset_uploads) >= 1
 
 
-def test_create_process_outputs_raises_when_no_spines(tmp_path):
+def test_create_process_outputs_without_spines_found(tmp_path):
+    morph = morphio.mut.Morphology()
+    morph.soma.points = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    morph.soma.diameters = [1, 1, 1]
+    morph.write(tmp_path / "morph-morphology.h5")
     (tmp_path / "morph-morphology.swc").touch()
-    (tmp_path / "morph-morphology.h5").touch()
     h5py.File(tmp_path / "morph_with_spines.h5", "w").close()
 
-    with pytest.raises(OBIONEError, match="No spines were found"):
-        _create_process_outputs(
-            mesh_path=tmp_path / "morph.obj", output_dir=tmp_path, segment_spines=True
+    result = _create_process_outputs(
+        mesh_path=tmp_path / "morph.obj", output_dir=tmp_path, segment_spines=True
+    )
+
+    assert result.h5_combined_morphology_file is None
+
+
+def test_execute_describes_morphology_without_spines_found(skeletonization_single_config):
+    module = "obi_one.scientific.tasks.skeletonization.task"
+    inputs = Mock()
+    inputs.parameters.segment_spines = True
+    inputs.metadata.dense_reconstruction_cell_id = 123
+    with (
+        patch.object(SkeletonizationTask, "_create_inputs", return_value=inputs),
+        patch(f"{module}.run_process") as run_process,
+        patch(f"{module}.register_output_resource"),
+        patch.object(SkeletonizationTask, "_get_execution_activity"),
+        patch.object(SkeletonizationTask, "_update_execution_activity"),
+    ):
+        run_process.return_value.h5_combined_morphology_file = None
+        SkeletonizationTask(config=skeletonization_single_config).execute(
+            db_client=Mock(), execution_activity_id="activity"
         )
+
+    assert inputs.metadata.cell_morphology_description == (
+        "Reconstructed morphology of neuron 123. No spines were found."
+    )
