@@ -136,6 +136,15 @@ def test_node_set_warns_only_when_it_is_a_subset(tmp_path, caplog):
     assert "'node_set' is ignored by NEST" in caplog.text
 
 
+def test_undefined_node_set_is_warned(circuit, caplog):
+    config = load_json(circuit.simulation_config)
+    config["node_set"] = "not_a_real_set"
+    write_json(config, circuit.simulation_config)
+    with caplog.at_level(logging.WARNING):
+        NestSonataNetwork(circuit.simulation_config)
+    assert "'node_set' is ignored by NEST" in caplog.text
+
+
 def test_no_warning_without_ignored_keys(circuit, caplog):
     with caplog.at_level(logging.WARNING):
         NestSonataNetwork(circuit.simulation_config)

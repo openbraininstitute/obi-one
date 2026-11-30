@@ -172,7 +172,9 @@ class NestSonataNetwork:
                 if set(self._node_set_ids(node_set, name).tolist()) != set(range(size)):
                     return False
         except ValueError:
-            return True  # unresolved set: do not warn; materialize will fail where it is used
+            # Unknown set or missing node_sets_file: top-level node_set is never materialized for
+            # Create, so warn rather than treating the typo as full coverage.
+            return False
         return True
 
     def _check_reports(self) -> dict[str, soma_reports.Frames]:
