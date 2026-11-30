@@ -15,7 +15,6 @@ from obi_one.scientific.blocks.neuron_sets.specific import (
     AllVirtualNeurons,
 )
 from obi_one.scientific.blocks.recordings.soma import (
-    SimulationDtTimeWindowSomaVoltageRecording,
     TimeWindowSomaVoltageRecording,
 )
 from obi_one.scientific.library.circuit import Circuit
@@ -188,10 +187,7 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
     def _recording_frames(self, name: str, recording: NestRecordingUnion) -> soma_reports.Frames:
         """The frames the runner records for *recording*, refusing a Timestep it cannot sample."""
         start, end = 0.0, self.initialize.simulation_length
-        if isinstance(
-            recording,
-            TimeWindowSomaVoltageRecording | SimulationDtTimeWindowSomaVoltageRecording,
-        ):
+        if isinstance(recording, TimeWindowSomaVoltageRecording):
             start, end = recording.start_time, min(recording.end_time, end)
         try:
             return soma_reports.Frames.of(

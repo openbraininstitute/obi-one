@@ -1,5 +1,6 @@
 """How recording blocks become the ``reports`` section of the generated SONATA config."""
 
+import typing
 from typing import get_args
 
 import pytest
@@ -98,14 +99,23 @@ class TestUnionCoverage:
             "SimulationDtTimeWindowSomaVoltageRecording",
         }
 
-    def test_nest_offers_both_timestep_variants_of_the_soma_recordings(self):
-        """NEST samples a report every whole number of steps, so a Timestep of its own works."""
+    def test_nest_offers_the_soma_recordings_with_a_timestep_of_their_own(self):
+        """NEST samples a report every whole number of steps, so a Timestep of its own works.
+
+        The simulation-timestep variants share their titles, so offering them too would list two
+        entries the form cannot tell apart; a Timestep of 0.025 ms records every step.
+        """
         assert union_member_names(NestRecordingUnion) == {
             "SomaVoltageRecording",
             "TimeWindowSomaVoltageRecording",
-            "SimulationDtSomaVoltageRecording",
-            "SimulationDtTimeWindowSomaVoltageRecording",
         }
+
+    def test_the_variants_a_simulator_offers_have_distinct_titles(self):
+        """The form tells the offered recordings apart by their titles."""
+        for union in (NestRecordingUnion, Brian2RecordingUnion):
+            members = typing.get_args(typing.get_args(union)[0])
+            titles = [member.title for member in members]
+            assert len(titles) == len(set(titles))
 
 
 class TestSomaVoltageRecording:

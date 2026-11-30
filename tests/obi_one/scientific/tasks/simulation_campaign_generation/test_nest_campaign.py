@@ -52,7 +52,6 @@ from obi_one.scientific.blocks.neuron_sets.specific import (
     AllVirtualNeurons,
 )
 from obi_one.scientific.blocks.recordings.soma import (
-    SimulationDtSomaVoltageRecording,
     SomaVoltageRecording,
     TimeWindowSomaVoltageRecording,
 )
@@ -169,8 +168,6 @@ class TestOfferedBlocks:
         assert offered(NestRecordingUnion) == {
             "SomaVoltageRecording",
             "TimeWindowSomaVoltageRecording",
-            "SimulationDtSomaVoltageRecording",
-            "SimulationDtTimeWindowSomaVoltageRecording",
         }
 
     def test_neuron_sets(self):
@@ -503,7 +500,7 @@ class TestRunsInNest:
                 maximum_amplitude=0.0, duration=10.0
             ),
             "Voltage": SomaVoltageRecording(dt=0.1),
-            "VoltageStep": SimulationDtSomaVoltageRecording(),
+            "VoltageStep": SomaVoltageRecording(dt=0.025),
             "Window": TimeWindowSomaVoltageRecording(dt=0.5, start_time=20.0, end_time=60.0),
             "Scale": ScaleWeightSynapticManipulation(weight_scaling=1.0),
         }

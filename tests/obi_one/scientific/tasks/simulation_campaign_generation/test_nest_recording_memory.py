@@ -12,7 +12,6 @@ from obi_one.core.exception import ConfigValidationError
 from obi_one.core.tuple import NamedTuple
 from obi_one.scientific.blocks.neuron_sets.id import PointPopulationIDNeuronSet
 from obi_one.scientific.blocks.recordings.soma import (
-    SimulationDtSomaVoltageRecording,
     SomaVoltageRecording,
     TimeWindowSomaVoltageRecording,
 )
@@ -130,7 +129,7 @@ class TestNestRecordingMemory:
 
         assert result.reports["Voltage"]["dt"] == pytest.approx(0.4)
 
-    def test_the_simulation_timestep_recording_is_counted_at_that_timestep(
+    def test_a_recording_on_the_simulation_timestep_is_counted_at_that_timestep(
         self, nest_circuit, tmp_path
     ):
         """One neuron at 0.025 ms is 4,000 frames, four times the 0.1 ms limit."""
@@ -140,7 +139,7 @@ class TestNestRecordingMemory:
             circuit=nest_circuit,
             blocks={
                 "Neuron": neuron,
-                "Voltage": lambda: SimulationDtSomaVoltageRecording(neuron_set=neuron.ref),
+                "Voltage": lambda: SomaVoltageRecording(neuron_set=neuron.ref, dt=0.025),
             },
         )
 
