@@ -7,6 +7,7 @@ from pathlib import Path
 
 import libsonata
 from entitysdk.client import Client
+from pydantic import BaseModel, ConfigDict
 
 from obi_one.db_sdk.circuit import circuit_file_opener
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
@@ -20,6 +21,16 @@ from obi_one.scientific.library.circuit_synapses import (
 )
 from obi_one.scientific.library.constants import SONATA
 from obi_one.scientific.library.replay_inputs import count_replay, replayed_synapses
+
+
+class SimulationCounts(BaseModel):
+    """The counts the estimator sizes a simulation from; 0 is not counted."""
+
+    model_config = ConfigDict(frozen=True)
+
+    number_synapses: int = 0
+    number_synapses_in_replay: int = 0
+    number_spikes_in_replay: int = 0
 
 
 def replay_spike_files(sonata_config: dict, directory: Path) -> list[Path]:
@@ -37,7 +48,7 @@ def simulation_synapse_counts(
     staged: Circuit,
     node_ids: dict[str, list[int]],
     spike_files: list[Path],
-) -> dict[str, int]:
+) -> SimulationCounts:
     """Count the synapses onto the simulated cells, those with a replayed source, and the spikes."""
     entity = circuit.entity(db_client)
     asset = db_client.select_assets(entity, SONATA_CIRCUIT_ASSET_SELECTION).one()
@@ -62,8 +73,8 @@ def simulation_synapse_counts(
         sizes = {pop: config.node_population(pop).size for pop in config.node_populations}
         replay = count_replay(spike_files, sizes)
         replayed, spikes = replayed_synapses(by_source, replay.sources, sizes), replay.spikes
-    return {
-        "number_synapses": round(sum(by_source.values())),
-        "number_synapses_in_replay": replayed,
-        "number_spikes_in_replay": spikes,
-    }
+    return SimulationCounts(
+        number_synapses=round(sum(by_source.values())),
+        number_synapses_in_replay=replayed,
+        number_spikes_in_replay=spikes,
+    )
