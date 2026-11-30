@@ -2553,7 +2553,7 @@ requires-dist = [
     { name = "sentry-sdk", marker = "extra == 'service'", specifier = ">=2.65.0" },
     { name = "sonata-simplify", extras = ["reduction", "simulation"], marker = "extra == 'simplification'", specifier = ">=0.3.0", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "starlette", marker = "extra == 'service'" },
-    { name = "ultraliser", marker = "extra == 'meshing'", specifier = ">=2.1.9", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
+    { name = "ultraliser", marker = "extra == 'meshing'", specifier = ">=3.0.6", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "uvicorn", marker = "extra == 'service'" },
 ]
 provides-extras = ["bluecellulab", "brian2", "circuit-extraction", "emodel", "connectivity", "meshing", "simplification", "notebooks", "service", "all", "bluerecording"]
@@ -3757,7 +3757,7 @@ wheels = [
 
 [[package]]
 name = "ultraliser"
-version = "2.2.9"
+version = "3.0.6"
 source = { registry = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" }
 dependencies = [
     { name = "connectome-utilities" },
@@ -3769,11 +3769,13 @@ dependencies = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "scipy" },
+    { name = "tables" },
     { name = "tqdm" },
 ]
+sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/3.0.6/ultraliser-3.0.6.tar.gz", hash = "sha512:7a2cc951d30221cf855694e311f832fd266281ca4030a5926a87f4a7bfe7b682fc07476be374b0e40f06b54d49935671ad8b0a2edb206c9afb2c0834250475f3", size = 9167462, upload-time = "2026-11-26T11:15:51.681Z" }
 wheels = [
-    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/2.2.9/ultraliser-2.2.9-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha512:d8302029ea0981ec4c533426260dedb174840e3b3f56a16f5de4f7cbeafb325d92e7fe6951c59a00ac3c00fc3bd98b5738553d6cb919df658c135e50db06aae6", size = 7654415, upload-time = "2026-09-29T08:44:54.754Z" },
-    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/2.2.9/ultraliser-2.2.9-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha512:30e34eaccf2c8564b6a88fd309111e45b7df3afdccf86538f60d78288ec18bc97865c283d9300916d338636ad43adf7c5da7463ded1587bba80143a1661b8e0d", size = 8032732, upload-time = "2026-09-29T08:37:43.626Z" },
+    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/3.0.6/ultraliser-3.0.6-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha512:7d7934786b661ffcc893a303972ed2488ee4a644164c8d6c1e8dd9f755deba643529c23c564e247a173cfb6268eacfac3aa1ae7567a7774f79818f8e8e054284", size = 9104261, upload-time = "2026-11-26T11:15:50.648Z" },
+    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/3.0.6/ultraliser-3.0.6-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha512:2e7526e1affb54a6adfba1997d5c822669606d3a6768a35c08d1b1a15118ea82a92b5691c370d90f31c38d138d1d8ca4af2d060a4fb5b34694367e630dda9d76", size = 9674887, upload-time = "2026-11-26T11:15:51.168Z" },
 ]
 
 [[package]]

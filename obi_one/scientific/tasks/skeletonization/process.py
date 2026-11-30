@@ -65,14 +65,9 @@ def _run_process_executable(parameters: ProcessParameters, output_dir: Path) -> 
     )
 
 
-def _store_uncompressed(h5_path: Path) -> None:
-    """Store the datasets uncompressed: MorphIO cannot read those of Ultraliser 3."""
-    with h5py.File(h5_path, "r+") as h5:
-        for name, item in list(h5.items()):
-            if isinstance(item, h5py.Dataset) and item.compression:
-                data = item[()]
-                del h5[name]
-                h5.create_dataset(name, data=data)
+def _has_spines(h5_path: Path) -> bool:
+    with h5py.File(h5_path, "r") as h5:
+        return "spines" in h5
 
 
 def _create_process_outputs(
@@ -98,8 +93,7 @@ def _create_process_outputs(
             - H5 morphology file (derived from SWC)
             - SWC morphology file
             - ASC morphology file
-            - Combined H5 morphology file (with reconstructed spines,
-                and optional raw segmented spines), if spines were segmented
+            - Combined H5 morphology file with spines, if spines were segmented
 
     Raises:
         OBIONEError
@@ -107,8 +101,8 @@ def _create_process_outputs(
     """
     stem_name = mesh_path.stem  # e.g. foo/bar.h5 -> bar
 
-    # Ultraliser 3 writes "<stem>-with-spines.h5", earlier releases "<stem>.h5"
-    spiny_morph_path = output_dir / f"{stem_name}-with-spines.h5"
+    # Ultraliser 3.0.5+ writes "<stem>_with_spines.h5", releases before 3 "<stem>.h5"
+    spiny_morph_path = output_dir / f"{stem_name}{SPINY_MORPH_PATH_SUFFIX}.h5"
     if not spiny_morph_path.exists():
         spiny_morph_path = output_dir / f"{stem_name}.h5"
 
@@ -128,7 +122,9 @@ def _create_process_outputs(
         msg = f"No HDF5 morphology file {h5_path.name} found in the output location"
         raise OBIONEError(msg)
 
-    _store_uncompressed(h5_path)
+    if segment_spines and not _has_spines(spiny_morph_path):
+        msg = "No spines were found. Disable 'Remove spines from skeleton' to skeletonize it."
+        raise OBIONEError(msg)
 
     # Rename the combined morphology by adding "_with_spines" suffix
     combined_morph_path = None

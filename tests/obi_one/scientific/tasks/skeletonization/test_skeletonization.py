@@ -432,7 +432,7 @@ def test_create_process_outputs_raises_when_no_morphology_h5(tmp_path):
         )
 
 
-@pytest.mark.parametrize("combined_name", ["morph-with-spines.h5", "morph.h5"])
+@pytest.mark.parametrize("combined_name", ["morph_with_spines.h5", "morph.h5"])
 @pytest.mark.parametrize("segment_spines", [True, False])
 def test_create_process_outputs_success(tmp_path, segment_spines, combined_name):
     out = tmp_path / "outputs"
@@ -454,17 +454,14 @@ def test_create_process_outputs_success(tmp_path, segment_spines, combined_name)
 
     mesh_path = tmp_path / "morph.obj"
 
-    (out / combined_name).touch()
+    with h5py.File(out / combined_name, "w") as h5:
+        h5.create_group("spines")
 
     morph = morphio.mut.Morphology(morphio.Morphology(swc_contents, "swc"))
     swc_path = out / "morph-morphology.swc"
     morph.write(swc_path)
     h5_path = out / "morph-morphology.h5"
     morph.write(h5_path)
-    with h5py.File(h5_path, "r+") as h5:
-        points = h5["points"][()]
-        del h5["points"]
-        h5.create_dataset("points", data=points, compression="gzip")
 
     result = _create_process_outputs(
         mesh_path=mesh_path, output_dir=out, segment_spines=segment_spines
@@ -479,7 +476,8 @@ def test_create_process_outputs_success(tmp_path, segment_spines, combined_name)
         morph.as_immutable().points
     )
     assert result.asc_morphology_file.exists()
-    assert combined_path.exists() is segment_spines
+    if segment_spines:
+        assert combined_path.exists()
 
 
 def test_register_output_resource_creates_protocol_when_missing(
@@ -819,3 +817,14 @@ def test_create_single_entity_with_config(
     requests = httpx_mock.get_requests()
     asset_uploads = [r for r in requests if "/task-config/" in str(r.url) and r.method == "POST"]
     assert len(asset_uploads) >= 1
+
+
+def test_create_process_outputs_raises_when_no_spines(tmp_path):
+    (tmp_path / "morph-morphology.swc").touch()
+    (tmp_path / "morph-morphology.h5").touch()
+    h5py.File(tmp_path / "morph_with_spines.h5", "w").close()
+
+    with pytest.raises(OBIONEError, match="No spines were found"):
+        _create_process_outputs(
+            mesh_path=tmp_path / "morph.obj", output_dir=tmp_path, segment_spines=True
+        )
