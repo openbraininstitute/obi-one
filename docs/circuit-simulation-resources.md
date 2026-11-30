@@ -88,8 +88,9 @@ The Azure pools autoscale with the active tasks and allocate their VMs in the su
 ## What it gives
 
 - The CA1 job (9,587 cells, 219.1M synapses, 5.4% of the CA3 sources replayed) gets 2 nodes of cell_a: it ran out of memory on one node and ran on two.
+- On staging PCS, five simulations generated and launched through the service ran with the nodes it gave them (1 to 3 of cell_a), at 229 to 549 GB per node against 236 to 667 GB estimated and 691 GB usable: the CA1 job's form with LFP, every CA3 source at 10 Hz, rCA1 slices on one and three nodes, and SSCX nbS1-HEX0 ([measurements](circuit-simulation-memory-measurements.md#on-staging-pcs)).
 - The same with every CA3 source spiking at 10 Hz for 5 s (13.4M spikes) gets 3: the spikes take about 100 GB of every node before the margin, 114 GB with it.
 - SSCX circuits get the `min_gb_per_cell` floor, as before. Of 122 circuits of staging and production simulated whole, 112 get the nodes of the 0.03 rule and the 10 rCA1 circuits whose synapses need them more; none get fewer.
 - The whole rCA1 circuit (456k cells) needs 54 nodes, more than the 20 of cell_a, and is refused; its node sets fit up to about 170k cells without replay, 110k with every CA3 source replayed.
 
-What the model does not cover: recordings (their buffers are a few MB per rank, within the noise of the runs), runs much longer than 3 s (a 3 s run used 4% more than a 100 ms one), more than 16 ranks (the per-rank terms are extrapolated to 176 and 192), and circuits whose cells were not measured, which the floor covers.
+What the model does not cover: recordings (their buffers are a few MB per rank, within the noise of the runs), runs much longer than 3 s (a 3 s run used 4% more than a 100 ms one), 176 ranks per node (cell_b; 192 was checked on cell_a), electrical synapses (1.6% of the synapses of the thalamoreticular circuits, the only ones with them), and circuits whose cells were not measured, which the floor covers.
