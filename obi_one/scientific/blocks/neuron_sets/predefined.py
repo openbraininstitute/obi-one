@@ -38,7 +38,7 @@ NodeSetType = CircuitNode | list[CircuitNode]
 _MAX_FLATTEN_DEPTH = 10
 
 
-def _flatten_node_set(node_sets: dict, name: str, depth: int = 0) -> list[dict] | None:
+def flatten_node_set(node_sets: dict, name: str, depth: int = 0) -> list[dict] | None:
     """Flattens a node set into the union of basic clause objects it stands for.
 
     A SONATA compound node set is a list of node set names whose selections are unioned, so a
@@ -60,7 +60,7 @@ def _flatten_node_set(node_sets: dict, name: str, depth: int = 0) -> list[dict] 
     for member in definition:
         if not isinstance(member, str):
             return None
-        member_clauses = _flatten_node_set(node_sets, member, depth + 1)
+        member_clauses = flatten_node_set(node_sets, member, depth + 1)
         if member_clauses is None:
             return None
         clause_objects.extend(member_clauses)
@@ -269,7 +269,7 @@ class PredefinedPopulationBaseNeuronSet(PredefinedBaseNeuronSet, PopulationBaseN
         self.check_node_set(circuit)
         self.check_populations_in_circuit(circuit)
 
-        clause_objects = _flatten_node_set(
+        clause_objects = flatten_node_set(
             circuit.sonata_circuit.node_sets.content,
             self.node_set,  # ty:ignore[invalid-argument-type]
         )

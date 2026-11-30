@@ -44,11 +44,16 @@ The config reuses the shared blocks, restricted to what the runner executes:
 | Stimuli | `ConstantCurrentClampSomaticStimulus`, `LinearCurrentClampSomaticStimulus`, `MultiPulseCurrentClampSomaticStimulus`, `SimulationDtSinusoidalCurrentClampSomaticStimulus`, and the five spike stimuli (`synapse_replay`) |
 | Recordings | `SomaVoltageRecording`, `TimeWindowSomaVoltageRecording`, and their simulation-timestep variants |
 | Synaptic manipulations | `ConnectSynapticManipulation`, `DisconnectSynapticManipulation`, `ScaleWeightSynapticManipulation` |
-| Neuron sets | point and virtual neuron sets |
+| Neuron sets | point and virtual neuron sets, and `AllPopulationNeurons` (every neuron, of every population) |
 
 `SinusoidalCurrentClampSomaticStimulus` is not offered, because NEST samples a sinusoid on the simulation timestep and would ignore its Timestep. Noise, Ornstein-Uhlenbeck, threshold-relative, voltage clamp and electric field stimuli have no NEST module in the spec. The simulation's neuron set is hidden, because NEST simulates every point neuron. The initial voltage is offered as for NEURON (default -80 mV): the runner sets every point neuron's `V_m` to it before the simulation starts.
 
-Every untargeted block falls back to `"Default: All Point Neurons"`, except the source of a spike stimulus. When every virtual population of the circuit projects onto a point population, an untargeted spike source is `"Default: All Virtual Neurons"`: the virtual populations of a simplified circuit are its projections, which stay silent unless spikes are replayed from them. Otherwise the source is the point neurons. A manipulation's presynaptic set falls back to the point neurons like the other blocks, so a manipulation of the projections names a virtual neuron set.
+Every untargeted block falls back to `"Default: All Point Neurons"`, except two sources, which the config declares in `default_blocks` and the form shows as their defaults. The virtual populations of a simplified circuit are its projections: they stay silent unless spikes are replayed from them, and all external input reaches the point neurons through them.
+
+- The source of a spike stimulus defaults to `"Default: All Virtual Neurons"`. On a circuit without a virtual population, a spike stimulus has to name its source.
+- The presynaptic set of a synaptic manipulation defaults to `"Default: All Neurons"`, every neuron of every population. An untargeted Disconnect, Connect or Scale weight therefore acts on every synapse onto its postsynaptic set, the projections as well as the recurrent synapses. Naming a point neuron set restricts it to the recurrent synapses, and a virtual one to the projections. A manipulation of a projection acts on its synapses only while spikes are replayed from it.
+
+Neither default reads the circuit. In the service, generation stages only a circuit's nodes and node sets, so nothing at generation can depend on the edges.
 
 Generation refuses, before anything is written, what the runner would refuse once launched:
 
@@ -56,14 +61,14 @@ Generation refuses, before anything is written, what the runner would refuse onc
 - a recording whose Timestep is not a multiple of 0.025 ms;
 - a synaptic manipulation timed between two steps;
 - a pulse longer than its period;
-- a current clamp whose neuron set contains no `nest_point` neuron;
+- a current clamp whose neuron set contains no `nest_point` neuron. When the set resolves to no neuron at all, the message names the node attributes it filters on that no population has: a simplified circuit keeps the node sets of the circuit it came from, such as `Excitatory = {"synapse_class": "EXC"}`, but not the attributes they filter on;
 - recordings over the memory limit.
 
 The connection override and pulse checks call the runner's own parsing (`connection_overrides.parse_overrides`, `current_clamps.pulse_steps`), and the recording frames come from `soma_reports.Frames`, so generation and the runner agree.
 
 Each recording has its own multimeter, sampled on its own Timestep over its own window, and NEST holds every sample until the run ends. Generation adds up neurons x frames over the recordings and refuses more than `MAX_NEST_RECORDED_SAMPLES` (4e7). The limit was measured with `simulate_nest` on circuits of unconnected neurons: about 104 bytes of peak memory per sample, so 4e7 samples take 4.2 GB of the job's 8 GB. A recording without a neuron set records every point neuron; a smaller neuron set, a shorter window or a coarser Timestep records fewer samples.
 
-The config adds two hooks to `BaseSimulationScanConfig`, which the other simulators keep as no-ops: `default_spike_source_population_type`, the population type an untargeted spike source defaults to, and `validate_sonata_config`, called by the generation task once the inputs, reports and connection overrides are assembled.
+The config adds a hook to `BaseSimulationScanConfig`, which the other simulators keep as a no-op: `validate_sonata_config`, called by the generation task once the inputs, reports and connection overrides are assembled. The presynaptic set of the synaptic manipulations carries the `SYNAPTIC_MANIPULATION_SOURCE` reference tag; only the NEST config gives it a default, so the other simulators keep theirs.
 
 `examples/obi_one/scientific/tasks/generate_simulations/NEST/nest_circuit_simulation.ipynb` is a worked example. It builds a campaign with these blocks for the NEST export of a simplified circuit (by default the newest export written by `run_simplification_local.ipynb`), generates the SONATA config, shows a refusal at generation, and runs the simulation with `run_simulation`.
 

@@ -5,9 +5,15 @@ from libsonata import SimulatorType
 from pydantic import Field, PositiveFloat
 
 from obi_one.core.exception import ConfigValidationError
+from obi_one.core.fill_none_references import BlockDefault
 from obi_one.core.schema import SchemaKey, UIElement
-from obi_one.scientific.blocks.neuron_sets.base import NeuronSetPopulationType
-from obi_one.scientific.blocks.neuron_sets.specific import AllPointNeurons
+from obi_one.scientific.blocks.neuron_sets.base import NeuronSet
+from obi_one.scientific.blocks.neuron_sets.predefined import flatten_node_set
+from obi_one.scientific.blocks.neuron_sets.specific import (
+    AllPointNeurons,
+    AllPopulationNeurons,
+    AllVirtualNeurons,
+)
 from obi_one.scientific.blocks.recordings.soma import (
     SimulationDtTimeWindowSomaVoltageRecording,
     TimeWindowSomaVoltageRecording,
@@ -22,17 +28,23 @@ from obi_one.scientific.library.simulation.nest import (
 from obi_one.scientific.library.simulation.nest.constants import (
     NEURON_TYPES,
     NODE_TYPES,
-    TYPE_VIRTUAL,
 )
 from obi_one.scientific.tasks.generate_simulations.config.base import (
     BaseSimulationScanConfig,
     BlockGroup,
 )
-from obi_one.scientific.unions_and_references.neuron_sets import PointNeuronSetReference
+from obi_one.scientific.unions_and_references.combined_neuron_sets import (
+    AllPopulationNeuronSetReference,
+)
+from obi_one.scientific.unions_and_references.neuron_sets import (
+    PointNeuronSetReference,
+    VirtualNeuronSetReference,
+)
 from obi_one.scientific.unions_and_references.recordings import (
     NestRecordingUnion,
     RecordingReference,
 )
+from obi_one.scientific.unions_and_references.reference_tags import ReferenceTag
 from obi_one.scientific.unions_and_references.timestamps import (
     TimestampsReference,
     TimestampsUnion,
@@ -57,6 +69,11 @@ MAX_NEST_RECORDED_SAMPLES = 40_000_000
 
 CLAMP_MODULES = frozenset({"linear", "pulse", "sinusoidal"})
 
+# The keys of a node set clause that select nodes by something other than a node attribute.
+NODE_SET_SELECTION_KEYS = frozenset({"population", "node_id"})
+
+DEFAULT_ALL_NEURONS_NAME = "Default: All Neurons"
+
 
 class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
     """Abstract base class for NEST-based simulation scan configurations."""
@@ -64,9 +81,9 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
     _target_simulator: ClassVar[SimulatorType] = SimulatorType.NEST
     _timestep: ClassVar[PositiveFloat] = SIMULATION_TIMESTEP_MILLISECONDS
 
-    # The simulation, recordings, current clamps, spike targets and manipulations fall back to
-    # all point neurons. Only the source of a spike stimulus defaults to the virtual neurons, see
-    # `default_spike_source_population_type`.
+    # The simulation, recordings, current clamps, spike targets and manipulation targets fall
+    # back to all point neurons. The sources of spike stimuli and manipulations are declared in
+    # `default_blocks`.
     default_node_set_name: ClassVar[str] = "Default: All Point Neurons"
     default_neuron_set_type: ClassVar[type[AllPointNeurons]] = AllPointNeurons
 
@@ -134,28 +151,31 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
             )
             raise ConfigValidationError(msg)
 
-    @override
-    def default_spike_source_population_type(
-        self, circuit: Circuit | None
-    ) -> NeuronSetPopulationType | None:
-        """The virtual neurons, when every virtual population projects onto a point population.
+    @staticmethod
+    def default_blocks() -> dict[str, BlockDefault]:
+        """What an unset spike source and an unset manipulation source stand for.
 
-        The virtual populations of a simplified circuit are its projections, which stay silent
-        unless spikes are replayed from them. A virtual population without edges onto a point
-        population cannot be a replay source, so then the simulation default is kept.
+        The virtual populations of a simplified circuit are its projections: they are silent
+        unless spikes are replayed from them, and all external input reaches the point neurons
+        through them. So an unset spike source replays from every virtual neuron, and an unset
+        manipulation source covers every neuron, so that it acts on the projections as well as
+        on the recurrent synapses. Neither reads the circuit, whose edge files generation does
+        not stage.
         """
-        if circuit is None:
-            return None
-        nodes, edges = circuit.sonata_circuit.nodes, circuit.sonata_circuit.edges
-        virtual = [name for name in nodes.population_names if nodes[name].type == TYPE_VIRTUAL]
-        projecting = {
-            edges[name].source.name
-            for name in edges.population_names
-            if edges[name].target.type in NEURON_TYPES
+        return {
+            ReferenceTag.SPIKE_STIMULUS_SOURCE: BlockDefault(
+                VirtualNeuronSetReference,
+                "neuron_sets",
+                BaseSimulationScanConfig.default_virtual_node_set_name,
+                AllVirtualNeurons,
+            ),
+            ReferenceTag.SYNAPTIC_MANIPULATION_SOURCE: BlockDefault(
+                AllPopulationNeuronSetReference,
+                "neuron_sets",
+                DEFAULT_ALL_NEURONS_NAME,
+                AllPopulationNeurons,
+            ),
         }
-        if virtual and all(population in projecting for population in virtual):
-            return NeuronSetPopulationType.VIRTUAL
-        return None
 
     def _recording_frames(self, name: str, recording: NestRecordingUnion) -> soma_reports.Frames:
         """The frames the runner records for *recording*, refusing a Timestep it cannot sample."""
@@ -247,7 +267,17 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
         self, name: str, node_set: str, circuit: Circuit
     ) -> None:
         nodes = circuit.sonata_circuit.nodes
-        ids = self.neuron_sets[node_set].get_neuron_ids(circuit)  # ty:ignore[unresolved-attribute]
+        neuron_set = self.neuron_sets[node_set]  # ty:ignore[unresolved-attribute]
+        ids = neuron_set.get_neuron_ids(circuit)
+        if not any(len(node_ids) for node_ids in ids.values()):
+            msg = f"Stimulus '{name}': its neuron set '{node_set}' resolves to no neuron"
+            missing = _missing_node_set_attributes(neuron_set, circuit)
+            if missing:
+                msg += (
+                    f", because it filters on {', '.join(repr(a) for a in missing)}, which no "
+                    f"population of circuit '{circuit.name}' has"
+                )
+            raise ConfigValidationError(msg + ".")
         if not any(
             len(node_ids)
             for population, node_ids in ids.items()
@@ -261,3 +291,23 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
 
     class Initialize(BaseSimulationScanConfig.Initialize):
         pass
+
+
+def _missing_node_set_attributes(neuron_set: NeuronSet, circuit: Circuit) -> list[str]:
+    """The node attributes a predefined neuron set filters on that no population has.
+
+    A simplified circuit keeps the node sets of the circuit it was made from, such as
+    ``Excitatory = {"synapse_class": "EXC"}``, while its point populations lack most of the
+    attributes those filter on, so such a set resolves to no neuron.
+    """
+    node_set = getattr(neuron_set, "node_set", None)
+    if node_set is None:
+        return []
+    nodes = circuit.sonata_circuit.nodes
+    present = set().union(*(nodes[name].property_names for name in nodes.population_names))
+    definitions = circuit.sonata_circuit.node_sets.content
+    missing = set()
+    for name in [node_set] if isinstance(node_set, str) else node_set:
+        for clause in flatten_node_set(definitions, name) or []:
+            missing |= set(clause) - present - NODE_SET_SELECTION_KEYS
+    return sorted(missing)

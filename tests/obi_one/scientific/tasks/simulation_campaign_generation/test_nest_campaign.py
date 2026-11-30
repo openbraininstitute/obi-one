@@ -6,9 +6,14 @@ The NEST runner (``obi_one/scientific/library/simulation/nest/simulate_nest.py``
 steps, and connection overrides timed on a step. The circuit is the small SONATA-extension
 circuit the runner's own tests build: population ``exc`` (4 ``nest_point`` neurons) and population
 ``input`` (2 ``virtual`` neurons), whose edges reach ``exc`` neurons 0 and 2.
+
+Every config is generated as the service generates it: the scan's fill pass gives unset references
+their declared defaults, then the generation task runs on the result.
 """
 
+import json
 import re
+import shutil
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -18,8 +23,11 @@ import pytest
 
 from obi_one.core.exception import ConfigValidationError
 from obi_one.core.schema import SchemaKey
-from obi_one.scientific.blocks.neuron_sets.base import NeuronSetPopulationType
-from obi_one.scientific.blocks.neuron_sets.population import PointPopulationNeuronSet
+from obi_one.scientific.blocks.neuron_sets.population import (
+    PointPopulationNeuronSet,
+    VirtualPopulationNeuronSet,
+)
+from obi_one.scientific.blocks.neuron_sets.predefined import PointPopulationPredefinedNeuronSet
 from obi_one.scientific.blocks.neuron_sets.specific import AllVirtualNeurons
 from obi_one.scientific.blocks.recordings.soma import (
     SimulationDtSomaVoltageRecording,
@@ -28,6 +36,9 @@ from obi_one.scientific.blocks.recordings.soma import (
 )
 from obi_one.scientific.blocks.stimuli.spike.fully_synchronous import FullySynchronousSpikeStimulus
 from obi_one.scientific.blocks.stimuli.spike.poisson import PoissonSpikeStimulus
+from obi_one.scientific.blocks.stimuli.spike.sinusoidal_poisson import (
+    SinusoidalPoissonSpikeStimulus,
+)
 from obi_one.scientific.blocks.stimuli.stimulus import (
     ConstantCurrentClampSomaticStimulus,
     LinearCurrentClampSomaticStimulus,
@@ -40,6 +51,7 @@ from obi_one.scientific.blocks.synaptic_manipulations.connect_disconnect import 
 )
 from obi_one.scientific.blocks.timestamps.regular import RegularTimestamps
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
+from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.tasks.generate_simulations.config.nest.nest_circuit import (
     NestCircuitSimulationSingleConfig,
@@ -47,19 +59,23 @@ from obi_one.scientific.tasks.generate_simulations.config.nest.nest_circuit impo
 from obi_one.scientific.unions_and_references.combined_neuron_sets import (
     NestSimulationNeuronSetUnion,
 )
+from obi_one.scientific.unions_and_references.reference_tags import ReferenceTag
 
 from tests.obi_one.scientific.library.simulation.nest._circuits import (
     read_soma_report,
     write_nest_circuit,
 )
 from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest import (
+    FakeDBClient,
     build_config,
-    generate,
+    generate as run_generation_task,
     union_member_names,
 )
 
 POINT_DEFAULT = "Default: All Point Neurons"
-VIRTUAL_DEFAULT = "Default: All Virtual Neurons"
+# The defaults the fill pass adds are named "Resolved Default: ..." in the generated config.
+VIRTUAL_DEFAULT = "Resolved Default: All Virtual Neurons"
+ALL_NEURONS_DEFAULT = "Resolved Default: All Neurons"
 SIMULATION_LENGTH = 100.0
 
 
@@ -70,8 +86,27 @@ def nest_circuit(tmp_path):
     return Circuit(name="nest", path=str(paths.circuit_config))
 
 
-def nest_config(circuit: Circuit, **kwargs):
+def nest_config(circuit: Circuit | CircuitFromID, **kwargs):
     return build_config(NestCircuitSimulationSingleConfig, circuit=circuit, **kwargs)
+
+
+def generate(config, tmp_path: Path, **kwargs):
+    """Fill the unset references as the scan does before the task runs, then generate."""
+    config.fill_none_references()
+    return run_generation_task(config, tmp_path, **kwargs)
+
+
+def stage_nodes_only(circuit_config: Path, dest_dir: Path) -> Circuit:
+    """Copy what ``stage_circuit_nodes`` stages: the config, the node sets and the node files."""
+    dest_dir.mkdir(parents=True)
+    source_dir = circuit_config.parent
+    shutil.copy(circuit_config, dest_dir)
+    shutil.copy(source_dir / "node_sets.json", dest_dir)
+    for nodes in json.loads(circuit_config.read_text(encoding="utf-8"))["networks"]["nodes"]:
+        relative = nodes["nodes_file"].removeprefix("$BASE_DIR/")
+        (dest_dir / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(source_dir / relative, dest_dir / relative)
+    return Circuit(name="nodes only", path=str(dest_dir / circuit_config.name))
 
 
 def spike_times(directory: Path) -> list[float]:
@@ -130,6 +165,16 @@ class TestCircuitValidation:
 
 
 class TestDefaultNeuronSets:
+    def test_the_form_shows_the_declared_defaults(self):
+        defaults = NestCircuitSimulationSingleConfig.model_json_schema()["reference_tag_defaults"]
+
+        assert defaults[ReferenceTag.SPIKE_STIMULUS_SOURCE]["name"] == (
+            "Default: All Virtual Neurons"
+        )
+        assert defaults[ReferenceTag.SYNAPTIC_MANIPULATION_SOURCE]["name"] == (
+            "Default: All Neurons"
+        )
+
     def test_untargeted_blocks_use_all_point_neurons(self, nest_circuit, tmp_path):
         config = nest_config(
             nest_circuit,
@@ -146,7 +191,23 @@ class TestDefaultNeuronSets:
         assert result.inputs["Clamp_0"]["node_set"] == POINT_DEFAULT
         assert result.reports["Voltage"]["cells"] == POINT_DEFAULT
         (override,) = result.sonata_config["connection_overrides"]
-        assert override["source"] == override["target"] == POINT_DEFAULT
+        assert override["target"] == POINT_DEFAULT
+
+    def test_an_untargeted_manipulation_acts_on_the_synapses_of_every_population(
+        self, nest_circuit, tmp_path
+    ):
+        """All external input of a simplified circuit arrives through its virtual projections."""
+        config = nest_config(nest_circuit, blocks={"Disconnect": DisconnectSynapticManipulation()})
+
+        result = generate(config, tmp_path / "out")
+
+        (override,) = result.sonata_config["connection_overrides"]
+        assert override["source"] == ALL_NEURONS_DEFAULT
+        populations = {
+            result.node_sets[member]["population"]
+            for member in result.node_sets[override["source"]]
+        }
+        assert populations == {"exc", "input"}
 
     def test_an_untargeted_spike_stimulus_replays_from_the_virtual_neurons(
         self, nest_circuit, tmp_path
@@ -163,31 +224,68 @@ class TestDefaultNeuronSets:
         spike_file = libsonata.SpikeReader(str(result.directory / replay["spike_file"]))
         assert spike_file.get_population_names() == ["input"]
 
-    def test_the_point_neurons_stay_the_source_when_a_virtual_population_projects_nowhere(self):
-        """A virtual population without edges onto a point population cannot be replayed."""
-        nodes = {"exc": MagicMock(type="nest_point"), "input": MagicMock(type="virtual")}
-        circuit = MagicMock()
-        circuit.sonata_circuit.nodes.population_names = list(nodes)
-        circuit.sonata_circuit.nodes.__getitem__.side_effect = nodes.__getitem__
-        circuit.sonata_circuit.edges.population_names = []
-        config = NestCircuitSimulationSingleConfig.empty_config()
+    def test_an_untargeted_spike_stimulus_needs_a_virtual_population(self, nest_circuit, tmp_path):
+        """Without projections there is nothing to replay from by default: a source is named."""
+        config_path = Path(nest_circuit.path)
+        circuit_config = json.loads(config_path.read_text(encoding="utf-8"))
+        networks = circuit_config["networks"]
+        networks["nodes"] = [n for n in networks["nodes"] if "input" not in n["populations"]]
+        networks["edges"] = [e for e in networks["edges"] if "input__exc" not in e["populations"]]
+        config_path.write_text(json.dumps(circuit_config), encoding="utf-8")
+        circuit = Circuit(name="recurrent", path=str(config_path))
+        config = nest_config(circuit, blocks={"Replay": PoissonSpikeStimulus(duration=50.0)})
 
-        assert config.default_spike_source_population_type(circuit) is None
+        with pytest.raises(ConfigValidationError, match="source neuron set has no population"):
+            generate(config, tmp_path / "out")
 
-        edge = MagicMock()
-        edge.source.name = "input"
-        edge.target.type = "nest_point"
-        circuit.sonata_circuit.edges.population_names = ["input__exc"]
-        circuit.sonata_circuit.edges.__getitem__.side_effect = {"input__exc": edge}.__getitem__
 
-        assert config.default_spike_source_population_type(circuit) == (
-            NeuronSetPopulationType.VIRTUAL
+class TestNodeOnlyStaging:
+    """The service stages a circuit's nodes only, so generation must not open its edge files."""
+
+    @pytest.fixture
+    def staged(self, nest_circuit, monkeypatch):
+        calls: list[dict] = []
+
+        def _stage_circuit(_circuit_from_id, *, dest_dir, **kwargs):
+            calls.append(kwargs)
+            return stage_nodes_only(Path(nest_circuit.path), Path(dest_dir))
+
+        monkeypatch.setattr(CircuitFromID, "stage_circuit", _stage_circuit)
+        return calls
+
+    def test_spike_stimuli_and_manipulations_generate(self, staged, tmp_path):
+        inputs = VirtualPopulationNeuronSet(population="input")
+        targets = PointPopulationNeuronSet(population="exc")
+        config = nest_config(
+            CircuitFromID(id_str="00000000-0000-0000-0000-000000000001"),
+            blocks={
+                "Inputs": inputs,
+                "Targets": targets,
+                "Untargeted": PoissonSpikeStimulus(duration=50.0),
+                "Named": lambda: SinusoidalPoissonSpikeStimulus(
+                    duration=50.0,
+                    source_neuron_set=inputs.ref,
+                    targeted_neuron_set=targets.ref,
+                ),
+                "Disconnect": DisconnectSynapticManipulation(),
+            },
         )
 
-    def test_the_simulation_default_is_kept_without_a_circuit(self):
-        config = NestCircuitSimulationSingleConfig.empty_config()
+        result = generate(config, tmp_path / "out", db_client=FakeDBClient())
 
-        assert config.default_spike_source_population_type(None) is None
+        assert staged[0]["nodes_only"] is True
+        staged_circuit = Circuit(
+            name="staged",
+            path=str(tmp_path / "out" / "0" / "sonata_circuit" / "circuit_config.json"),
+        )
+        assert not staged_circuit.has_staged_edges
+        for name in ("Untargeted", "Named"):
+            spike_file = libsonata.SpikeReader(
+                str(result.directory / result.inputs[name]["spike_file"])
+            )
+            assert spike_file.get_population_names() == ["input"]
+        (override,) = result.sonata_config["connection_overrides"]
+        assert override["source"] == ALL_NEURONS_DEFAULT
 
 
 class TestInitialVoltage:
@@ -274,7 +372,37 @@ class TestRefusedAtGeneration:
             },
         )
 
-        with pytest.raises(ConfigValidationError, match="contains no 'nest_point' neuron"):
+        with pytest.raises(
+            ConfigValidationError, match=re.escape("neuron set 'Nobody' resolves to no neuron.")
+        ):
+            generate(config, tmp_path / "out")
+
+    def test_a_current_clamp_on_a_node_set_filtering_on_a_missing_attribute(
+        self, nest_circuit, tmp_path
+    ):
+        """A simplified circuit keeps node sets of its original whose attributes it dropped."""
+        node_sets_path = Path(nest_circuit.path).parent / "node_sets.json"
+        node_sets = json.loads(node_sets_path.read_text(encoding="utf-8"))
+        node_sets["Excitatory"] = {"synapse_class": "EXC"}
+        node_sets_path.write_text(json.dumps(node_sets), encoding="utf-8")
+        excitatory = PointPopulationPredefinedNeuronSet(node_set="Excitatory", population="exc")
+        config = nest_config(
+            nest_circuit,
+            blocks={
+                "Excitatory": excitatory,
+                "Clamp": lambda: ConstantCurrentClampSomaticStimulus(
+                    neuron_set=excitatory.ref, duration=10.0
+                ),
+            },
+        )
+
+        with pytest.raises(
+            ConfigValidationError,
+            match=re.escape(
+                "its neuron set 'Excitatory' resolves to no neuron, because it filters on "
+                "'synapse_class', which no population of circuit 'nest' has."
+            ),
+        ):
             generate(config, tmp_path / "out")
 
 
@@ -282,7 +410,13 @@ class TestRunsInNest:
     """The generated config is accepted end-to-end by the NEST runner itself."""
 
     @staticmethod
-    def _generate(circuit: Circuit, tmp_path: Path, *, disconnect_from: float | None = None):
+    def _generate(
+        circuit: Circuit,
+        tmp_path: Path,
+        *,
+        disconnect_from: float | None = None,
+        name_the_inputs: bool = True,
+    ):
         ticks = RegularTimestamps(start_time=10.0, number_of_repetitions=8, interval=10.0)
         blocks = {
             "Ticks": ticks,
@@ -301,12 +435,15 @@ class TestRunsInNest:
         }
         if disconnect_from is not None:
             at = SingleTimestamp(start_time=disconnect_from)
-            inputs = AllVirtualNeurons()
             blocks["At"] = at
-            blocks["Inputs"] = inputs
-            blocks["Disconnect"] = lambda: DisconnectSynapticManipulation(
-                presynaptic_neuron_set=inputs.ref, timestamps=at.ref
-            )
+            if name_the_inputs:
+                inputs = AllVirtualNeurons()
+                blocks["Inputs"] = inputs
+                blocks["Disconnect"] = lambda: DisconnectSynapticManipulation(
+                    presynaptic_neuron_set=inputs.ref, timestamps=at.ref
+                )
+            else:
+                blocks["Disconnect"] = lambda: DisconnectSynapticManipulation(timestamps=at.ref)
         config = nest_config(
             circuit, blocks=blocks, initialize={"simulation_length": SIMULATION_LENGTH}
         )
@@ -355,5 +492,16 @@ class TestRunsInNest:
         )
 
         assert any(time > 50.0 for time in full)
+        assert cut
+        assert all(time < 50.0 for time in cut)
+
+    def test_an_untargeted_disconnect_also_cuts_the_projections(self, nest_circuit, tmp_path):
+        """Its default source is every neuron, so the replayed inputs are cut too."""
+        cut = spike_times(
+            self._generate(
+                nest_circuit, tmp_path / "cut", disconnect_from=45.0, name_the_inputs=False
+            ).directory
+        )
+
         assert cut
         assert all(time < 50.0 for time in cut)
