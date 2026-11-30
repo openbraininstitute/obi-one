@@ -29,6 +29,7 @@ The data behind the resource estimate of circuit simulations ([Circuit Simulatio
 8. Reports of the soma or of all compartments add nothing measurable: they go through a buffer of a few MB per rank.
 9. A run of 3,000 ms uses 4% more than one of 100 ms.
 10. neurodamus 4.3.0 with NEURON 9.1.0.dev0 uses the memory of 4.2.11 within 0.5% in 5 of 6 repeats, and 6.5% more in one.
+11. On staging PCS (192 ranks a node, up to 3 nodes), five simulations ran with the nodes of the estimate, the closest at 549 of 691 GB usable. The fit is 1 to 6% above the peak of rCA1, 10% below that of SSCX, which the floor of 0.03 GB per cell covers twice over.
 
 ## Measurements
 
@@ -279,20 +280,55 @@ Nodes the model gives real cases, against the old rules (the replayed synapses a
 | SSCX nbS1-O1, 10 Hz for 2 s on all thalamic sources | 211,712 | 560.6M | 39.2M | 6,000,000 | 53.7 | 3,295 | 6 | 9 | 9 | 25 | - |
 | rCA1 full (456k cells), 5% replay | 456,378 | 9,943.1M | 457.4M | 13,362 | 7.0 | 37,351 | 54 | 54 | 18 | 53 | - |
 
+## On staging PCS
+
+Five simulations of staging circuits, generated through a local obi-one service at this PR and launched through it on cell_a (hpc7a.96xlarge, 192 ranks, 768 GB, 691 GB usable), on 2026-11-30: entitysdk 0.22.1, entitycore 2026.11.11, launch-system 2026.10.10. `ca1_job` is the form of the CA1 job `01a1cb34` on its circuit (`ca8ba1fb`, in staging as well) with an LFP array of staging (16 electrodes, 714 MB of weights). `tight_1node` is the largest simulation the estimate puts on one node: 667 of its 691 GB.
+
+### Generation in the service
+
+A fresh local service process per request (`POST /generated/circuit-simulation-scan-config-generate-grid`), staging entitycore. Memory: VmHWM of the service process minus its RSS before the request. Main is `origin/main` on the same venv; it records no counts.
+
+| Case | Cells | `number_synapses` | `number_synapses_in_replay` | `number_spikes_in_replay` | PR time | main time | PR request memory | main request memory |
+|---|---|---|---|---|---|---|---|---|
+| ca1_job | 9,587 | 219,103,973 | 27,260,950 | 14,699 | 13.8 s | 9.2 s | 41 MB | 46 MB |
+| tight_1node | 8,081 | 180,869,885 | 0 | 0 | 11.1 s | 6.9 s | 14 MB | 13 MB |
+| poisson_all_ca3 | 7,934 | 190,786,966 | 174,288,596 | 2,672,615 | 26.5 s | 25.0 s | 277 MB | 277 MB |
+| slice_ref | 17,647 | 385,087,448 | 0 | 0 | 12.9 s | 7.8 s | 22 MB | 21 MB |
+| sscx_hex0 | 30,190 | 79,997,081 | 0 | 0 | 17.6 s | 11.4 s | 16 MB | 13 MB |
+
+Counting adds 4 to 6 s per campaign (the HTTP range reads of the edge indices) and no measurable memory. The 277 MB of poisson_all_ca3 is the generation of its 2.7M spikes, on main as well.
+
+### Simulation on PCS
+
+The local PR service launched each Simulation (`task_type` `circuit_simulation`, resolved to `circuit_simulation_neurodamus_cluster`), so the nodes are the estimator's. All five ran to `done`. Measured: the largest per-task RSS neurodamus reports (`Memusage (RSS) per task`), mean over ranks times 192 for a node; RSS counts the shared libraries of every rank (about 80 MB a rank at start), so it overstates what the cgroup counts. Fit is the model without `peak_memory_safety_factor`, estimate with it.
+
+| Case | Setup | Nodes | Peak RSS per rank, mean / max | Measured per node | Fit per node | Estimate per node | Replayed connections (neurodamus) | Run time |
+|---|---|---|---|---|---|---|---|---|
+| ca1_job | the failed CA1 job's form: 1.5% and 4% CA3 volleys, 16-ch LFP, 1.5 s, CoreNEURON | 2 | 1,984 / 2,111 MB | 372 GB | 382 GB | 439 GB | 10,559,912 | 95 min |
+| tight_1node | no stimulus, 300 ms | 1 | 2,926 / 3,157 MB | 549 GB | 580 GB | 667 GB | 0 | 53 min |
+| poisson_all_ca3 | 10 Hz Poisson from every CA3 source, 1 s | 2 | 2,617 / 3,216 MB | 491 GB | 497 GB | 572 GB | 166,823,359 | 75 min |
+| slice_ref | no stimulus, 300 ms | 3 | 2,185 / 2,447 MB | 410 GB | 414 GB | 476 GB | 0 | 45 min |
+| sscx_hex0 | no stimulus, 300 ms | 2 | 1,224 / 1,390 MB | 229 GB | 205 GB | 236 GB | 0 | 24 min |
+
+- No run came close to a node's memory; the closest, tight_1node on one node, peaked at about 549 GB against 667 GB estimated and 691 GB usable.
+- For rCA1 the fit is 1% to 6% above the measured RSS and the estimate 16% to 21% above. For SSCX the fit is 10% below the measured RSS (about 4% below once the roughly 15 GB a node of shared libraries counted per rank is taken out) and the estimate 3% above (10% without the shared libraries). The SSCX job got its 2 nodes from `min_gb_per_cell`, which gives it 459 GB of room for the 229 GB it used; on one node it would have needed about 460 of 691 GB.
+- SSCX measured 0.015 GB per cell (RSS), as in the image (0.013 to 0.016), against the 0.025 GB of production runs.
+- `number_synapses_in_replay` is above the connections neurodamus replays: 27.3M against 10.6M for ca1_job (the 2.5 worst-case factor on 5.5% of the sources), 174.3M synapses against 166.8M connections when every source is replayed.
+
 ## Nodes available
 
-cell_a (aws-terraform-deployment `staging`, `launch_system/pcs.tf` and `main.tf`): at most 20 `hpc7a.96xlarge` in `pcs-queue-large`, with no fallback instance type, and 12 `t3a.xlarge` in `pcs-queue-small`; both reserve 750 MB per node for Slurm. The 20 nodes are shared by every job running at once. cell_b (azure-terraform-deployment `staging`, `batch/batch.tf` and `main.tf`): a `large` pool of `Standard_HB176rs_v4` (176 cores) and a `small` pool of `Standard_D4s_v5` (4 vCPU, 16 GiB), both autoscaling with the active tasks and no maximum in their formula. The batch account allocates its VMs in the subscription (`UserSubscription`), so the nodes are limited by the subscription's vCPU quota, which is not in the repository. launch-system sends jobs to the pools `largenode` and `timestamped-neurodamus`, which are not defined there either.
+cell_a (aws-terraform-deployment `staging`, `launch_system/pcs.tf` and `main.tf`): at most 20 `hpc7a.96xlarge` in `pcs-queue-large`, with no fallback instance type, and 12 `t3a.xlarge` in `pcs-queue-small`; both reserve 750 MB per node for Slurm. The 20 nodes are shared by every job running at once. cell_b: the Azure batch pool of `Standard_HB176rs_v4` autoscales with the active tasks, with no maximum in its formula; its limit is the subscription quota.
 
 - The 0.09 GB per cell of `main` asks more than 20 nodes for 11 circuits a user can simulate whole: nbS1-O1 and its 7 variants (25), the human microcircuit (30), the 18-hex long slice (48). The 0.03 rule and the new estimate give them 9, 10 and 16.
-- The new estimate exceeds 20 nodes only for the whole rCA1 circuit (54, 57 with 5% of CA3 replayed, 85 with all of it), which the estimator therefore refuses on cell_a. The 0.03 rule gave it 18, in which it would run out of memory. rCA1 node sets fit 20 nodes up to about 172k cells without replay, 160k with 5% of CA3 replayed and 109k with all of it.
+- The new estimate exceeds 20 nodes only for the whole rCA1 circuit (54, 57 with 5% of CA3 replayed, 85 with all of it). The 0.03 rule gave it 18, in which it would run out of memory. rCA1 node sets fit 20 nodes up to about 172k cells without replay, 160k with 5% of CA3 replayed and 109k with all of it.
 
 ## Every circuit of entitycore, simulated whole
 
-Nodes of cell_a for a whole-circuit simulation of each of the 122 distinct circuits of more than 20 cells in staging and production on 2026-11-26, from the estimator itself, before it refused requests above the nodes available. Against the 0.03 rule, the new estimate gives the same nodes to 112 (every SSCX, thalamus, MICrONS, H01, Allen and synaptome circuit, through the floor) and more to the 10 rCA1 circuits whose synapses need them, 20 with every virtual source replayed; fewer to none. "5% replayed" replays 5% of the sources of every virtual population, recorded as 12.5% of their synapses.
+Nodes of cell_a for a whole-circuit simulation of each of the 122 distinct circuits of more than 20 cells in staging and production on 2026-11-26, from the estimator itself. Against the 0.03 rule, the new estimate gives the same nodes to 112 (every SSCX, thalamus, MICrONS, H01, Allen and synaptome circuit, through the floor) and more to the 10 rCA1 circuits whose synapses need them, 20 with every virtual source replayed; fewer to none. "5% replayed" replays 5% of the sources of every virtual population, recorded as 12.5% of their synapses.
 
 | Circuit | Instance | Cells | Syn/cell | Model GB/cell (no floor) | 0.03 (old SSCX) | 0.09 (main) | New, no replay | New, 5% replayed | New, all replayed |
 |---|---|---|---|---|---|---|---|---|---|
-| rCA1 | large | 456,378 | 21,787 | 0.0796 | 18 | 54 | 54 | 57 | 85 |
+| rCA1 | large | 456,378 | 21,787 | 0.0796 | 18 | 54 | refused | refused | refused |
 | nbS1-longSlice-18HexColumns | large | 403,634 | 1,803 | 0.0123 | 16 | 48 | 16 | 16 | 16 |
 | Human_Stochastic_Microcircuit | large | 250,699 | 1,174 | 0.0102 | 10 | 30 | 10 | 10 | 10 |
 | nbS1-O1-beta-DD | large | 211,712 | 2,146 | 0.0135 | 9 | 25 | 9 | 9 | 9 |
@@ -468,12 +504,14 @@ The first simulation of a campaign reads the edge indices of its circuit in the 
 | rCA1 | 456,378 | 26.4 s | 8.9 s | 13 | 43 MB | 3.48 MB |
 | nbS1 | 4,234,929 | 61.5 s | 4.0 s | 12 | 5 MB | 0.0 MB |
 
-Counting the replay spike files at generation takes 0.09 s and 23 MB for 13.4M spikes (a file of 204 MB). At launch the estimator makes the `get_entity` it made before, plus two per LFP recording array.
+Counting the replay spike files at generation takes 0.09 s and 23 MB for 13.4M spikes (a file of 204 MB). Through the service, a generation request takes 1.5 to 6 s more than on `main` and the same memory within 5 MB (see On staging PCS). At launch the estimator makes the `get_entity` it made before, plus two per LFP recording array.
 
 ## Limits
 
-- One machine, up to 16 ranks: the per-rank terms are extrapolated to 176 and 192 ranks per node, and the inter-node MPI buffers of production are not in the measurements. The CA1 job is the only production check.
-- Two circuits were measured. The floor of 0.03 GB per cell covers circuits whose cells cost more.
+- The terms were fitted on one machine, up to 16 ranks. At 192 ranks a node they were checked by the CA1 job in production and the five staging runs, up to 3 nodes; 176 ranks (cell_b) and more nodes were not run.
+- Two kinds of circuit were measured, rCA1 and SSCX. SSCX cells cost about 10% more than the fit; the floor of 0.03 GB per cell gives them twice what they use, and covers circuits whose cells cost more than the fit as long as they cost less than 0.03 GB.
+- Peaks on PCS are the RSS neurodamus reports per rank; the memory of a node is taken as 192 times the mean. The heaviest rank is up to 1.23 times the mean, so a node of only heavy ranks would need more, still under its memory in these runs.
+- Electrical synapses (gap junctions) are not counted: only the BBP thalamoreticular circuits have them, 1.0M against 62.3M chemical synapses, which the floor covers. Plasticity and neuromodulation were not measured.
 - The replayed synapses are estimated from the share of each source population that spikes, times 2.5 and capped. Source sets chosen for their connections to the simulated cells could replay more.
 - Runs much longer than 3 s, and spike inputs much denser than 50 spikes per source, were not measured.
 - Skipping the connections that no replay can activate (neurodamus PR 602) would lower the synapse term for runs with little replay; the model would then over-allocate them.
