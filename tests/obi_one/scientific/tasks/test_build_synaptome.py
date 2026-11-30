@@ -935,6 +935,7 @@ def _write_staged_synaptome(
     source_population: str = _EXISTING_SOURCES,
     mechanisms_dir: str | None = None,
     model_template: bool = True,
+    afferent_group_ids: tuple[int, ...] = (),
 ) -> Path:
     """Write a single-cell circuit that has synapses and was not made by Build Synaptome.
 
@@ -961,6 +962,10 @@ def _write_staged_synaptome(
             "spine_id": np.arange(_EXISTING_SYNAPSE_COUNT, dtype=np.int64) * 7,
         }
     )
+    if afferent_group_ids:
+        columns["afferent_group_id"] = np.resize(
+            np.array(afferent_group_ids, dtype=np.int32), _EXISTING_SYNAPSE_COUNT
+        )
     write_virtual_nodes(path / source_population / "nodes.h5", source_population, 3)
     edges_path = path / edge_population / "edges.h5"
     edges_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1145,6 +1150,26 @@ class TestBuildOnASynaptome:
             build_synaptome(
                 _config(source=_synaptome_source()), tmp_path / "artifact", db_client=object()
             )
+
+    @pytest.mark.parametrize(
+        ("existing_ids", "expected_id"),
+        [((), 0), ((0, 1), 2)],
+        ids=["input without group ids", "input with group ids"],
+    )
+    def test_new_groups_continue_the_input_group_ids(
+        self, tmp_path, stage_synaptome_input, existing_ids, expected_id
+    ):
+        stage_synaptome_input(afferent_group_ids=existing_ids)
+
+        result = build_synaptome(
+            _config(source=_synaptome_source()), tmp_path / "artifact", db_client=object()
+        )
+
+        edges = bluepysnap.Circuit(result.circuit_config_path).edges[
+            "basal_sources__target__chemical"
+        ]
+        group_ids = edges.get(edges.ids(), properties="afferent_group_id")
+        assert set(group_ids) == {expected_id}
 
     def test_a_synaptome_needs_at_least_one_new_group(self, tmp_path, stage_synaptome_input):
         stage_synaptome_input()

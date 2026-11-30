@@ -369,6 +369,15 @@ def build_synaptome_artifact(  # ruff: ignore[complex-structure, too-many-branch
         # Existing synapses without physiology (e.g. conductance, delay) are not rejected here:
         # registration validates the whole circuit and rejects them.
         existing_names = {*circuit.nodes.population_names, *circuit.edges.population_names}
+        # New groups continue the input's group ids, so they stay unique across the circuit.
+        first_group_id = max(
+            (
+                int(edges.get(edges.ids(), properties="afferent_group_id").max()) + 1
+                for edges in (circuit.edges[name] for name in circuit.edges.population_names)
+                if "afferent_group_id" in edges.property_names and edges.size
+            ),
+            default=0,
+        )
         expected_groups: dict[str, tuple[int, int]] = {}
         models_by_edge_population: dict[str, SynapticModelBase] = {}
         used_names: set[str] = set()
@@ -433,7 +442,9 @@ def build_synaptome_artifact(  # ruff: ignore[complex-structure, too-many-branch
                 ],
                 axis=1,
             )
-            edge_data["afferent_group_id"] = np.full(count, group_index, dtype=np.int32)
+            edge_data["afferent_group_id"] = np.full(
+                count, first_group_id + group_index, dtype=np.int32
+            )
             nodes_relative = Path(source_population) / "nodes.h5"
             edges_relative = Path(edge_population) / "edges.h5"
             write_virtual_nodes(output_directory / nodes_relative, source_population, source_count)
