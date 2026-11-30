@@ -839,7 +839,7 @@ class TestStoreInvalidMorphology:
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, response.json()
         spies["register"].assert_not_called()
 
-    def _post_with_failing_upload(self, client, spies, *, delete_fails: bool):
+    def _post_with_failing_upload(self, client, spies, monkeypatch, *, delete_fails: bool):
         entity_id = str(uuid.uuid4())
         spies["register"].return_value = MagicMock(id=entity_id)
         spies["content"].side_effect = EntitySDKError("upload failed")
@@ -847,7 +847,7 @@ class TestStoreInvalidMorphology:
         db_client = MagicMock()
         if delete_fails:
             db_client.delete_entity.side_effect = EntitySDKError("delete failed")
-        client.app.dependency_overrides[get_client] = lambda: db_client
+        monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: db_client)
 
         response = client.post(
             ROUTE,
@@ -857,10 +857,10 @@ class TestStoreInvalidMorphology:
         return entity_id, db_client, response
 
     @pytest.mark.usefixtures("failing_validation")
-    def test_upload_failure_leaves_no_entity_behind(self, client, spies):
+    def test_upload_failure_leaves_no_entity_behind(self, client, spies, monkeypatch):
         """An entity without its file is a failed operation, so it must be removed."""
         entity_id, db_client, response = self._post_with_failing_upload(
-            client, spies, delete_fails=False
+            client, spies, monkeypatch, delete_fails=False
         )
 
         assert response.status_code == 500
@@ -872,10 +872,10 @@ class TestStoreInvalidMorphology:
         assert detail["entity_id"] is None
 
     @pytest.mark.usefixtures("failing_validation")
-    def test_entity_id_reported_when_cleanup_also_fails(self, client, spies):
+    def test_entity_id_reported_when_cleanup_also_fails(self, client, spies, monkeypatch):
         """If the entity cannot be removed either, the caller needs its id."""
         entity_id, _db_client, response = self._post_with_failing_upload(
-            client, spies, delete_fails=True
+            client, spies, monkeypatch, delete_fails=True
         )
 
         assert response.status_code == 500
