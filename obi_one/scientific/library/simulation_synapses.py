@@ -7,7 +7,6 @@ from pathlib import Path
 
 import libsonata
 from entitysdk.client import Client
-from entitysdk.models import Simulation
 
 from obi_one.db_sdk.circuit import circuit_file_opener
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
@@ -39,12 +38,7 @@ def simulation_synapse_counts(
     node_ids: dict[str, list[int]],
     spike_files: list[Path],
 ) -> dict[str, int]:
-    """Count the synapses onto the simulated cells, those with a replayed source, and the spikes.
-
-    Returns only the counts that entitysdk's Simulation has fields for.
-    """
-    if "number_synapses" not in Simulation.model_fields:
-        return {}
+    """Count the synapses onto the simulated cells, those with a replayed source, and the spikes."""
     entity = circuit.entity(db_client)
     asset = db_client.select_assets(entity, SONATA_CIRCUIT_ASSET_SELECTION).one()
 
@@ -68,9 +62,8 @@ def simulation_synapse_counts(
         sizes = {pop: config.node_population(pop).size for pop in config.node_populations}
         replay = count_replay(spike_files, sizes)
         replayed, spikes = replayed_synapses(by_source, replay.sources, sizes), replay.spikes
-    counts = {
+    return {
         "number_synapses": round(sum(by_source.values())),
         "number_synapses_in_replay": replayed,
         "number_spikes_in_replay": spikes,
     }
-    return {name: n for name, n in counts.items() if name in Simulation.model_fields}

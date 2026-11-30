@@ -90,11 +90,11 @@ def simulation_nodes(
     """Return the number of nodes the simulation needs."""
     cells = config.number_neurons
     # 0: not counted (generated before the counts existed).
-    synapses = getattr(config, "number_synapses", 0)
+    synapses = config.number_synapses
     if not synapses:
         return nodes_per_cell(model.uncounted_gb_per_cell, cells, instance)
-    spikes = getattr(config, "number_spikes_in_replay", 0)
-    replayed = getattr(config, "number_synapses_in_replay", 0)
+    spikes = config.number_spikes_in_replay
+    replayed = config.number_synapses_in_replay
 
     per_node = model.per_node_gb(
         instance.ranks_per_instance, spikes, lfp=bool(config.recording_arrays)

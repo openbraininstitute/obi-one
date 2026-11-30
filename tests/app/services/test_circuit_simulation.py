@@ -17,7 +17,7 @@ from app.services.resource_estimation import circuit_simulation as test_module
 
 def _make_db_client(number_neurons: int) -> tuple[Mock, str]:
     db_client = Mock()
-    db_client.get_entity.return_value = SimpleNamespace(number_neurons=number_neurons)
+    db_client.get_entity.return_value = _simulation(number_neurons=number_neurons)
     return db_client
 
 
@@ -150,7 +150,8 @@ LARGE = ClusterInstanceInfo(
 
 
 def _simulation(**fields):
-    return SimpleNamespace(recording_arrays=[], entity_id=uuid4(), **fields)
+    counts = {"number_synapses": 0, "number_synapses_in_replay": 0, "number_spikes_in_replay": 0}
+    return SimpleNamespace(recording_arrays=[], entity_id=uuid4(), **counts | fields)
 
 
 def _estimate_counted(simulation, db_client=None):
@@ -222,10 +223,9 @@ def test_cells_with_few_synapses_keep_the_sscx_rule():
     assert _estimate_counted(sscx) == math.ceil(0.03 * 30_190 / 768) == 2
 
 
-@pytest.mark.parametrize("synapses", [{}, {"number_synapses": 0}])
-def test_a_simulation_without_counted_synapses_keeps_the_per_cell_rule(synapses):
+def test_a_simulation_without_counted_synapses_keeps_the_per_cell_rule():
     """entitycore gives 0 synapses to simulations generated before the counts existed."""
-    simulation = _simulation(number_neurons=9_587, **synapses)
+    simulation = _simulation(number_neurons=9_587)
 
     assert _estimate_counted(simulation) == math.ceil(
         test_module.MEMORY_MODEL.uncounted_gb_per_cell * 9_587 / 768
