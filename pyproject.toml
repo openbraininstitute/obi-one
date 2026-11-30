@@ -275,6 +275,8 @@ addopts = [
     "-ra",
     "-n",
     "auto",
+    "--dist",
+    "worksteal",
     "--durations=10",
     "--durations-min=1.0",
     "-m not integration",
