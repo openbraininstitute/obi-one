@@ -5,7 +5,7 @@ import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from http import HTTPStatus
-from typing import Any
+from typing import Any, TypeGuard
 
 import httpx
 from entitysdk.exception import EntitySDKError
@@ -168,6 +168,10 @@ async def http_exception_handler(request: Request, exception: StarletteHTTPExcep
     Modeled on entitycore's StarletteHTTPException handler: log the failure and return a
     structured body instead of FastAPI's default ``{"detail": ...}`` payload.
     """
+    # FastAPI turns a failure while parsing the body, such as spooling an upload to a full disk,
+    # into a 400; answer that case like any other full disk.
+    if _is_disk_full(exception.__cause__):
+        return await unhandled_exception_handler(request, exception.__cause__)
     err_content = _error_response_for_http_detail(exception.detail)
     L.warning("HTTP error in %s %s: %s", request.method, request.url, err_content)
     return Response(
@@ -180,13 +184,17 @@ async def http_exception_handler(request: Request, exception: StarletteHTTPExcep
 DISK_FULL_MESSAGE = "The server has no space left to process this request. Try again later."
 
 
+def _is_disk_full(exception: BaseException | None) -> TypeGuard[OSError]:
+    return isinstance(exception, OSError) and exception.errno == errno.ENOSPC
+
+
 async def unhandled_exception_handler(request: Request, exception: Exception) -> Response:
     """Return a structured 500 for otherwise-unhandled exceptions, or a 507 when the disk is full.
 
     Lets endpoints propagate server failures (for example ``OSError`` during file conversion)
     instead of catching them only to rebuild an HTTP error by hand.
     """
-    disk_full = isinstance(exception, OSError) and exception.errno == errno.ENOSPC
+    disk_full = _is_disk_full(exception)
     message = DISK_FULL_MESSAGE if disk_full else str(exception) or exception.__class__.__name__
     status = HTTPStatus.INSUFFICIENT_STORAGE if disk_full else HTTPStatus.INTERNAL_SERVER_ERROR
     err_content = ErrorResponse(

@@ -14,6 +14,7 @@ from app.dependencies.compute_cell import ComputeCellDep
 from app.dependencies.entitysdk import get_client
 from app.dependencies.file import TempDirDep
 from app.dependencies.launch_system import LaunchSystemClientDep
+from app.endpoints.mesh_validation import MAX_FILE_SIZE
 from app.logger import L
 from app.services import file as file_service
 from app.types import MachinePlacementType
@@ -152,7 +153,14 @@ async def register_mesh(
     temp_dir: TempDirDep,
     lod_mesh_format: Annotated[str, Form()] = "obj",
 ) -> MeshRegistrationResponse:
-    temp_mesh_path = file_service.write_upload_file(file, temp_dir / "input.glb")
+    temp_mesh_path = file_service.save_upload_file(
+        upload_file=file,
+        output_dir=temp_dir,
+        output_stem="input",
+        allowed_extensions={".glb"},
+        force_lower_case=True,
+        max_file_size=MAX_FILE_SIZE,
+    )
     unique_filename = f"{entity_id}_{uuid4().hex[:8]}.glb"
 
     _ensure_project_context(client)

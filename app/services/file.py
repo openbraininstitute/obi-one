@@ -86,11 +86,8 @@ def save_upload_file(
         allowed_extensions=allowed_extensions,
         force_lower_case=force_lower_case,
     )
-    return write_upload_file(upload_file, output_dir / f"{output_stem}{file_extension}")
+    output_file = output_dir / f"{output_stem}{file_extension}"
 
-
-def write_upload_file(upload_file: UploadFile, output_file: Path) -> Path:
-    """Write the upload to the given path, without validating it."""
     with output_file.open("wb") as f:
         shutil.copyfileobj(upload_file.file, f)
 
