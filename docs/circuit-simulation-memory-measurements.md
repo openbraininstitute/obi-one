@@ -490,7 +490,7 @@ One layer of an SSCX circuit holds up to 2.2 times the mean synapses per cell, h
 
 ## Cost of the estimate
 
-The first simulation of a campaign reads the edge indices of its circuit in the API service (production, a fresh process per circuit), and writes the synapses per cell next to the staged circuit; the next simulations of the campaign load that file (5.2 MB for the whole rCA1 circuit, 9 ms).
+The first simulation of a campaign reads the edge indices of its circuit in the API service (production, a fresh process per circuit), and writes the synapses per cell into the entity cache directory of the staged circuit; the next simulations of the campaign load that file (5.2 MB for the whole rCA1 circuit, 9 ms).
 
 | Circuit | Cells | Staging the nodes (already done) | Reading the indices | Range requests | Added peak memory | Synapses per cell kept |
 |---|---|---|---|---|---|---|
