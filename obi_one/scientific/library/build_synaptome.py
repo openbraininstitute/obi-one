@@ -366,15 +366,25 @@ def build_synaptome_artifact(  # ruff: ignore[complex-structure, too-many-branch
 
     try:
         circuit_config = json.loads(circuit_config_path.read_text())
-        existing_edge_populations = list(circuit.edges.population_names)
-
+        # Existing synapses without physiology (e.g. conductance, delay) are not rejected here:
+        # registration validates the whole circuit and rejects them.
+        existing_names = {*circuit.nodes.population_names, *circuit.edges.population_names}
         expected_groups: dict[str, tuple[int, int]] = {}
         models_by_edge_population: dict[str, SynapticModelBase] = {}
-        used_names: set[str] = {*circuit.nodes.population_names, *existing_edge_populations}
+        used_names: set[str] = set()
         for group_index, (group_key, group) in enumerate(config.synapse_groups.items()):
             base = _safe_name(group_key)
             source_population = f"{base}_sources"
             edge_population = f"{source_population}__{_safe_name(target_name)}__chemical"
+            clash = next(
+                (name for name in (source_population, edge_population) if name in existing_names),
+                None,
+            )
+            if clash is not None:
+                raise BuildSynaptomeError(
+                    f"Synapse group '{group_key}' would create population '{clash}', which "
+                    f"already exists in the input {kind}. Rename the group."
+                )
             if source_population in used_names or edge_population in used_names:
                 raise BuildSynaptomeError(
                     f"Synapse group '{group_key}' produces a duplicate SONATA population name."

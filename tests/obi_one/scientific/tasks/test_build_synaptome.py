@@ -1169,7 +1169,12 @@ class TestBuildOnASynaptome:
     ):
         stage_synaptome_input(**options)
 
-        with pytest.raises(BuildSynaptomeError, match="duplicate SONATA population name"):
+        clash = next(iter(options.values()))
+        with pytest.raises(
+            BuildSynaptomeError,
+            match=f"'basal' would create population '{clash}', which already exists in the input "
+            "synaptome. Rename the group.",
+        ):
             build_synaptome(
                 _config(source=_synaptome_source()), tmp_path / "artifact", db_client=object()
             )
