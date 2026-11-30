@@ -535,6 +535,8 @@ def _fit(tmp_path, monkeypatch, **model_type):
     for name, mock in builder.items():
         monkeypatch.setattr(ion_channel_modeling, name, mock)
     monkeypatch.setattr(ion_channel_modeling, "run_and_log", Mock())
+    # a unit test does not run a CoreNEURON build of the mechanisms
+    monkeypatch.setattr(ion_channel_modeling, "compile_mechanisms", Mock())
     builder["save"] = Mock(return_value="model id")
     monkeypatch.setattr(IonChannelFittingTask, "save", builder["save"])
     _task(tmp_path, **model_type).execute(db_client=_db_client())
