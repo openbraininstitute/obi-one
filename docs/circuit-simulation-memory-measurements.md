@@ -508,7 +508,7 @@ Counting the replay spike files at generation takes 0.09 s and 23 MB for 13.4M s
 
 ## Limits
 
-- The terms were fitted on one machine, up to 16 ranks. At 192 ranks a node they were checked by the CA1 job in production and the five staging runs, up to 3 nodes; 176 ranks (cell_b) and more nodes were not run.
+- The terms were fitted on one machine, up to 16 ranks. At 192 ranks a node they were checked by the CA1 job in production and the five staging runs, up to 3 nodes; more nodes were not run.
 - Two kinds of circuit were measured, rCA1 and SSCX. SSCX cells cost about 10% more than the fit; the floor of 0.03 GB per cell gives them twice what they use, and covers circuits whose cells cost more than the fit as long as they cost less than 0.03 GB.
 - Peaks on PCS are the RSS neurodamus reports per rank; the memory of a node is taken as 192 times the mean. The heaviest rank is up to 1.23 times the mean, so a node of only heavy ranks would need more, still under its memory in these runs.
 - Electrical synapses (gap junctions) are not counted: only the BBP thalamoreticular circuits have them, 1.0M against 62.3M chemical synapses, which the floor covers. Plasticity and neuromodulation were not measured.
