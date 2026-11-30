@@ -78,6 +78,22 @@ def test_save_upload_file_rejects_empty_file(tmp_path, make_upload_file):
     assert "File size is 0" in _detail_message(exc.value)
 
 
+def test_save_upload_file_rejects_file_over_given_max_size(tmp_path, make_upload_file):
+    upload = make_upload_file("input.swc", b"12345")
+    with pytest.raises(HTTPException) as exc:
+        test_module.save_upload_file(
+            upload,
+            tmp_path,
+            output_stem="cell",
+            allowed_extensions={".swc"},
+            force_lower_case=True,
+            max_file_size=4,
+        )
+    assert exc.value.status_code == HTTPStatus.BAD_REQUEST
+    assert "exceeds the maximum size" in _detail_message(exc.value)
+    assert not (tmp_path / "cell.swc").exists()
+
+
 def test_save_upload_file_case_sensitive_extension_rejects_upper(tmp_path, make_upload_file):
     upload = make_upload_file("input.SWC", b"data")
     with pytest.raises(HTTPException):
