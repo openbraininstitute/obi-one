@@ -137,6 +137,8 @@ the 20-neuron `sugar` set is the natural target.
 A Brian2 configuration also refuses, before generating anything, a circuit that does not have
 exactly one point node population, since the runner cannot build a network from it.
 
+Like every simulation configuration, it also refuses a circuit whose `target_simulator` names another simulator, such as a NEST circuit: the job is dispatched on the simulation config's `target_simulator`, so it would reach a runner that cannot simulate the circuit. A circuit that declares no `target_simulator` is accepted, and NEURON and CoreNEURON count as the same simulator.
+
 ## Progress
 
 While simulated time advances, `simulate_brian2.py` prints its progress to stdout in the same form as neurodamus, so a Brian2 job's log reads like a NEURON job's:

@@ -57,6 +57,7 @@ Neither default reads the circuit. In the service, generation stages only a circ
 
 Generation refuses, before anything is written, what the runner would refuse once launched:
 
+- a circuit whose `target_simulator` is set and is not `NEST`. Every simulation configuration makes this check against its own simulator, so the NEURON, Brian2 and LearningEngine configurations refuse a NEST circuit;
 - a circuit with populations other than `nest_point` and `virtual`, or without a `nest_point` population;
 - a recording whose Timestep is not a multiple of 0.025 ms;
 - a synaptic manipulation timed between two steps;

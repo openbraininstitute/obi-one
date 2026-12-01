@@ -300,7 +300,7 @@ class TestUnsetReferencesResolveToTheDefault:
 
     @pytest.mark.parametrize("name", COMBINED_NEURON_SETS)
     def test_combined_neuron_set_base_is_filled_with_its_population_default(
-        self, name, circuit, point_circuit, tmp_path
+        self, name, circuit, undeclared_point_circuit, tmp_path
     ):
         """Each combined set picks up the default for its own population type.
 
@@ -315,7 +315,7 @@ class TestUnsetReferencesResolveToTheDefault:
 
         config = build_config(
             CircuitSimulationSingleConfig,
-            circuit=point_circuit if is_point else circuit,
+            circuit=undeclared_point_circuit if is_point else circuit,
             blocks=blocks,
         )
         if is_point:
@@ -332,7 +332,7 @@ class TestUnsetReferencesResolveToTheDefault:
 
     @pytest.mark.parametrize("name", COMBINED_NEURON_SETS)
     def test_combined_neuron_set_operands_are_filled_too(
-        self, name, circuit, point_circuit, tmp_path
+        self, name, circuit, undeclared_point_circuit, tmp_path
     ):
         """``combined_with`` entries are ``(reference, operation)`` pairs whose reference can
         also be unset, and each one is filled with the same population default as the base."""
@@ -346,7 +346,7 @@ class TestUnsetReferencesResolveToTheDefault:
 
         config = build_config(
             CircuitSimulationSingleConfig,
-            circuit=point_circuit if is_point else circuit,
+            circuit=undeclared_point_circuit if is_point else circuit,
             blocks=blocks,
         )
         if is_point:

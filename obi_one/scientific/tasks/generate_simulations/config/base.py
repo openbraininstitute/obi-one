@@ -12,7 +12,7 @@ from libsonata import SimulatorType
 from pydantic import Field, NonNegativeFloat, PositiveFloat
 
 from obi_one.core.block import Block
-from obi_one.core.exception import OBIONEError
+from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.serialization_constants import (
     COORDINATE_CONFIG_FILENAME,
@@ -69,6 +69,10 @@ class BlockGroup(StrEnum):
     CIRCUIT_COMPONENTS_BLOCK_GROUP = "Circuit components"
     CIRCUIT_MANIPULATIONS_GROUP = "Manipulations"
     EVENTS_GROUP = "Events"
+
+
+# NEURON and CoreNEURON simulate the same circuits.
+NEURON_SIMULATORS = {SimulatorType.NEURON.name, SimulatorType.CORENEURON.name}
 
 
 class BaseSimulationScanConfig(InfoScanConfig, abc.ABC):
@@ -188,12 +192,25 @@ class BaseSimulationScanConfig(InfoScanConfig, abc.ABC):
 
     initialize: Initialize
 
-    def validate_circuit(self, circuit: "Circuit | None") -> None:
+    def validate_circuit(self, circuit: "Circuit") -> None:
         """Check the resolved circuit can be simulated by this configuration's simulator.
 
-        Called by the generation task once the circuit is staged. The default accepts anything;
-        simulators with structural requirements override it to fail early with a clear message.
+        Called by the generation task once the circuit is staged. The job is dispatched on the
+        ``target_simulator`` this configuration writes, so a circuit that declares another
+        simulator would only fail once launched. A circuit that declares none is accepted.
+        Simulators with structural requirements extend this to fail early with a clear message.
         """
+        circuit_simulator = circuit.sonata_circuit.config.get("target_simulator")
+        if circuit_simulator is None:
+            return
+        simulator = self.target_simulator.name
+        accepted = NEURON_SIMULATORS if simulator in NEURON_SIMULATORS else {simulator}
+        if circuit_simulator not in accepted:
+            msg = (
+                f"Circuit '{circuit.name}' targets the {circuit_simulator} simulator, but this "
+                f"configuration simulates with {simulator}."
+            )
+            raise ConfigValidationError(msg)
 
     def validate_recordings(self, circuit: "Circuit") -> None:
         """Check the simulator's job can hold every recording this configuration asks for.

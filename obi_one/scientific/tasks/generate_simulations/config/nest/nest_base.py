@@ -130,14 +130,13 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
     )
 
     @override
-    def validate_circuit(self, circuit: Circuit | None) -> None:
+    def validate_circuit(self, circuit: Circuit) -> None:
         """Refuse a circuit the NEST runner cannot build a network from.
 
         ``simulate_nest`` creates ``nest_point`` populations and replays spikes from ``virtual``
         ones, and refuses any other population type once the simulation runs.
         """
-        if circuit is None:
-            return
+        super().validate_circuit(circuit)
         nodes = circuit.sonata_circuit.nodes
         types = {population: nodes[population].type for population in nodes.population_names}
         unsupported = {
