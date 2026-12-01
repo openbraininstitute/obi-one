@@ -77,7 +77,7 @@ class CircuitSynapses(BaseModel):
     estimated: dict[str, dict[str, int]] = {}
 
     @classmethod
-    def read(
+    def from_circuit_config(
         cls,
         circuit_config_path: str | Path,
         open_edges_file: Callable[[str], io.IOBase] | None = None,
