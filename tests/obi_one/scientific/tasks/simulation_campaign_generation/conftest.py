@@ -71,6 +71,8 @@ DEFAULT_BIOPHYSICAL_NODE_SET = "Default: All Biophysical Neurons"
 DEFAULT_VIRTUAL_NODE_SET = "Default: All Virtual Neurons"
 DEFAULT_POINT_NODE_SET = "Default: All Point Neurons"
 
+NOT_COUNTED = {"number_synapses": 0, "number_synapses_in_replay": 0, "number_spikes_in_replay": 0}
+
 
 def union_member_names(union: Any) -> set[str]:
     """The block class names a discriminated block union accepts."""

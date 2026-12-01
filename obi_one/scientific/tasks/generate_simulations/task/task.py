@@ -551,7 +551,7 @@ class GenerateSimulationTask(Task):
 
     def _update_simulation_counts(self, db_client: Client | None) -> None:
         if db_client:
-            # Essentially the memodel case when no neuron_sets
+            # The ME model case, without neuron_sets: one neuron.
             neuron_set_ids: dict[str, list[int]] = {}
             number_neurons = 1
             if hasattr(self.config, "neuron_sets") and hasattr(self.config.initialize, "node_set"):
