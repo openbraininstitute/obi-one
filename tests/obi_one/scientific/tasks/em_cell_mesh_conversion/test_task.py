@@ -195,7 +195,9 @@ class TestExecute:
         glb_path.write_bytes(b"glb")
         monkeypatch.setattr(test_module, "convert_obj_to_glb", Mock(return_value=glb_path))
         converted_elsewhere = SimpleNamespace(
-            id=mesh.id, assets=[*mesh.assets, make_asset(ContentType.model_gltf_binary)]
+            id=mesh.id,
+            lifecycle_status=EntityLifecycleStatus.draft,
+            assets=[*mesh.assets, make_asset(ContentType.model_gltf_binary)],
         )
         db_client.get_entity.side_effect = [mesh, converted_elsewhere]
 
@@ -203,6 +205,24 @@ class TestExecute:
 
         db_client.upload_file.assert_not_called()
         assert lifecycle_updates(db_client) == [EntityLifecycleStatus.active]
+
+    def test_leaves_a_mesh_settled_while_converting_alone(
+        self, monkeypatch, task, mesh, db_client, tmp_path
+    ):
+        glb_path = tmp_path / "mesh.glb"
+        glb_path.write_bytes(b"glb")
+        monkeypatch.setattr(test_module, "convert_obj_to_glb", Mock(return_value=glb_path))
+        settled = SimpleNamespace(
+            id=mesh.id, lifecycle_status=EntityLifecycleStatus.disqualified, assets=[]
+        )
+        db_client.get_entity.side_effect = [mesh, settled, settled]
+
+        with pytest.raises(MeshConversionError, match="only a draft is converted"):
+            task.execute(db_client=db_client, execution_activity_id=str(uuid4()))
+
+        db_client.upload_file.assert_not_called()
+        db_client.delete_asset.assert_not_called()
+        assert lifecycle_updates(db_client) == []
 
     def test_names_the_glb_after_an_uppercase_obj_asset(
         self, monkeypatch, task, obj_asset, db_client, tmp_path

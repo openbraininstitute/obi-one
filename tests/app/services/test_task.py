@@ -1212,6 +1212,7 @@ def test_handle_task_failure_callback_settles_the_converted_mesh():
     )
     db_client = Mock()
     db_client.get_entity.return_value = activity
+    db_client.search_entity.return_value = []
 
     with (
         patch.object(test_module.db_sdk, "finalize_activity") as finalize,
@@ -1227,12 +1228,34 @@ def test_handle_task_failure_callback_settles_the_converted_mesh():
     settle.assert_called_once_with(db_client, mesh_id)
 
 
+def test_handle_task_failure_callback_leaves_a_mesh_another_conversion_works_on():
+    activity = SimpleNamespace(
+        status="running", used=[SimpleNamespace(id=uuid4(), type=EntityType.em_cell_mesh)]
+    )
+    db_client = Mock()
+    db_client.get_entity.return_value = activity
+    db_client.search_entity.return_value = [SimpleNamespace(status=ActivityStatus.running)]
+
+    with (
+        patch.object(test_module.db_sdk, "finalize_activity"),
+        patch.object(test_module, "settle_failed_conversion") as settle,
+    ):
+        test_module.handle_task_failure_callback(
+            activity_id=uuid4(),
+            db_client=db_client,
+            task_definition=TASK_DEFINITIONS[TaskType.em_cell_mesh_conversion],
+        )
+
+    settle.assert_not_called()
+
+
 def test_handle_task_failure_callback_finalizes_before_a_settle_error():
     activity = SimpleNamespace(
         status="running", used=[SimpleNamespace(id=uuid4(), type=EntityType.em_cell_mesh)]
     )
     db_client = Mock()
     db_client.get_entity.return_value = activity
+    db_client.search_entity.return_value = []
 
     with (
         patch.object(test_module.db_sdk, "finalize_activity") as finalize,

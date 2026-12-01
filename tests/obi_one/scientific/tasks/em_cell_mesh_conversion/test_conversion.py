@@ -62,6 +62,7 @@ class TestScanObj:
         ("face", "match"),
         [
             ("f 1 x 3\n", "not a valid face"),
+            ("f 1 2 0_5\n", "not a valid face"),
             ("f 1 2\n", "a face with 2 vertices; only triangles"),
             ("f 1 2 3 1\n", "a face with 4 vertices; only triangles"),
             ("f \n", "a face with 0 vertices"),

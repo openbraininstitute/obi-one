@@ -64,10 +64,13 @@ def _check_vertex(tokens: bytes, line_number: int) -> None:
 
 
 def _face_indices(tokens: bytes, line_number: int) -> list[int]:
+    msg = f"Line {line_number} of the OBJ is not a valid face."
+    # int() also reads "0_5"; a C parser stops at the "_".
+    if b"_" in tokens:
+        raise MeshConversionError(msg)
     try:
         indices = [int(token.split(b"/", 1)[0]) for token in tokens.split()]
     except ValueError as error:
-        msg = f"Line {line_number} of the OBJ is not a valid face."
         raise MeshConversionError(msg) from error
     if len(indices) != TRIANGLE_VERTICES:
         msg = (

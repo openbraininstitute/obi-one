@@ -60,8 +60,8 @@ def _check_convertible(db_client: entitysdk.Client, mesh: models.EMCellMesh) -> 
         raise _refuse(msg)
 
 
-def _settle_unless_submitted(db_client: entitysdk.Client, mesh_id: UUID) -> None:
-    """Settles the mesh only when no conversion job of it can be running.
+def _settle_unless_submitted(db_client: entitysdk.Client, mesh_id: UUID) -> bool:
+    """Settles the mesh only when no conversion job of it can be running; returns whether it did.
 
     An unfinished activity means the job may have reached the launch system; that job, or the
     failure callback, settles the mesh.
@@ -69,10 +69,12 @@ def _settle_unless_submitted(db_client: entitysdk.Client, mesh_id: UUID) -> None
     try:
         if has_unfinished_conversion(db_client, mesh_id):
             L.warning(f"The conversion of EM cell mesh {mesh_id} may be running; not settling it")
-            return
+            return False
         settle_failed_conversion(db_client, mesh_id)
     except Exception:  # ruff: ignore[blind-except]
         L.exception(f"Could not settle EM cell mesh {mesh_id} after the failed submission")
+        return False
+    return True
 
 
 @router.post(
@@ -119,9 +121,11 @@ def convert_em_cell_mesh_endpoint(
         )
     except Exception as exc:
         L.exception(f"Failed to submit the conversion of EM cell mesh {entity_id}")
-        _settle_unless_submitted(db_client, entity_id)
+        settled = _settle_unless_submitted(db_client, entity_id)
         raise ApiError(
             message="Failed to submit the conversion task",
             http_status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             error_code=ApiErrorCode.INTERNAL_ERROR,
+            # The mesh is settled, so no conversion of it runs; otherwise one may.
+            details={"mesh_settled": settled},
         ) from exc

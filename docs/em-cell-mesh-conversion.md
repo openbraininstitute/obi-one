@@ -21,12 +21,17 @@ The mesh stays `draft` while it is converted, and ends in one of two states:
 | Failed | none; the OBJ is deleted | `disqualified` |
 
 There is no retry. A job that is killed or times out is settled by the failure callback, which
-finds the mesh through the activity's `used` entities. A mesh that is not `draft` is never
-changed, by the job or by the failure callback.
+finds the mesh through the activity's `used` entities, unless another conversion of the mesh is
+still unfinished. A mesh that is not `draft` is never changed, by the job or by the failure
+callback.
+
+The activity that uses the mesh keeps entitycore from deleting it, so a `disqualified` mesh stays
+in the project.
 
 If the launch fails before the job reaches the launch system, the endpoint settles the mesh
-itself and returns a 500. If the job may have been submitted (the launch system did not answer,
-for example), the endpoint returns a 500 but leaves the mesh to the job and the failure callback.
+itself and returns a 500 with `details: {"mesh_settled": true}`. If the job may have been
+submitted (the launch system did not answer, for example), the endpoint returns a 500 with
+`details: {"mesh_settled": false}` and leaves the mesh to the job and the failure callback.
 
 ## Requests that are refused
 

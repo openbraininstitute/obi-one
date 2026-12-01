@@ -173,6 +173,7 @@ def test_convert_settles_the_mesh_when_the_launch_fails(api, mesh):
         response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")
 
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert response.json()["details"] == {"mesh_settled": True}
     settle.assert_called_once()
     assert settle.call_args.args[1] == mesh.id
 
@@ -190,6 +191,7 @@ def test_convert_leaves_the_mesh_to_a_job_that_may_be_running(api, mesh, db_clie
         response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")
 
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert response.json()["details"] == {"mesh_settled": False}
     settle.assert_not_called()
 
 
@@ -222,3 +224,4 @@ def test_convert_reports_the_launch_failure_even_if_settling_fails(api, mesh):
 
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
     assert response.json()["message"] == "Failed to submit the conversion task"
+    assert response.json()["details"] == {"mesh_settled": False}

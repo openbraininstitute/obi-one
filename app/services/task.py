@@ -38,7 +38,7 @@ from app.schemas.task import (
 )
 from app.types import CallBackAction, CallBackEvent, TaskType
 from obi_one.db_sdk import db_sdk
-from obi_one.db_sdk.em_cell_mesh import settle_failed_conversion
+from obi_one.db_sdk.em_cell_mesh import has_unfinished_conversion, settle_failed_conversion
 
 # Errors raised before the request reached the launch system, so no job can exist.
 REQUEST_NOT_SENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
@@ -397,11 +397,16 @@ def _settle_failed_mesh_conversion(
     """Leaves no mesh in draft with an OBJ when the conversion job died without cleaning up.
 
     The job settles the mesh itself on errors it can catch; this covers a killed container, a
-    timeout and a job that never started.
+    timeout and a job that never started. A mesh that another conversion is still working on is
+    left to that one.
     """
     for entity in activity.used or []:
-        if entity.type == EntityType.em_cell_mesh:
-            settle_failed_conversion(db_client, entity.id)
+        if entity.type != EntityType.em_cell_mesh:
+            continue
+        if has_unfinished_conversion(db_client, entity.id):
+            L.warning(f"EM cell mesh {entity.id} has another unfinished conversion; not settling")
+            continue
+        settle_failed_conversion(db_client, entity.id)
 
 
 # Cleanup a task type needs when its job fails, after the activity is marked as error.

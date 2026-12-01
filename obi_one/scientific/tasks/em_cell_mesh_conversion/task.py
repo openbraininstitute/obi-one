@@ -60,11 +60,15 @@ class EMCellMeshConversionTask(Task):
             settle_failed_conversion(db_client, mesh_id)
             raise
 
+    @staticmethod
+    def _check_draft(mesh: EMCellMesh) -> None:
+        if mesh.lifecycle_status != EntityLifecycleStatus.draft:
+            msg = f"EM cell mesh {mesh.id} is {mesh.lifecycle_status}; only a draft is converted."
+            raise MeshConversionError(msg)
+
     def _convert(self, *, db_client: Client, mesh_id: UUID) -> None:
         mesh = db_client.get_entity(entity_id=mesh_id, entity_type=EMCellMesh)
-        if mesh.lifecycle_status != EntityLifecycleStatus.draft:
-            msg = f"EM cell mesh {mesh_id} is {mesh.lifecycle_status}; only a draft is converted."
-            raise MeshConversionError(msg)
+        self._check_draft(mesh)
         if glb_assets(mesh):
             L.info(f"EM cell mesh {mesh_id} already has a GLB; nothing to convert")
         else:
@@ -74,6 +78,7 @@ class EMCellMeshConversionTask(Task):
             obj_path = download_obj(db_client, mesh, obj_asset, work_dir / OBJ_FILE_NAME)
             glb_path = convert_obj_to_glb(obj_path, work_dir)
             current = db_client.get_entity(entity_id=mesh_id, entity_type=EMCellMesh)
+            self._check_draft(current)
             if glb_assets(current):
                 L.info(f"EM cell mesh {mesh_id} got a GLB while converting; not uploading")
             else:
