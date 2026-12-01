@@ -18,10 +18,7 @@ from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.circuit_staging import SONATA_CIRCUIT_ASSET_SELECTION
 from obi_one.scientific.library.circuit_synapses import (
     WORST_CASE_SUBSET_DENSITY_VS_AVERAGE,
-    count_synapses_by_source,
-    load_synapses_per_cell,
-    read_synapses_per_cell,
-    save_synapses_per_cell,
+    CircuitSynapses,
 )
 from obi_one.scientific.library.constants import SONATA
 
@@ -113,7 +110,7 @@ def simulation_synapse_counts(
         ``number_synapses``, ``number_synapses_in_replay`` and ``number_spikes_in_replay``.
     """
     if synapses_file is not None and synapses_file.exists():
-        synapses = load_synapses_per_cell(synapses_file)
+        synapses = CircuitSynapses.load(synapses_file)
     else:
         open_edges_file = None
         if not staged.has_staged_edges:
@@ -124,11 +121,11 @@ def simulation_synapse_counts(
                 asset=db_client.select_assets(entity, SONATA_CIRCUIT_ASSET_SELECTION).one(),
                 dest_dir=Path(staged.path).parent.resolve(),
             )
-        synapses = read_synapses_per_cell(staged.path, open_edges_file)
+        synapses = CircuitSynapses.read(staged.path, open_edges_file)
         if synapses_file is not None:
-            save_synapses_per_cell(synapses_file, synapses)
+            synapses.save(synapses_file)
 
-    by_source = count_synapses_by_source(synapses, node_ids)
+    by_source = synapses.count_by_source(node_ids)
     replayed, spikes = 0, 0
     if spike_files:
         config = libsonata.CircuitConfig.from_file(staged.path)
