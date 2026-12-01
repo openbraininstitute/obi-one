@@ -30,6 +30,7 @@ from app.schemas.task import (
     LaunchableTaskDefinition,
     MachineResources,
     Resources,
+    TaskDefinition,
     TaskDefinitionLegacy,
     TaskLaunchInfo,
     TaskLaunchSubmit,
@@ -355,17 +356,17 @@ def handle_task_failure_callback(
     else:
         task_activity_type = models.TaskActivity
 
-    current_status = db_client.get_entity(
-        entity_id=activity_id, entity_type=task_activity_type
-    ).status
+    activity = db_client.get_entity(entity_id=activity_id, entity_type=task_activity_type)
 
-    if current_status != ActivityStatus.done:
+    if activity.status != ActivityStatus.done:
         db_sdk.finalize_activity(
             client=db_client,
             activity_id=activity_id,
             activity_type=task_activity_type,
             status=ActivityStatus.error,
         )
+        if isinstance(task_definition, TaskDefinition) and task_definition.on_failure:
+            task_definition.on_failure(db_client=db_client, activity=activity)
 
 
 def estimate_task_resources(

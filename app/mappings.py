@@ -20,6 +20,7 @@ from app.schemas.task import (
 )
 from app.types import BuiltinScript, MachineExecutorImageType, MachinePlacementType, TaskType
 from obi_one.config import settings as obi_settings
+from obi_one.db_sdk.em_cell_mesh import CONVERSION_JOB_MEMORY_GB, settle_meshes_of_failed_job
 from obi_one.utils.versions import release_tag_ref
 
 OBI_ONE_CODE_PATH = str(Path(settings.OBI_ONE_LAUNCH_PATH) / "main.py")
@@ -409,6 +410,27 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
                 "cell_b": MachinePlacementType.azure_container_apps,
             },
         ),
+    ),
+    # Disk is sized for a 6 GB OBJ; the task refuses a mesh pylmesh can't hold in this memory
+    # (about 155M triangles, see conversion.py). pylmesh is single-threaded;
+    # the 4 vCPU are what Fargate pairs with 30 GB.
+    TaskDefinition(
+        task_type=TaskType.em_cell_mesh_conversion,
+        config_type=TaskConfigType.em_cell_mesh_conversion__config,
+        activity_type=TaskActivityType.em_cell_mesh_conversion__execution,
+        code=_obi_one_code("default.txt"),
+        resources=MachineResources(
+            cores=4,
+            memory=CONVERSION_JOB_MEMORY_GB,
+            timelimit="00:45",
+            compute_cell="local",
+            ephemeral_storage=30,
+            placement_type_map={
+                "cell_a": MachinePlacementType.fargate,
+                "cell_b": MachinePlacementType.azure_container_apps,
+            },
+        ),
+        on_failure=settle_meshes_of_failed_job,
     ),
     TaskDefinition(
         task_type=TaskType.circuit_simplification,

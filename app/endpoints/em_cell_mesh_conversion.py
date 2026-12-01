@@ -1,0 +1,98 @@
+from http import HTTPStatus
+from uuid import UUID
+
+from entitysdk import models
+from entitysdk.types import AssetStatus, EntityLifecycleStatus
+from fastapi import APIRouter, Depends
+
+from app.dependencies.auth import UserContextWithProjectIdDep, user_verified
+from app.dependencies.callback import CallBackUrlDep
+from app.dependencies.compute_cell import ComputeCellDep
+from app.dependencies.entitysdk import DatabaseClientDep
+from app.dependencies.launch_system import LaunchSystemClientDep
+from app.errors import ApiError, ApiErrorCode, internal_error
+from app.logger import L
+from app.mappings import get_launchable_task_definition
+from app.schemas.task import TaskLaunchInfo, TaskLaunchSubmit
+from app.services import task as task_service
+from app.types import TaskType
+from obi_one.db_sdk.em_cell_mesh import OBJ_MAX_BYTES, glb_assets, obj_assets
+from obi_one.scientific.tasks.em_cell_mesh_conversion.staging import register_conversion_config
+
+router = APIRouter(
+    prefix="/declared/em-cell-mesh",
+    tags=["declared"],
+    dependencies=[Depends(user_verified)],
+)
+
+
+def _refuse(message: str, status: HTTPStatus = HTTPStatus.CONFLICT) -> ApiError:
+    return ApiError(
+        message=message,
+        error_code=ApiErrorCode.INVALID_REQUEST,
+        http_status_code=status,
+    )
+
+
+def _check_convertible(mesh: models.EMCellMesh) -> None:
+    if mesh.lifecycle_status != EntityLifecycleStatus.draft:
+        msg = f"Only a draft mesh is converted; this one is {mesh.lifecycle_status}."
+        raise _refuse(msg)
+    if glb_assets(mesh):
+        msg = "The mesh already has a GLB surface mesh."
+        raise _refuse(msg)
+    objs = obj_assets(mesh)
+    if len(objs) != 1 or objs[0].status != AssetStatus.created:
+        msg = "The mesh needs exactly one fully uploaded OBJ surface mesh."
+        raise _refuse(msg)
+    if objs[0].size > OBJ_MAX_BYTES:
+        msg = f"The OBJ is larger than {OBJ_MAX_BYTES // 1024**3} GiB."
+        raise _refuse(msg, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+
+
+@router.post(
+    "/{entity_id}/convert",
+    summary="Convert the OBJ surface mesh of a draft EM cell mesh to GLB.",
+    description=(
+        "Launches a free task that converts the mesh's OBJ to a Draco GLB, deletes the OBJ and"
+        " sets the mesh to active. On failure the OBJ is deleted and the mesh disqualified,"
+        " or set to active if its GLB upload had already finished. If the launch itself fails,"
+        " the mesh is left as it is for the caller to delete."
+    ),
+)
+def convert_em_cell_mesh_endpoint(
+    entity_id: UUID,
+    db_client: DatabaseClientDep,
+    ls_client: LaunchSystemClientDep,
+    callback_url: CallBackUrlDep,
+    compute_cell: ComputeCellDep,
+    _user_context: UserContextWithProjectIdDep,
+) -> TaskLaunchInfo:
+    mesh = db_client.get_entity(entity_id=entity_id, entity_type=models.EMCellMesh)
+    _check_convertible(mesh)
+
+    try:
+        task_config = register_conversion_config(db_client, mesh)
+        task_definition = get_launchable_task_definition(TaskType.em_cell_mesh_conversion)
+        resources = task_service.estimate_task_resources(
+            json_model=TaskLaunchSubmit(
+                task_type=TaskType.em_cell_mesh_conversion, config_id=task_config.id
+            ),
+            db_client=db_client,
+            task_definition=task_definition,
+            compute_cell=compute_cell,
+        )
+        task_definition = task_definition.model_copy(update={"resources": resources})
+        return task_service.submit_task_job(
+            db_client=db_client,
+            ls_client=ls_client,
+            callback_url=callback_url,
+            config_id=task_config.id,
+            project_context=db_client.project_context,  # ty:ignore[invalid-argument-type]
+            task_definition=task_definition,
+            callbacks=[],
+        )
+    except Exception as exc:
+        L.exception(f"Failed to submit the conversion of EM cell mesh {entity_id}")
+        msg = "Failed to submit the conversion task"
+        raise internal_error(msg) from exc
