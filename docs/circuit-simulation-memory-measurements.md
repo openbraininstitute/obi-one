@@ -476,7 +476,7 @@ All 2,926 Circuit entities of staging (2,556) and production (370) on 2026-11-26
 
 - The writer of the Multi-synaptome circuits leaves the last target cell out of `target_to_source`, and the edges onto it: libsonata, and so neurodamus, reads the afferents of a cell through this index, so those edges are probably not simulated either. obi-one counts those populations in total.
 - The Afferent-synaptome circuits pad `target_to_source` with empty rows up to 19 and truncate `source_to_target` (24 rows for 2,927 sources). obi-one ignores the extra rows.
-- nbS1 and nbS1-midrange (4.2M cells) have 68 MB of index per edge population, and are counted in total from the shape of `source_node_id`.
+- nbS1 and nbS1-midrange (4.2M cells) have 122 to 136 MB of index per edge population, and are counted in total from the shape of `source_node_id`.
 
 Uniform estimate against the exact count, over 371 populations of 100 cells or more (ratio below 1: the estimate is too low):
 
