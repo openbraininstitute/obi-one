@@ -111,14 +111,17 @@ class TestSettleMeshesOfFailedJob:
 
         with patch.object(test_module, "settle_failed_conversion") as settle:
             test_module.settle_meshes_of_failed_job(
-                db_client=db_client, activity=SimpleNamespace(used=[used_config(config_id)])
+                db_client=db_client,
+                activity=SimpleNamespace(id=uuid4(), used=[used_config(config_id)]),
             )
 
         db_client.get_entity.assert_called_once_with(entity_id=config_id, entity_type=TaskConfig)
         settle.assert_called_once_with(db_client, mesh_id)
 
     def test_ignores_used_entities_that_are_not_task_configs(self):
-        activity = SimpleNamespace(used=[SimpleNamespace(id=uuid4(), type=EntityType.em_cell_mesh)])
+        activity = SimpleNamespace(
+            id=uuid4(), used=[SimpleNamespace(id=uuid4(), type=EntityType.em_cell_mesh)]
+        )
         db_client = create_autospec(Client, instance=True)
 
         with patch.object(test_module, "settle_failed_conversion") as settle:
@@ -128,22 +131,24 @@ class TestSettleMeshesOfFailedJob:
         settle.assert_not_called()
 
     @pytest.mark.parametrize("used", [None, []])
-    def test_accepts_an_activity_without_used_entities(self, used):
+    def test_warns_about_an_activity_without_used_entities(self, used, caplog):
         with patch.object(test_module, "settle_failed_conversion") as settle:
             test_module.settle_meshes_of_failed_job(
                 db_client=create_autospec(Client, instance=True),
-                activity=SimpleNamespace(used=used),
+                activity=SimpleNamespace(id=uuid4(), used=used),
             )
 
         settle.assert_not_called()
+        assert "no task config with an EM cell mesh input" in caplog.text
 
-    def test_accepts_a_config_without_inputs(self):
+    def test_warns_about_a_config_without_inputs(self, caplog):
         db_client = create_autospec(Client, instance=True)
         db_client.get_entity.return_value = SimpleNamespace(inputs=None)
 
         with patch.object(test_module, "settle_failed_conversion") as settle:
             test_module.settle_meshes_of_failed_job(
-                db_client=db_client, activity=SimpleNamespace(used=[used_config()])
+                db_client=db_client, activity=SimpleNamespace(id=uuid4(), used=[used_config()])
             )
 
         settle.assert_not_called()
+        assert "no task config with an EM cell mesh input" in caplog.text

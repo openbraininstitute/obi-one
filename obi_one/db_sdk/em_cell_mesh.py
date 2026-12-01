@@ -107,6 +107,7 @@ def settle_meshes_of_failed_job(*, db_client: Client, activity: Activity) -> Non
     itself on errors it can catch; this covers a killed container, a timeout and a job that
     never started.
     """
+    settled = False
     for used in activity.used or []:
         if used.type != EntityType.task_config:
             continue
@@ -114,3 +115,6 @@ def settle_meshes_of_failed_job(*, db_client: Client, activity: Activity) -> Non
         for entity in config.inputs or []:
             if entity.type == EntityType.em_cell_mesh:
                 settle_failed_conversion(db_client, entity.id)
+                settled = True
+    if not settled:
+        L.warning(f"Activity {activity.id} used no task config with an EM cell mesh input")
