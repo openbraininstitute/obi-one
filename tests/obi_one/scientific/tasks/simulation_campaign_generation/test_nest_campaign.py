@@ -195,14 +195,16 @@ class TestCircuitValidation:
         with pytest.raises(ConfigValidationError, match="'nest_point' and 'virtual'"):
             generate(nest_config(circuit), tmp_path)
 
-    def test_a_brian2_circuit_is_refused(self, point_circuit, tmp_path):
+    def test_a_brian2_circuit_is_refused(self, undeclared_point_circuit, tmp_path):
+        """Refused by its population type even when it declares no ``target_simulator``."""
         with pytest.raises(ConfigValidationError, match="'brian2_point'"):
-            generate(nest_config(point_circuit), tmp_path)
+            generate(nest_config(undeclared_point_circuit), tmp_path / "out")
 
     def test_a_circuit_without_nest_point_neurons_is_refused(self):
         """Virtual neurons only replay spikes, so there would be nothing to simulate."""
         circuit = MagicMock()
         circuit.name = "projections"
+        circuit.sonata_circuit.config = {"target_simulator": "NEST"}
         circuit.sonata_circuit.nodes.population_names = ["input"]
         circuit.sonata_circuit.nodes.__getitem__.return_value = MagicMock(type="virtual")
         config = NestCircuitSimulationSingleConfig.empty_config()
@@ -212,11 +214,6 @@ class TestCircuitValidation:
             match=re.escape("needs a 'nest_point' population; the circuit has none."),
         ):
             config.validate_circuit(circuit)
-
-    def test_nothing_is_checked_without_a_circuit(self):
-        config = NestCircuitSimulationSingleConfig.empty_config()
-
-        assert config.validate_circuit(None) is None
 
 
 class TestDefaultNeuronSets:

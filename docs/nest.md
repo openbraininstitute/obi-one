@@ -57,6 +57,7 @@ Neither default reads the circuit. In the service, generation stages only a circ
 
 Generation refuses, before anything is written, what the runner would refuse once launched:
 
+- a circuit whose `target_simulator` is set and is not `NEST`. Every simulation configuration makes this check against its own simulator, so the NEURON, Brian2 and LearningEngine configurations refuse a NEST circuit;
 - a circuit with populations other than `nest_point` and `virtual`, or without a `nest_point` population;
 - a recording whose Timestep is not a multiple of 0.025 ms;
 - a synaptic manipulation timed between two steps;
@@ -76,8 +77,6 @@ The config adds a hook to `BaseSimulationScanConfig`, which the other simulators
 ## Simulation execution task
 
 `circuit_simulation_nest_machine` is the launch-system task for NEST simulations, alongside the neurodamus and `brian2` machine tasks. It is selected when the simulation's (or circuit's) `target_simulator` is `NEST`. It stages the circuit and simulation config (reusing the neuron staging helper), calls `run_simulation` with one NEST thread per CPU in `JOB_CPUS` (one thread when it is unset), and registers the spike report and the soma reports as a `SimulationResult`. It is built on the shared `SimulationExecutionTask`, which the neuron execution tasks also subclass; each subclass only provides circuit staging and the simulator-specific run step. NEST ignores `OMP_NUM_THREADS` and starts on one thread, so the loader sets `nest.local_num_threads` when it resets the kernel. The thread count is also the number of virtual processes, which NEST uses to seed its random number streams, so a model with random elements gives different results on a different number of CPUs. The kernel is seeded from the simulation config's `run.random_seed` plus one, because NEST rejects a seed of 0; a negative seed raises `ValueError`. With the same seed and the same number of CPUs, a random model repeats its spikes. It is billed with the `NEST_CIRCUIT_SIMULATION` service subtype. It has no dedicated `image_type`: launch-system runs it on the default `python_3_12_compiler` image, and its dependencies are `launch_scripts/launch_task_for_single_config_asset/dependencies/nest.txt` (`obi-one[nest]`, with `nest-simulator` and `nestml` from PyPI). A source-built NEST executor image is planned but not connected yet.
-
-The NEURON, Brian2 and LearningEngine simulation configurations refuse a NEST circuit at generation, since its `target_simulator` names another simulator, so such a campaign is never launched on the wrong runner.
 
 ## NESTML custom models
 

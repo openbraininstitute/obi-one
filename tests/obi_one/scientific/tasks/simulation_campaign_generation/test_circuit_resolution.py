@@ -27,6 +27,9 @@ from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.tasks.generate_simulations.config.brian2.brian2_circuit import (
     Brian2CircuitSimulationSingleConfig,
 )
+from obi_one.scientific.tasks.generate_simulations.config.nest.nest_circuit import (
+    NestCircuitSimulationSingleConfig,
+)
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
     CircuitSimulationSingleConfig,
 )
@@ -284,11 +287,21 @@ class TestTargetSimulator:
 
         assert not (tmp_path / "output" / "0" / "simulation_config.json").exists()
 
-    def test_a_brian2_circuit_is_refused_by_neuron(self, point_circuit):
-        config = CircuitSimulationSingleConfig.empty_config()
+    @pytest.mark.parametrize(
+        ("config_class", "simulator"),
+        [(CircuitSimulationSingleConfig, "NEURON"), (NestCircuitSimulationSingleConfig, "NEST")],
+    )
+    def test_a_brian2_circuit_is_refused(self, config_class, simulator, point_circuit):
+        config = config_class.empty_config()
 
-        with pytest.raises(ConfigValidationError, match="simulates with NEURON"):
+        with pytest.raises(ConfigValidationError, match=f"simulates with {simulator}"):
             config.validate_circuit(point_circuit)
+
+    def test_nest_refuses_a_nest_typed_circuit_declared_for_neuron(self, tmp_path):
+        circuit = copy_point_circuit(tmp_path / "nest", target_simulator="NEURON", nest=True)
+
+        with pytest.raises(ConfigValidationError, match="targets the NEURON simulator"):
+            NestCircuitSimulationSingleConfig.empty_config().validate_circuit(circuit)
 
     @pytest.mark.parametrize("circuit_simulator", ["NEURON", "CORENEURON", None])
     def test_neuron_accepts_a_neuron_coreneuron_or_undeclared_circuit(self, circuit_simulator):
