@@ -29,7 +29,7 @@ def circuit(tmp_path):
 
 @pytest.fixture
 def synapses(circuit):
-    return CircuitSynapses.from_circuit_config(circuit)
+    return CircuitSynapses.from_circuit_config_file(circuit)
 
 
 def synapses_onto(circuit, cells):
@@ -67,7 +67,7 @@ def open_recording(opened):
     return open_edges_file
 
 
-class TestFromCircuitConfig:
+class TestFromCircuitConfigFile:
     def test_the_synapses_of_each_cell_are_those_of_all_its_edge_populations(
         self, circuit, synapses
     ):
@@ -87,7 +87,7 @@ class TestFromCircuitConfig:
     def test_each_edges_file_is_opened_once(self, circuit):
         opened = []
 
-        CircuitSynapses.from_circuit_config(circuit, open_recording(opened))
+        CircuitSynapses.from_circuit_config_file(circuit, open_recording(opened))
 
         config = libsonata.CircuitConfig.from_file(str(circuit))
         assert sorted(opened) == sorted(
@@ -98,7 +98,7 @@ class TestFromCircuitConfig:
         merge_pom_into_vpm_file(circuit)
         opened = []
 
-        merged = CircuitSynapses.from_circuit_config(circuit, open_recording(opened))
+        merged = CircuitSynapses.from_circuit_config_file(circuit, open_recording(opened))
 
         assert len(opened) == 2
         assert np.array_equal(exact(merged), exact(synapses))
@@ -108,7 +108,7 @@ class TestFromCircuitConfig:
     ):
         monkeypatch.setattr(module, "MAX_INDEX_BYTES", 0)
 
-        counted_in_total = CircuitSynapses.from_circuit_config(circuit)
+        counted_in_total = CircuitSynapses.from_circuit_config_file(circuit)
 
         assert estimated(counted_in_total) == 907
         assert exact(counted_in_total) is None
@@ -120,20 +120,21 @@ class TestFromCircuitConfig:
                 population["type"] = "virtual"
         circuit.write_text(json.dumps(config))
 
-        assert CircuitSynapses.from_circuit_config(circuit).population_sizes == {}
+        assert CircuitSynapses.from_circuit_config_file(circuit).population_sizes == {}
 
     def test_electrical_synapses_are_left_out(self, circuit):
         circuit.write_text(circuit.read_text().replace('"chemical"', '"electrical"'))
 
         assert (
-            CircuitSynapses.from_circuit_config(circuit).count({CELLS: list(range(N_CELLS))}) == 0
+            CircuitSynapses.from_circuit_config_file(circuit).count({CELLS: list(range(N_CELLS))})
+            == 0
         )
 
     def test_an_edges_file_without_indices_is_counted_in_total(self, circuit):
         with h5py.File(circuit.parent / VPM / "edges.h5", "r+") as f:
             del f[f"edges/{VPM}/indices"]
 
-        counted = CircuitSynapses.from_circuit_config(circuit)
+        counted = CircuitSynapses.from_circuit_config_file(circuit)
 
         assert estimated(counted) == vpm_edges(circuit)
         assert exact(counted).sum() + estimated(counted) == 907
@@ -142,7 +143,7 @@ class TestFromCircuitConfig:
         """One synaptome writer leaves the last target cell out of the index."""
         rewrite_node_ranges(circuit, operator.itemgetter(slice(-1)))
 
-        assert CircuitSynapses.from_circuit_config(circuit).estimated[CELLS] == {
+        assert CircuitSynapses.from_circuit_config_file(circuit).estimated[CELLS] == {
             "VPM": vpm_edges(circuit)
         }
 
@@ -152,7 +153,7 @@ class TestFromCircuitConfig:
             circuit, lambda ranges: np.vstack([ranges, np.repeat(ranges[-1:, 1:], 2, axis=1)])
         )
 
-        padded = CircuitSynapses.from_circuit_config(circuit)
+        padded = CircuitSynapses.from_circuit_config_file(circuit)
 
         assert estimated(padded) == 0
         assert np.array_equal(exact(padded), exact(synapses))
@@ -160,7 +161,7 @@ class TestFromCircuitConfig:
     def test_an_index_pointing_past_its_ranges_is_counted_in_total(self, circuit):
         rewrite_node_ranges(circuit, lambda ranges: ranges + 1000)
 
-        assert CircuitSynapses.from_circuit_config(circuit).estimated[CELLS] == {
+        assert CircuitSynapses.from_circuit_config_file(circuit).estimated[CELLS] == {
             "VPM": vpm_edges(circuit)
         }
 
@@ -169,7 +170,7 @@ class TestFromCircuitConfig:
         with h5py.File(circuit.parent / VPM / "edges.h5", "r+") as f:
             f.move(f"edges/{VPM}", "edges/renamed")
 
-        counted = CircuitSynapses.from_circuit_config(circuit)
+        counted = CircuitSynapses.from_circuit_config_file(circuit)
 
         assert exact(counted).sum() == 907 - missing
         assert f"{VPM} of" in caplog.text
@@ -180,7 +181,7 @@ class TestFromCircuitConfig:
             raise OSError(msg)
 
         with pytest.raises(OSError, match="206"):
-            CircuitSynapses.from_circuit_config(circuit, refuse)
+            CircuitSynapses.from_circuit_config_file(circuit, refuse)
 
 
 def exact(synapses):
@@ -212,7 +213,7 @@ class TestSaveAndLoad:
         self, circuit, tmp_path, monkeypatch, max_index_bytes
     ):
         monkeypatch.setattr(module, "MAX_INDEX_BYTES", max_index_bytes)
-        synapses = CircuitSynapses.from_circuit_config(circuit)
+        synapses = CircuitSynapses.from_circuit_config_file(circuit)
         path = tmp_path / "synapses.npz"
 
         synapses.save(path)
