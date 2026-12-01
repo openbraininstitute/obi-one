@@ -15,7 +15,7 @@ from app.schemas.task import TaskLaunchSubmit, TaskType
 from app.services.resource_estimation import circuit_simulation as test_module
 
 
-def _make_db_client(number_neurons: int) -> tuple[Mock, str]:
+def _make_db_client(number_neurons: int) -> Mock:
     db_client = Mock()
     db_client.get_entity.return_value = _simulation(number_neurons=number_neurons)
     return db_client
@@ -172,11 +172,9 @@ def test_the_failed_job_gets_the_two_nodes_it_ran_on():
 
     assert _estimate_counted(simulation) == 2
     # It does not fit one node: what the model gives it is more than the usable memory.
-    one_node = test_module.MEMORY_MODEL.peak_memory_safety_factor * (
-        LARGE.ranks_per_instance * test_module.MEMORY_MODEL.gb_per_rank
-        + test_module.MEMORY_MODEL.gb_per_cell * 9_587
-        + test_module.MEMORY_MODEL.gb_per_synapse * 219_103_973
-    )
+    one_node = test_module.MEMORY_MODEL.per_node_gb(
+        LARGE.ranks_per_instance, 0, lfp=False
+    ) + test_module.MEMORY_MODEL.split_gb(9_587, 219_103_973, 0, 0.0)
     assert (
         one_node
         > (1 - test_module.MEMORY_MODEL.reserved_node_memory_fraction)
@@ -185,15 +183,20 @@ def test_the_failed_job_gets_the_two_nodes_it_ran_on():
 
 
 def test_replaying_every_source_costs_more_than_replaying_a_few():
+    model = test_module.MEMORY_MODEL
+    cells, synapses = FAILED_JOB["number_neurons"], FAILED_JOB["number_synapses"]
     every_source = FAILED_JOB | {"number_synapses_in_replay": 200_306_893}
 
-    assert test_module.simulation_nodes(_simulation(**every_source), LARGE, Mock()) == 2
-    assert (
-        test_module.simulation_nodes(
-            _simulation(**FAILED_JOB | {"number_synapses": 400_000_000}), LARGE, Mock()
-        )
-        == 3
+    assert model.split_gb(cells, synapses, 200_306_893, 0.0) > model.split_gb(
+        cells, synapses, FAILED_JOB["number_synapses_in_replay"], 0.0
     )
+    assert test_module.simulation_nodes(_simulation(**every_source), LARGE, Mock()) == 2
+
+
+def test_more_synapses_need_more_nodes():
+    more = FAILED_JOB | {"number_synapses": 400_000_000}
+
+    assert test_module.simulation_nodes(_simulation(**more), LARGE, Mock()) == 3
 
 
 def test_a_large_spike_file_costs_on_every_node():
@@ -220,7 +223,13 @@ def test_cells_with_few_synapses_keep_the_sscx_rule():
     """nbS1-HEX0 (30,190 cells, 2,650 synapses each) fits one node; the floor gives it two."""
     sscx = _simulation(number_neurons=30_190, number_synapses=30_190 * 2_650)
 
-    assert _estimate_counted(sscx) == math.ceil(0.03 * 30_190 / 768) == 2
+    assert (
+        _estimate_counted(sscx)
+        == math.ceil(
+            test_module.MEMORY_MODEL.min_gb_per_cell * 30_190 / LARGE.memory_per_instance_gb
+        )
+        == 2
+    )
 
 
 def test_a_simulation_without_counted_synapses_keeps_the_per_cell_rule():

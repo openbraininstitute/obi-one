@@ -31,7 +31,6 @@ class MemoryModel(BaseModel):
     peak_memory_safety_factor: float = 1.15
     reserved_node_memory_fraction: float = 0.1
     min_gb_per_cell: float = 0.03
-    # For the simulations whose synapses were not counted.
     uncounted_gb_per_cell: float = 0.09
 
     def per_node_gb(self, ranks: int, spikes: int, *, lfp: bool) -> float:

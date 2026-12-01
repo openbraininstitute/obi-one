@@ -15,7 +15,7 @@ Generation (`GenerateSimulationTask`, through `count_simulation` of `obi_one/sci
 - `number_synapses_in_replay`: those whose source spikes in a spike stimulus. For each source population, its synapses times the share of its nodes that spike, times `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`, up to all of them (`obi_one/scientific/library/simulation_counts.py`).
 - `number_spikes_in_replay`: the spikes of all the spike files generation wrote.
 
-Simulations that are not counted (a local circuit, or any error while counting) record 0 for the three counts, which the estimator reads as not counted.
+Simulations that are not counted (another simulator, a local circuit, or any error while counting) record 0 for the three counts, which the estimator reads as not counted.
 
 Generation runs in the API service with the nodes of the circuit staged and not its edges, which can be many GB. The synapses come from the `indices/target_to_source` index of each edges file: `node_id_to_ranges` gives each cell its ranges of `range_to_edge_id`, which give its edges. The index is read with `Client.open_file`, from the local asset store if it has the file and otherwise with HTTP range reads of `REMOTE_BLOCK_SIZE`. With the entity cache, as in the service, the simulations of a campaign share the staged circuit: the first one reads the synapses per cell and writes them into the circuit's cache directory (`GenerateSimulationTask.SYNAPSES_PER_CELL_FILE_NAME`), and the others load that file. Without it, each simulation reads the indices. Nothing is kept in the service between requests: each campaign reads the indices once.
 
@@ -23,7 +23,7 @@ The layout of an edges file is not trusted. An edge population is counted per ce
 
 - The `target_to_source` index of the Multi-synaptome circuits leaves out the last cell and the edges onto it. That population is counted in total.
 - The index of the Afferent-synaptome circuits has more rows than the population, all empty. The extra rows are ignored.
-- nbS1 and nbS1-midrange (4.2M cells) have 68 MB of index per edge population, counted in total.
+- nbS1 and nbS1-midrange (4.2M cells) have 122 to 136 MB of index per edge population, counted in total.
 
 ## Memory and nodes
 
@@ -40,7 +40,7 @@ The terms are the fields of the frozen pydantic model `MemoryModel`, whose defau
 
 `per_node` is paid on every node whatever their number, since every rank holds it. The LFP weights are those of the simulated cells: the weight matrix of each recording array covers its whole circuit (generation refuses arrays of another circuit), so it counts for the simulated share of the circuit's cells, times `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`, up to all of it.
 
-The estimate is refused, with an error that says why, if `per_node` is more than the usable memory of a node (spike inputs every rank must hold, whatever the number of nodes), or if the nodes are more than `max_instances`. A simulation without a synapse count (`number_synapses` 0, as for those generated before it existed) gets `uncounted_gb_per_cell` per cell.
+The estimate is refused, with an error that says why, if `per_node` is more than the usable memory of a node (spike inputs every rank must hold, whatever the number of nodes), or if the nodes are more than `max_instances`. A simulation without a synapse count (`number_synapses` 0: from before the counts, or not countable) gets `uncounted_gb_per_cell` per cell.
 
 ## Constants
 
@@ -62,11 +62,12 @@ The terms were fitted with non-negative least squares on relative errors over 76
 | `min_gb_per_cell` | 0.03 GB | A floor: the rule SSCX simulations ran with. | The lowest memory per cell of production runs was about 0.025 GB ([sheet](https://openbraininstitute.sharepoint.com/:x:/s/OpenBrainInstitute/IQBgZ53Oe1GhQZQOjc6b_NqlAfobEWCRSznthvhc3X4CHZA?e=ayfe1a)), with some margin. The image measured SSCX at 0.013 to 0.016 GB per cell, a gap not explained, and circuits other than rCA1 and SSCX were not measured. |
 | `uncounted_gb_per_cell` | 0.09 GB | The rule for simulations without a synapse count. | The 0.03 rule tripled for the CA3 projections of rCA1. |
 
-### Counting (`obi_one/scientific/library/`)
+### Counting
 
 | Constant | Value | Represents | How it was obtained |
 |---|---|---|---|
-| `MAX_INDEX_BYTES` (`circuit_synapses.py`) | 32 MB | The most index read per edge population, its node and range datasets, 16 bytes a row: a population of 1M cells sorted by target. Above it the population is counted in total. | Chosen so the service reads at most a few tens of MB. The largest indices read exactly are those of rCA1 (456k cells, 14.6 MB per population). |
+| `MAX_INDEX_BYTES` (`circuit_synapses.py`) | 32 MB | The most index read per edge population, its node and range datasets, `INDEX_ROW_BYTES` a row: a population of 1M cells sorted by target. Above it the population is counted in total. | Chosen so the service reads at most a few tens of MB. The largest indices read exactly are those of rCA1 (456k cells, 14.6 MB per population). |
+| `INDEX_ROW_BYTES` (`circuit_synapses.py`) | 16 B | The size of a row of `node_id_to_ranges` or `range_to_edge_id`: two 64-bit integers. | The SONATA index layout. |
 | `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE` (`circuit_synapses.py`) | 2.5 | How many times denser than average a subset may be: a node set's synapses per cell, or replayed sources' synapses per source, against the population's average. Where only a total is known, a subset with a fraction `f` of the members is given `min(1, 2.5 × f)` of it. | The uniform share against the exact counts of 371 populations: the cells of one layer or m-type (contiguous 10% blocks of node ids) hold up to 2.2 times the mean in SSCX, random 1% samples up to 2 times. |
 | `SYNAPSES_PER_CELL_FILE_NAME` (`GenerateSimulationTask`) | `synapses_per_cell.npz` | The synapses per cell of a staged circuit, in its entity cache directory, by population and source, as `CircuitSynapses.from_circuit_config_file` gives them and `CircuitSynapses.save` writes them: a `uint32` per cell and source counted exactly, a total per source counted in total. | 5.2 MB for the whole rCA1 circuit (456k cells, 3 sources), saved in 11 ms and loaded in 9 ms; populations counted in total store one number. |
 | `REMOTE_BLOCK_SIZE` (`obi_one/db_sdk/circuit.py`) | 256 KB | Bytes per range request of a remote file. | An index is about 100 kB and a request takes the same time whatever its size: 4.5 to 5.4 s for the rCA1 slice against 6.3 to 8.6 s with 4 MB blocks; smaller gave nothing more. |

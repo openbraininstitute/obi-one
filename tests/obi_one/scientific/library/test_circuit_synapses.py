@@ -18,6 +18,7 @@ CELLS = "S1nonbarrel_neurons"
 VPM = "VPM__S1nonbarrel_neurons__chemical"
 POM = "POm__S1nonbarrel_neurons__chemical"
 N_CELLS = 10
+N_SYNAPSES = 471 + 260 + 176
 
 
 @pytest.fixture
@@ -76,13 +77,13 @@ class TestFromCircuitConfigFile:
         assert exact(synapses).tolist() == [synapses_onto(circuit, [i]) for i in range(N_CELLS)]
 
     def test_the_total_is_the_edges_onto_the_cells(self, synapses):
-        assert exact(synapses).sum() == 471 + 260 + 176
+        assert exact(synapses).sum() == N_SYNAPSES
 
     def test_the_synapses_are_kept_by_source_population(self, circuit, synapses):
         assert sorted(synapses.exact[CELLS]) == sorted(["S1nonbarrel_neurons", "VPM", "POm"])
         by_source = synapses.count_by_source({CELLS: list(range(N_CELLS))})
         assert by_source["VPM"] == vpm_edges(circuit)
-        assert sum(by_source.values()) == 907
+        assert sum(by_source.values()) == N_SYNAPSES
 
     def test_each_edges_file_is_opened_once(self, circuit):
         opened = []
@@ -110,7 +111,7 @@ class TestFromCircuitConfigFile:
 
         counted_in_total = CircuitSynapses.from_circuit_config_file(circuit)
 
-        assert estimated(counted_in_total) == 907
+        assert estimated(counted_in_total) == N_SYNAPSES
         assert exact(counted_in_total) is None
 
     def test_edges_onto_a_virtual_population_are_left_out(self, circuit):
@@ -137,7 +138,7 @@ class TestFromCircuitConfigFile:
         counted = CircuitSynapses.from_circuit_config_file(circuit)
 
         assert estimated(counted) == vpm_edges(circuit)
-        assert exact(counted).sum() + estimated(counted) == 907
+        assert exact(counted).sum() + estimated(counted) == N_SYNAPSES
 
     def test_an_index_without_its_last_cells_is_counted_in_total(self, circuit):
         """One synaptome writer leaves the last target cell out of the index."""
@@ -172,7 +173,7 @@ class TestFromCircuitConfigFile:
 
         counted = CircuitSynapses.from_circuit_config_file(circuit)
 
-        assert exact(counted).sum() == 907 - missing
+        assert exact(counted).sum() == N_SYNAPSES - missing
         assert f"{VPM} of" in caplog.text
 
     def test_an_edges_file_that_cannot_be_opened_fails_the_count(self, circuit):
@@ -237,7 +238,7 @@ class TestSaveAndLoad:
 
 class TestCountSynapses:
     def test_all_the_cells(self, synapses):
-        assert synapses.count({CELLS: list(range(N_CELLS))}) == 907
+        assert synapses.count({CELLS: list(range(N_CELLS))}) == N_SYNAPSES
 
     @pytest.mark.parametrize("seed", range(10))
     def test_any_subset_of_the_cells_has_the_edges_onto_it(self, circuit, synapses, seed):
@@ -246,7 +247,7 @@ class TestCountSynapses:
 
         assert synapses.count({CELLS: cells}) == synapses_onto(circuit, cells)
 
-    def test_no_cell_has_no_synapse(self, synapses):
+    def test_no_cells_count_no_synapses(self, synapses):
         assert synapses.count({CELLS: []}) == 0
         assert synapses.count({}) == 0
 
@@ -305,7 +306,7 @@ class TestEstimatedSynapses:
 
 
 class TestCircuitSynapsesAreFrozen:
-    """Their counts are shared by every simulation of a campaign."""
+    """They are read once and not changed."""
 
     def test_the_fields_cannot_be_replaced(self, synapses):
         with pytest.raises(ValidationError, match="frozen"):

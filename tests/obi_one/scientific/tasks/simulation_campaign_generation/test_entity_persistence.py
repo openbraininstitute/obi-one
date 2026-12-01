@@ -31,13 +31,12 @@ from obi_one.scientific.tasks.generate_simulations.task.task import GenerateSimu
 
 from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest import (
     BIOPHYSICAL_POPULATION,
+    NOT_COUNTED,
     VIRTUAL_POPULATION,
     FakeDBClient,
     build_config,
     generate,
 )
-
-NOT_COUNTED = {"number_synapses": 0, "number_synapses_in_replay": 0, "number_spikes_in_replay": 0}
 
 ARRAY_ID = "9f8ac5a5-4b6c-4e57-9a2f-2e3f7d0b1c44"
 OTHER_ARRAY_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"

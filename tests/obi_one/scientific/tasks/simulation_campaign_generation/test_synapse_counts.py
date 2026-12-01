@@ -22,13 +22,14 @@ from obi_one.scientific.blocks.stimuli.spike.fully_synchronous import (
 )
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
-from obi_one.scientific.library import circuit_synapses
 from obi_one.scientific.library.circuit import Circuit
+from obi_one.scientific.library.circuit_synapses import worst_case_share
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
     CircuitSimulationSingleConfig,
 )
 
 from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest import (
+    NOT_COUNTED,
     FakeDBClient,
     build_config,
     generate,
@@ -36,7 +37,6 @@ from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest impo
 from tests.utils import CIRCUIT_DIR
 
 N_CELLS = 10
-NOT_COUNTED = {"number_synapses": 0, "number_synapses_in_replay": 0, "number_spikes_in_replay": 0}
 N_SYNAPSES = 471 + 260 + 176
 
 
@@ -144,7 +144,7 @@ def recorded(db_client):
     return update.kwargs["attrs_or_entity"]
 
 
-def test_the_synapses_onto_the_simulated_cells_are_recorded(db_client, tmp_path):
+def test_the_synapses_onto_the_simulated_cells_are_recorded_without_replay(db_client, tmp_path):
     generate(config(), tmp_path / "out", db_client=db_client)
 
     assert recorded(db_client) == {
@@ -160,25 +160,11 @@ def test_the_replay_of_a_spike_stimulus_is_recorded(db_client, tmp_path, vpm_siz
 
     generate(config(vpm_replay(sources)), tmp_path / "out", db_client=db_client)
 
-    share = min(
-        1.0, circuit_synapses.WORST_CASE_SUBSET_DENSITY_VS_AVERAGE * len(sources) / vpm_size
-    )
     assert recorded(db_client) == {
         "number_neurons": N_CELLS,
         "number_synapses": N_SYNAPSES,
-        "number_synapses_in_replay": round(VPM_SYNAPSES * share),
+        "number_synapses_in_replay": round(VPM_SYNAPSES * worst_case_share(len(sources), vpm_size)),
         "number_spikes_in_replay": len(sources),
-    }
-
-
-def test_a_simulation_without_spike_inputs_replays_nothing(db_client, tmp_path):
-    generate(config(), tmp_path / "out", db_client=db_client)
-
-    assert recorded(db_client) == {
-        "number_neurons": N_CELLS,
-        "number_synapses": N_SYNAPSES,
-        "number_synapses_in_replay": 0,
-        "number_spikes_in_replay": 0,
     }
 
 
@@ -221,7 +207,9 @@ def test_a_circuit_is_read_once_for_all_its_simulations(db_client, tmp_path):
         ValueError("an edges file of a layout not foreseen"),
     ],
 )
-def test_a_circuit_that_cannot_be_read_records_the_neurons_only(db_client, tmp_path, caplog, error):
+def test_a_circuit_that_cannot_be_read_records_no_synapse_counts(
+    db_client, tmp_path, caplog, error
+):
     db_client.fail_with = error
 
     with caplog.at_level(logging.WARNING):
@@ -282,7 +270,7 @@ def test_staged_edges_are_read_from_disk(db_client, full_circuit, tmp_path, monk
     assert recorded(db_client)["number_synapses"] == N_SYNAPSES
 
 
-def test_a_local_circuit_records_the_neurons_only(db_client, full_circuit, tmp_path):
+def test_a_local_circuit_records_no_synapse_counts(db_client, full_circuit, tmp_path):
     local = build_config(
         CircuitSimulationSingleConfig, circuit=Circuit(name="local", path=str(full_circuit))
     )
