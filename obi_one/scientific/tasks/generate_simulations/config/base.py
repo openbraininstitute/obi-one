@@ -203,6 +203,14 @@ class BaseSimulationScanConfig(InfoScanConfig, abc.ABC):
         bounded by the job's memory override it to fail before anything is launched.
         """
 
+    def validate_sonata_config(self, sonata_config: dict, circuit: "Circuit | None") -> None:
+        """Check the assembled SONATA config can be run by this configuration's simulator.
+
+        Called by the generation task once the inputs, reports and connection overrides are in
+        *sonata_config*, before it is written. The default accepts anything; simulators that
+        refuse some of them when they run override it to refuse them here instead.
+        """
+
     def base_sonata_config(self, sonata_config: dict | None = None) -> dict:
         """Returns the base SONATA configuration for the simulation campaign."""
         if sonata_config is None:

@@ -10,6 +10,10 @@ from obi_one.utils.lazy_import import ClassRef, import_class
 _BLOCK_REFERENCES = "obi_one.scientific.unions_and_references"
 
 _BLOCK_REFERENCE_SPECS: dict[str, ClassRef] = {
+    "AllPopulationNeuronSetReference": (
+        f"{_BLOCK_REFERENCES}.combined_neuron_sets",
+        "AllPopulationNeuronSetReference",
+    ),
     "CombinedBiophysicalNeuronSetReference": (
         f"{_BLOCK_REFERENCES}.combined_neuron_sets",
         "CombinedBiophysicalNeuronSetReference",

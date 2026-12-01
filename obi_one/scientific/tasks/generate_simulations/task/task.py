@@ -709,6 +709,7 @@ class GenerateSimulationTask(Task):
         self._add_sonata_simulation_config_inputs()
         self._add_sonata_simulation_config_reports(db_client)
         self._add_sonata_simulation_config_manipulations()
+        self.config.validate_sonata_config(self._sonata_config, self._circuit)
         self._resolve_neuron_sets_and_write_simulation_node_sets_file()
         self._write_materialized_compartment_sets_file()
         self._update_simulation_number_neurons(db_client)

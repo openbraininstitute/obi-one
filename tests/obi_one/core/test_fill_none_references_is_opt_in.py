@@ -12,6 +12,9 @@ import pytest
 from obi_one.core.block import Block
 from obi_one.core.scan_config import ScanConfig
 from obi_one.core.schema import SchemaKey
+from obi_one.scientific.tasks.generate_simulations.config.nest.nest_base import (
+    NestSimulationScanConfig,
+)
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_me_model_with_synapses import (  # ruff: ignore[line-too-long]
     MEModelWithSynapsesCircuitSimulationScanConfig,
 )
@@ -19,7 +22,11 @@ from obi_one.scientific.tasks.synapse_parameterization.config import (
     SynapseParameterizationScanConfig,
 )
 
-OPTED_IN = (SynapseParameterizationScanConfig, MEModelWithSynapsesCircuitSimulationScanConfig)
+OPTED_IN = (
+    SynapseParameterizationScanConfig,
+    MEModelWithSynapsesCircuitSimulationScanConfig,
+    NestSimulationScanConfig,
+)
 
 
 def _subclasses(cls):
@@ -83,13 +90,21 @@ def test_the_blocks_carrying_tags_are_the_expected_ones():
         "PointCombinedNeuronSet",
         "VirtualCombinedNeuronSet",
         "NonVirtualCombinedNeuronSet",
-        # The spike source, answered by the synaptome simulation config.
+        # The spike source, answered by the synaptome and NEST simulation configs.
         "SpikeStimulus",
         "PoissonSpikeStimulus",
         "FullySynchronousSpikeStimulus",
         "SinusoidalPoissonSpikeStimulus",
         "InterSpikeIntervalDistributionSpikeStimulus",
         "SpikeTimeDistributionSpikeStimulus",
+        # The presynaptic set of a synaptic manipulation, answered by the NEST simulation config.
+        "InterNeuronSetSynapticManipulation",
+        "DelayedInterNeuronSetSynapticManipulation",
+        "WeightChangeDelayedInterNeuronSetSynapticManipulation",
+        "ConnectSynapticManipulation",
+        "DisconnectSynapticManipulation",
+        "ScaleWeightSynapticManipulation",
+        "ScaleAcetylcholineUSESynapticManipulation",
     }
 
 

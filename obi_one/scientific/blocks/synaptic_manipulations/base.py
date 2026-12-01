@@ -13,6 +13,7 @@ from obi_one.scientific.unions_and_references.combined_neuron_sets import (
     NON_VIRTUAL_NEURON_SETS_REFERENCE_UNION,
     resolve_neuron_set_ref_to_node_set,
 )
+from obi_one.scientific.unions_and_references.reference_tags import ReferenceTag
 from obi_one.scientific.unions_and_references.timestamps import (
     TimestampsReference,
     resolve_timestamps_ref_to_timestamps_block,
@@ -35,6 +36,7 @@ class InterNeuronSetSynapticManipulation(Block, ABC):
             SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
             SchemaKey.REFERENCE_TYPES: ALL_NEURON_SETS_REFERENCE_TYPES,
             SchemaKey.PARAMETER_ORDER_PRIORITY: 100,
+            SchemaKey.REFERENCE_TAG: ReferenceTag.SYNAPTIC_MANIPULATION_SOURCE,
         },
     )
 

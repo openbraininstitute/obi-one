@@ -33,6 +33,46 @@ net.Simulate()             # runs for run.tstop ms
 
 `run_simulation(simulation_config, num_threads=1, nestml_cache_dir=None)` does all of the above and returns `SimulationResults`: the spikes of every non-virtual population in the config's `output.spikes_file`, as a SONATA spike report, and the soma reports.
 
+## Simulation campaigns
+
+NEST simulation campaigns are configured with `NestCircuitSimulationScanConfig` (or `NestCircuitSimulationSingleConfig` for a single coordinate) in `obi_one/scientific/tasks/generate_simulations/config/nest/`, the NEST counterpart of the Brian2 config. It emits a `simulation_config.json` with `target_simulator: "NEST"` and `run.dt` 0.025 ms, and is served at `/generated/nest-circuit-simulation-scan-config-generate-grid`. Generating a campaign does not need NEST; running one does. The circuit must have a `nest_point` population, and no node populations other than `nest_point` and `virtual` ones.
+
+The config reuses the shared blocks, restricted to what the runner executes:
+
+| Kind | Blocks |
+| --- | --- |
+| Stimuli | `ConstantCurrentClampSomaticStimulus`, `LinearCurrentClampSomaticStimulus`, `MultiPulseCurrentClampSomaticStimulus`, `SimulationDtSinusoidalCurrentClampSomaticStimulus`, and the five spike stimuli (`synapse_replay`) |
+| Recordings | `SomaVoltageRecording`, `TimeWindowSomaVoltageRecording`, each on its own Timestep (0.025 ms records every step) |
+| Synaptic manipulations | `ConnectSynapticManipulation`, `DisconnectSynapticManipulation`, `ScaleWeightSynapticManipulation` |
+| Neuron sets | point and virtual neuron sets, and `AllPopulationNeurons` (every neuron, of every population) |
+
+`SinusoidalCurrentClampSomaticStimulus` is not offered, because NEST samples a sinusoid on the simulation timestep and would ignore its Timestep. Noise, Ornstein-Uhlenbeck, threshold-relative, voltage clamp and electric field stimuli have no NEST module in the spec. The simulation's neuron set is hidden, because NEST simulates every point neuron. The initial voltage is offered as for NEURON (default -80 mV): the runner sets every point neuron's `V_m` to it before the simulation starts.
+
+Every untargeted block falls back to `"Default: All Point Neurons"`, except two sources, which the config declares in `default_blocks` and the form shows as their defaults. The virtual populations of a simplified circuit are its projections: they stay silent unless spikes are replayed from them, and all external input reaches the point neurons through them.
+
+- The source of a spike stimulus defaults to `"Default: All Virtual Neurons"`. On a circuit without a virtual population, a spike stimulus has to name its source.
+- The presynaptic set of a synaptic manipulation defaults to `"Default: All Neurons"`, every neuron of every population. An untargeted Disconnect, Connect or Scale weight therefore acts on every synapse onto its postsynaptic set, the projections as well as the recurrent synapses. Naming a point neuron set restricts it to the recurrent synapses, and a virtual one to the projections. A manipulation of a projection acts on its synapses only while spikes are replayed from it.
+
+Neither default reads the circuit. In the service, generation stages only a circuit's nodes and node sets, so nothing at generation can depend on the edges.
+
+Generation refuses, before anything is written, what the runner would refuse once launched:
+
+- a circuit with populations other than `nest_point` and `virtual`, or without a `nest_point` population;
+- a recording whose Timestep is not a multiple of 0.025 ms;
+- a synaptic manipulation timed between two steps;
+- a pulse longer than its period;
+- a current clamp whose neuron set contains no `nest_point` neuron;
+- a neuron set, used by any stimulus, recording or synaptic manipulation, that resolves to no neuron. The runner would fail on a node set filtering on an attribute the circuit lacks, and do nothing with an empty one. A simplified circuit keeps the node sets of the circuit it came from, such as `Excitatory = {"synapse_class": "EXC"}`, but not the attributes they filter on, so the message names those attributes;
+- recordings over the memory limit.
+
+The connection override and pulse checks call the runner's own parsing (`connection_overrides.parse_overrides`, `current_clamps.pulse_steps`), and the recording frames come from `soma_reports.Frames`, so generation and the runner agree.
+
+Each recording has its own multimeter, sampled on its own Timestep over its own window, and NEST holds every sample until the run ends. Generation adds up neurons x frames over the recordings and refuses more than `MAX_NEST_RECORDED_SAMPLES` (4e7). The limit was measured with `simulate_nest` on circuits of unconnected neurons: about 104 bytes of peak memory per sample, so 4e7 samples take 4.2 GB of the job's 8 GB. A recording without a neuron set records every point neuron; a smaller neuron set, a shorter window or a coarser Timestep records fewer samples.
+
+The config adds a hook to `BaseSimulationScanConfig`, which the other simulators keep as a no-op: `validate_sonata_config`, called by the generation task once the inputs, reports and connection overrides are assembled. The presynaptic set of the synaptic manipulations carries the `SYNAPTIC_MANIPULATION_SOURCE` reference tag; only the NEST config gives it a default, so the other simulators keep theirs.
+
+`examples/obi_one/scientific/tasks/generate_simulations/NEST/nest_circuit_simulation.ipynb` is a worked example. It builds a campaign with these blocks for the NEST export of a simplified circuit (by default the newest export written by `run_simplification_local.ipynb`), generates the SONATA config, shows a refusal at generation, and runs the simulation with `run_simulation`.
+
 ## Simulation execution task
 
 `circuit_simulation_nest_machine` is the launch-system task for NEST simulations, alongside the neurodamus and `brian2` machine tasks. It is selected when the simulation's (or circuit's) `target_simulator` is `NEST`. It stages the circuit and simulation config (reusing the neuron staging helper), calls `run_simulation` with one NEST thread per CPU in `JOB_CPUS` (one thread when it is unset), and registers the spike report and the soma reports as a `SimulationResult`. It is built on the shared `SimulationExecutionTask`, which the neuron execution tasks also subclass; each subclass only provides circuit staging and the simulator-specific run step. NEST ignores `OMP_NUM_THREADS` and starts on one thread, so the loader sets `nest.local_num_threads` when it resets the kernel. The thread count is also the number of virtual processes, which NEST uses to seed its random number streams, so a model with random elements gives different results on a different number of CPUs. The kernel is seeded from the simulation config's `run.random_seed` plus one, because NEST rejects a seed of 0; a negative seed raises `ValueError`. With the same seed and the same number of CPUs, a random model repeats its spikes. It is billed with the `NEST_CIRCUIT_SIMULATION` service subtype. It has no dedicated `image_type`: launch-system runs it on the default `python_3_12_compiler` image, and its dependencies are `launch_scripts/launch_task_for_single_config_asset/dependencies/nest.txt` (`obi-one[nest]`, with `nest-simulator` and `nestml` from PyPI). A source-built NEST executor image is planned but not connected yet.
