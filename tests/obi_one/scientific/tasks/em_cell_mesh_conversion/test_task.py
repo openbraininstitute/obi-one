@@ -1,9 +1,10 @@
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, create_autospec
 from uuid import uuid4
 
 import pytest
+from entitysdk import Client
 from entitysdk.models import EMCellMesh
 from entitysdk.types import (
     ActivityStatus,
@@ -46,7 +47,7 @@ def mesh(obj_asset):
 
 @pytest.fixture
 def db_client(mesh, tmp_path):
-    client = Mock()
+    client = create_autospec(Client, instance=True)
     client.get_entity.return_value = mesh
     client.search_entity.return_value = []
     obj_path = tmp_path / "downloaded.obj"
@@ -259,6 +260,16 @@ class TestSettleFailedConversion:
         with pytest.raises(RuntimeError, match="entitycore down"):
             lifecycle.settle_failed_conversion(db_client, mesh.id)
 
+        assert lifecycle_updates(db_client) == [EntityLifecycleStatus.disqualified]
+
+    def test_tries_every_delete_before_raising(self, mesh, db_client):
+        mesh.assets.append(make_asset(ContentType.model_gltf_binary, AssetStatus.uploading))
+        db_client.delete_asset.side_effect = [RuntimeError("first delete"), None]
+
+        with pytest.raises(RuntimeError, match="first delete"):
+            lifecycle.settle_failed_conversion(db_client, mesh.id)
+
+        assert db_client.delete_asset.call_count == 2
         assert lifecycle_updates(db_client) == [EntityLifecycleStatus.disqualified]
 
     def test_leaves_a_mesh_that_is_not_draft_alone(self, mesh, db_client):

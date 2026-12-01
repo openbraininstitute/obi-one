@@ -2,7 +2,7 @@ import json
 from datetime import UTC, datetime
 from http import HTTPStatus
 from types import SimpleNamespace
-from unittest.mock import ANY, Mock, patch
+from unittest.mock import ANY, Mock, create_autospec, patch
 from uuid import UUID, uuid4
 
 import entitysdk
@@ -33,6 +33,7 @@ from app.schemas.task import (
 )
 from app.services import task as test_module
 from app.types import BuiltinScript, MachinePlacementType, TaskType
+from obi_one.db_sdk import em_cell_mesh
 from obi_one.utils.versions import release_tag_ref
 
 from tests.utils import PROJECT_ID, VIRTUAL_LAB_ID
@@ -1210,13 +1211,13 @@ def test_handle_task_failure_callback_settles_the_converted_mesh():
             SimpleNamespace(id=mesh_id, type=EntityType.em_cell_mesh),
         ],
     )
-    db_client = Mock()
+    db_client = create_autospec(entitysdk.Client, instance=True)
     db_client.get_entity.return_value = activity
     db_client.search_entity.return_value = []
 
     with (
         patch.object(test_module.db_sdk, "finalize_activity") as finalize,
-        patch.object(test_module, "settle_failed_conversion") as settle,
+        patch.object(em_cell_mesh, "settle_failed_conversion") as settle,
     ):
         test_module.handle_task_failure_callback(
             activity_id=uuid4(),
@@ -1232,13 +1233,13 @@ def test_handle_task_failure_callback_leaves_a_mesh_another_conversion_works_on(
     activity = SimpleNamespace(
         status="running", used=[SimpleNamespace(id=uuid4(), type=EntityType.em_cell_mesh)]
     )
-    db_client = Mock()
+    db_client = create_autospec(entitysdk.Client, instance=True)
     db_client.get_entity.return_value = activity
     db_client.search_entity.return_value = [SimpleNamespace(status=ActivityStatus.running)]
 
     with (
         patch.object(test_module.db_sdk, "finalize_activity"),
-        patch.object(test_module, "settle_failed_conversion") as settle,
+        patch.object(em_cell_mesh, "settle_failed_conversion") as settle,
     ):
         test_module.handle_task_failure_callback(
             activity_id=uuid4(),
@@ -1253,14 +1254,14 @@ def test_handle_task_failure_callback_finalizes_before_a_settle_error():
     activity = SimpleNamespace(
         status="running", used=[SimpleNamespace(id=uuid4(), type=EntityType.em_cell_mesh)]
     )
-    db_client = Mock()
+    db_client = create_autospec(entitysdk.Client, instance=True)
     db_client.get_entity.return_value = activity
     db_client.search_entity.return_value = []
 
     with (
         patch.object(test_module.db_sdk, "finalize_activity") as finalize,
         patch.object(
-            test_module, "settle_failed_conversion", side_effect=RuntimeError("mesh deleted")
+            em_cell_mesh, "settle_failed_conversion", side_effect=RuntimeError("mesh deleted")
         ),
         pytest.raises(RuntimeError, match="mesh deleted"),
     ):

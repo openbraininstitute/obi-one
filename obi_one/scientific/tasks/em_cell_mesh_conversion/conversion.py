@@ -12,7 +12,9 @@ import logging
 import math
 import struct
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
+from io import BufferedReader
 from pathlib import Path
 
 import pylmesh
@@ -33,6 +35,12 @@ TRIANGLE_VERTICES = 3
 VERTEX_COORDINATES = 3
 VERTEX_STATEMENT = b"v"
 FACE_STATEMENT = b"f"
+MAX_LINE_BYTES = 64 * 1024
+# pylmesh's peak memory, measured on macOS: about 81 bytes a vertex plus 137 bytes a face.
+BYTES_PER_VERTEX = 81
+BYTES_PER_FACE = 137
+# The job has 30 GB; the rest is left for Python and the scan.
+MESH_MEMORY_LIMIT_BYTES = 26 * 1024**3
 
 
 class MeshConversionError(OBIONEError):
@@ -81,6 +89,20 @@ def _face_indices(tokens: bytes, line_number: int) -> list[int]:
     return indices
 
 
+def _lines(obj_file: BufferedReader) -> Iterator[tuple[int, bytes]]:
+    """The OBJ's lines, refusing one longer than ``MAX_LINE_BYTES`` or ending in a bare CR."""
+    line_number = 0
+    while line := obj_file.readline(MAX_LINE_BYTES):
+        line_number += 1
+        if not line.endswith(b"\n") and obj_file.peek(1):
+            msg = f"Line {line_number} of the OBJ is longer than {MAX_LINE_BYTES} bytes."
+            raise MeshConversionError(msg)
+        if b"\r" in line.rstrip(b"\r\n"):
+            msg = f"Line {line_number} of the OBJ has a carriage return inside it; use LF or CRLF."
+            raise MeshConversionError(msg)
+        yield line_number, line
+
+
 def scan_obj(obj_path: Path) -> ObjSummary:
     """Counts vertices and faces, checks vertex coordinates and finds the face index range.
 
@@ -92,7 +114,7 @@ def scan_obj(obj_path: Path) -> ObjSummary:
     min_index = sys.maxsize
     max_index = 0
     with obj_path.open("rb") as obj_file:
-        for line_number, line in enumerate(obj_file, start=1):
+        for line_number, line in _lines(obj_file):
             parts = line.split(maxsplit=1)
             if not parts:
                 continue
@@ -121,10 +143,37 @@ def check_obj(summary: ObjSummary) -> None:
             f" but the OBJ has {summary.vertices} vertices."
         )
         raise MeshConversionError(msg)
+    if summary.vertices * BYTES_PER_VERTEX + summary.faces * BYTES_PER_FACE > (
+        MESH_MEMORY_LIMIT_BYTES
+    ):
+        msg = (
+            f"The OBJ has {summary.vertices} vertices and {summary.faces} faces,"
+            " more than the conversion job's memory holds."
+        )
+        raise MeshConversionError(msg)
 
 
-def check_glb(glb_path: Path) -> None:
-    """Checks that the file is a complete binary glTF 2.0 that uses Draco compression."""
+def _check_glb_counts(gltf: dict, summary: ObjSummary) -> None:
+    try:
+        (primitive,) = [p for mesh in gltf["meshes"] for p in mesh["primitives"]]
+        accessors = gltf["accessors"]
+        positions = accessors[primitive["attributes"]["POSITION"]]["count"]
+        indices = accessors[primitive["indices"]]["count"]
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        msg = "The conversion wrote a GLB without one indexed triangle mesh."
+        raise MeshConversionError(msg) from error
+    if (positions, indices) != (summary.vertices, TRIANGLE_VERTICES * summary.faces):
+        msg = (
+            f"The conversion wrote a GLB with {positions} vertices and {indices} indices,"
+            f" but the OBJ has {summary.vertices} vertices and {summary.faces} faces."
+        )
+        raise MeshConversionError(msg)
+
+
+def check_glb(glb_path: Path, summary: ObjSummary) -> None:
+    """Checks that the file is a complete binary glTF 2.0 that uses Draco compression and holds
+    the scanned mesh's vertex and face counts.
+    """
     with glb_path.open("rb") as glb_file:
         header = glb_file.read(GLB_HEADER.size)
         if len(header) < GLB_HEADER.size:
@@ -145,6 +194,7 @@ def check_glb(glb_path: Path) -> None:
     if DRACO_EXTENSION not in gltf.get("extensionsUsed", []):
         msg = "The conversion wrote a GLB without Draco compression."
         raise MeshConversionError(msg)
+    _check_glb_counts(gltf, summary)
 
 
 def _load_mesh(obj_path: Path, summary: ObjSummary) -> pylmesh.Mesh:
@@ -180,5 +230,5 @@ def convert_obj_to_glb(obj_path: Path, work_dir: Path) -> Path:
     except (RuntimeError, ValueError) as error:
         msg = f"pylmesh could not write the GLB: {error}"
         raise MeshConversionError(msg) from error
-    check_glb(glb_path)
+    check_glb(glb_path, summary)
     return glb_path

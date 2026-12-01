@@ -1,12 +1,12 @@
-import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import create_autospec, patch
 from uuid import UUID, uuid4
 
 import pytest
+from entitysdk import Client
 from entitysdk.models import TaskActivity
-from entitysdk.types import ActivityStatus, TaskActivityType, TaskConfigType
+from entitysdk.types import ActivityStatus, TaskActivityType
 
 from obi_one.db_sdk import em_cell_mesh as test_module
 
@@ -24,7 +24,7 @@ class TestHasUnfinishedConversion:
     )
     def test_reports_a_created_pending_or_running_conversion(self, statuses, expected):
         mesh_id = uuid4()
-        db_client = Mock()
+        db_client = create_autospec(Client, instance=True)
         db_client.search_entity.return_value = [SimpleNamespace(status=s) for s in statuses]
 
         assert test_module.has_unfinished_conversion(db_client, mesh_id) is expected
@@ -47,7 +47,7 @@ class TestHasEarlierUnfinishedConversion:
         )
 
     def check(self, own, others):
-        db_client = Mock()
+        db_client = create_autospec(Client, instance=True)
         db_client.search_entity.return_value = [*others, own]
         return test_module.has_earlier_unfinished_conversion(db_client, uuid4(), own.id)
 
@@ -74,28 +74,28 @@ class TestHasEarlierUnfinishedConversion:
         assert self.check(first, [second]) is False
 
     def test_lets_a_job_whose_activity_is_not_found_convert(self):
-        db_client = Mock()
+        db_client = create_autospec(Client, instance=True)
         db_client.search_entity.return_value = [self.activity(1)]
 
         assert test_module.has_earlier_unfinished_conversion(db_client, uuid4(), uuid4()) is False
 
 
-def test_register_conversion_config_uploads_the_mesh_config():
-    mesh = SimpleNamespace(id=uuid4(), name="neuron 42")
-    db_client = Mock()
-    task_config = SimpleNamespace(id=uuid4())
-    uploaded = {}
+class TestSettleUnlessConverting:
+    def test_settles_a_mesh_with_no_unfinished_conversion(self):
+        mesh_id = uuid4()
+        db_client = create_autospec(Client, instance=True)
+        db_client.search_entity.return_value = [SimpleNamespace(status=ActivityStatus.error)]
 
-    def register(**kwargs):
-        uploaded.update(kwargs, config=json.loads(kwargs["task_config_file_path"].read_text()))
-        return task_config, None
+        with patch.object(test_module, "settle_failed_conversion") as settle:
+            assert test_module.settle_unless_converting(db_client, mesh_id) is True
 
-    with patch.object(test_module.db_sdk, "register_task_config_with_asset", side_effect=register):
-        result = test_module.register_conversion_config(db_client, mesh)
+        settle.assert_called_once_with(db_client, mesh_id)
 
-    assert result is task_config
-    assert uploaded["client"] is db_client
-    assert uploaded["name"] == "EM cell mesh conversion neuron 42"
-    assert uploaded["task_config_type"] == TaskConfigType.em_cell_mesh_conversion__config
-    assert uploaded["input_entities"] == [mesh]
-    assert uploaded["config"]["em_cell_mesh_id"] == str(mesh.id)
+    def test_leaves_a_mesh_to_an_unfinished_conversion(self):
+        db_client = create_autospec(Client, instance=True)
+        db_client.search_entity.return_value = [SimpleNamespace(status=ActivityStatus.pending)]
+
+        with patch.object(test_module, "settle_failed_conversion") as settle:
+            assert test_module.settle_unless_converting(db_client, uuid4()) is False
+
+        settle.assert_not_called()

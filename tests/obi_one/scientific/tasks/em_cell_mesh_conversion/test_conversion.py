@@ -40,7 +40,19 @@ def glb_with_json_chunk(
     )
 
 
-DRACO_GLTF = {"asset": {"version": "2.0"}, "extensionsUsed": ["KHR_draco_mesh_compression"]}
+CUBE_CORNER_SUMMARY = ObjSummary(vertices=4, faces=2, min_index=1, max_index=4)
+
+
+def gltf_with_counts(positions: int, indices: int) -> dict:
+    return {
+        "asset": {"version": "2.0"},
+        "extensionsUsed": ["KHR_draco_mesh_compression"],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "accessors": [{"count": positions}, {"count": indices}],
+    }
+
+
+DRACO_GLTF = gltf_with_counts(4, 6)
 
 
 def write(path: Path, content: str | bytes) -> Path:
@@ -55,8 +67,29 @@ class TestScanObj:
     def test_counts_vertices_and_faces(self, tmp_path):
         summary = test_module.scan_obj(write(tmp_path / "mesh.obj", CUBE_CORNER_OBJ))
 
-        assert summary == ObjSummary(vertices=4, faces=2, min_index=1, max_index=4)
+        assert summary == CUBE_CORNER_SUMMARY
         test_module.check_obj(summary)
+
+    def test_accepts_crlf_and_a_last_line_without_a_newline(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(test_module, "MAX_LINE_BYTES", 9)
+        obj = "v 0 0 0\r\nv 1 0 0\r\nv 0 1 0\r\nf 1 2 3\r\nf 3 2 1"
+
+        summary = test_module.scan_obj(write(tmp_path / "mesh.obj", obj.encode()))
+
+        assert (summary.vertices, summary.faces) == (3, 2)
+
+    def test_rejects_a_line_longer_than_the_limit(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(test_module, "MAX_LINE_BYTES", 8)
+        obj = "v 0 0 0\nv 1 0 0.5\nv 0 1 0\nf 1 2 3\n"
+
+        with pytest.raises(MeshConversionError, match=r"Line 2 .*longer than 8 bytes"):
+            test_module.scan_obj(write(tmp_path / "mesh.obj", obj))
+
+    def test_rejects_carriage_return_line_endings(self, tmp_path):
+        obj = "v 0 0 0\rv 1 0 0\rv 0 1 0\rf 1 2 3\r"
+
+        with pytest.raises(MeshConversionError, match=r"Line 1 .*carriage return"):
+            test_module.scan_obj(write(tmp_path / "mesh.obj", obj.encode()))
 
     @pytest.mark.parametrize(
         ("face", "match"),
@@ -117,10 +150,23 @@ class TestCheckObj:
         with pytest.raises(MeshConversionError, match=match):
             test_module.check_obj(summary)
 
+    def test_rejects_a_mesh_larger_than_the_job_memory(self, monkeypatch):
+        monkeypatch.setattr(test_module, "MESH_MEMORY_LIMIT_BYTES", 4 * 81 + 2 * 137 - 1)
+
+        with pytest.raises(MeshConversionError, match="4 vertices and 2 faces, more than"):
+            test_module.check_obj(CUBE_CORNER_SUMMARY)
+
+    def test_accepts_a_mesh_the_job_memory_holds(self, monkeypatch):
+        monkeypatch.setattr(test_module, "MESH_MEMORY_LIMIT_BYTES", 4 * 81 + 2 * 137)
+
+        test_module.check_obj(CUBE_CORNER_SUMMARY)
+
 
 class TestCheckGlb:
     def test_accepts_a_draco_glb(self, tmp_path):
-        test_module.check_glb(write(tmp_path / "mesh.glb", make_glb(DRACO_GLTF)))
+        glb_path = write(tmp_path / "mesh.glb", make_glb(DRACO_GLTF))
+
+        test_module.check_glb(glb_path, CUBE_CORNER_SUMMARY)
 
     @pytest.mark.parametrize(
         ("content", "match"),
@@ -130,11 +176,17 @@ class TestCheckGlb:
             (make_glb(DRACO_GLTF, length_delta=100), "incomplete"),
             (make_glb({"asset": {"version": "2.0"}}), "without Draco"),
             (glb_with_json_chunk(b'{"asset": '), "JSON chunk cannot be read"),
+            (make_glb({**DRACO_GLTF, "meshes": []}), "without one indexed triangle mesh"),
+            (make_glb({**DRACO_GLTF, "accessors": []}), "without one indexed triangle mesh"),
+            (make_glb(gltf_with_counts(3, 6)), "3 vertices and 6 indices, but the OBJ has 4"),
+            (make_glb(gltf_with_counts(4, 3)), "4 vertices and 3 indices, but the OBJ has 4"),
         ],
     )
     def test_rejects_invalid_files(self, tmp_path, content, match):
+        glb_path = write(tmp_path / "mesh.glb", content)
+
         with pytest.raises(MeshConversionError, match=match):
-            test_module.check_glb(write(tmp_path / "mesh.glb", content))
+            test_module.check_glb(glb_path, CUBE_CORNER_SUMMARY)
 
 
 class TestConvertObjToGlb:
@@ -144,7 +196,7 @@ class TestConvertObjToGlb:
         glb_path = test_module.convert_obj_to_glb(obj_path, tmp_path)
 
         assert glb_path == tmp_path / "mesh.glb"
-        test_module.check_glb(glb_path)
+        test_module.check_glb(glb_path, CUBE_CORNER_SUMMARY)
         assert pylmesh.load_mesh(str(glb_path)).face_count() == 2
 
     def test_refuses_a_bad_index_before_pylmesh_reads_it(self, monkeypatch, tmp_path):

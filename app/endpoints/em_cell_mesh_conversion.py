@@ -22,9 +22,9 @@ from obi_one.db_sdk.em_cell_mesh import (
     glb_assets,
     has_unfinished_conversion,
     obj_assets,
-    register_conversion_config,
-    settle_failed_conversion,
+    settle_unless_converting,
 )
+from obi_one.scientific.tasks.em_cell_mesh_conversion.staging import register_conversion_config
 
 router = APIRouter(
     prefix="/declared/em-cell-mesh",
@@ -61,20 +61,12 @@ def _check_convertible(db_client: entitysdk.Client, mesh: models.EMCellMesh) -> 
 
 
 def _settle_unless_submitted(db_client: entitysdk.Client, mesh_id: UUID) -> bool:
-    """Settles the mesh only when no conversion job of it can be running; returns whether it did.
-
-    An unfinished activity means the job may have reached the launch system; that job, or the
-    failure callback, settles the mesh.
-    """
+    """Settles the mesh only when no conversion job of it can be running; returns whether it did."""
     try:
-        if has_unfinished_conversion(db_client, mesh_id):
-            L.warning(f"The conversion of EM cell mesh {mesh_id} may be running; not settling it")
-            return False
-        settle_failed_conversion(db_client, mesh_id)
+        return settle_unless_converting(db_client, mesh_id)
     except Exception:  # ruff: ignore[blind-except]
         L.exception(f"Could not settle EM cell mesh {mesh_id} after the failed submission")
         return False
-    return True
 
 
 @router.post(
@@ -82,7 +74,8 @@ def _settle_unless_submitted(db_client: entitysdk.Client, mesh_id: UUID) -> bool
     summary="Convert the OBJ surface mesh of a draft EM cell mesh to GLB.",
     description=(
         "Launches a free task that converts the mesh's OBJ to a Draco GLB, deletes the OBJ and"
-        " sets the mesh to active. On failure the OBJ is deleted and the mesh disqualified."
+        " sets the mesh to active. On failure the OBJ is deleted and the mesh disqualified,"
+        " or set to active if its GLB upload had already finished."
         " Two calls at the same time can both launch a job; only the earlier one converts."
     ),
 )

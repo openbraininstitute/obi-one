@@ -10,7 +10,6 @@ from obi_one.core.task import Task
 from obi_one.db_sdk.em_cell_mesh import (
     delete_obj_assets,
     delete_unfinished_glb_assets,
-    download_obj,
     glb_assets,
     has_earlier_unfinished_conversion,
     obj_assets,
@@ -32,8 +31,9 @@ L = logging.getLogger(__name__)
 class EMCellMeshConversionTask(Task):
     """Replaces the OBJ surface mesh of a draft EM cell mesh with a Draco GLB, then activates it.
 
-    On any failure the OBJ is deleted and the mesh disqualified. A mesh that already has a GLB
-    is only cleaned up and activated, so a repeated run does not convert again. A mesh that is
+    On any failure the OBJ is deleted and the mesh disqualified, or activated if its GLB upload
+    had already finished. A mesh that already has a GLB is only cleaned up and activated, so a
+    repeated run does not convert again. A mesh that is
     not draft is refused and left as it is. A job whose mesh has an earlier unfinished
     conversion leaves the mesh to that one.
     """
@@ -75,7 +75,13 @@ class EMCellMeshConversionTask(Task):
             work_dir = Path(self.config.coordinate_output_root)
             work_dir.mkdir(parents=True, exist_ok=True)
             obj_asset = self._single_obj_asset(mesh)
-            obj_path = download_obj(db_client, mesh, obj_asset, work_dir / OBJ_FILE_NAME)
+            L.info(f"Downloading {obj_asset.size} bytes of OBJ")
+            obj_path = db_client.download_file(
+                entity_id=mesh_id,
+                entity_type=EMCellMesh,
+                asset_id=obj_asset,
+                output_path=work_dir / OBJ_FILE_NAME,
+            )
             glb_path = convert_obj_to_glb(obj_path, work_dir)
             current = db_client.get_entity(entity_id=mesh_id, entity_type=EMCellMesh)
             self._check_draft(current)

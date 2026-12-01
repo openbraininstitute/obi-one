@@ -1,10 +1,11 @@
 from http import HTTPStatus
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import create_autospec, patch
 from uuid import uuid4
 
 import httpx
 import pytest
+from entitysdk import Client
 from entitysdk.types import (
     ActivityStatus,
     AssetLabel,
@@ -22,6 +23,7 @@ from app.types import MachinePlacementType, TaskType
 
 TARGET_MODULE = "app.endpoints.em_cell_mesh_conversion"
 DB_SDK_MODULE = "obi_one.db_sdk.db_sdk"
+EM_CELL_MESH_MODULE = "obi_one.db_sdk.em_cell_mesh"
 
 
 def make_asset(content_type, status=AssetStatus.created, size=123):
@@ -45,8 +47,9 @@ def mesh():
 
 
 @pytest.fixture
-def db_client(mesh):
-    client = MagicMock()
+def db_client(mesh, project_context):
+    client = create_autospec(Client, instance=True)
+    client.project_context = project_context
     client.get_entity.return_value = mesh
     client.search_entity.return_value = []
     return client
@@ -168,7 +171,7 @@ def test_convert_settles_the_mesh_when_the_launch_fails(api, mesh):
             f"{TARGET_MODULE}.task_service.submit_task_job",
             side_effect=RuntimeError("launch-system down"),
         ),
-        patch(f"{TARGET_MODULE}.settle_failed_conversion") as settle,
+        patch(f"{EM_CELL_MESH_MODULE}.settle_failed_conversion") as settle,
     ):
         response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")
 
@@ -186,7 +189,7 @@ def test_convert_leaves_the_mesh_to_a_job_that_may_be_running(api, mesh, db_clie
             f"{TARGET_MODULE}.task_service.submit_task_job",
             side_effect=httpx.ReadTimeout("no response from the launch-system"),
         ),
-        patch(f"{TARGET_MODULE}.settle_failed_conversion") as settle,
+        patch(f"{EM_CELL_MESH_MODULE}.settle_failed_conversion") as settle,
     ):
         response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")
 
@@ -201,7 +204,7 @@ def test_convert_settles_the_mesh_when_the_config_cannot_be_registered(api, mesh
             f"{DB_SDK_MODULE}.register_task_config_with_asset",
             side_effect=RuntimeError("entitycore down"),
         ),
-        patch(f"{TARGET_MODULE}.settle_failed_conversion") as settle,
+        patch(f"{EM_CELL_MESH_MODULE}.settle_failed_conversion") as settle,
     ):
         response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")
 
@@ -217,7 +220,8 @@ def test_convert_reports_the_launch_failure_even_if_settling_fails(api, mesh):
             side_effect=RuntimeError("launch-system down"),
         ),
         patch(
-            f"{TARGET_MODULE}.settle_failed_conversion", side_effect=RuntimeError("entitycore down")
+            f"{EM_CELL_MESH_MODULE}.settle_failed_conversion",
+            side_effect=RuntimeError("entitycore down"),
         ),
     ):
         response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")

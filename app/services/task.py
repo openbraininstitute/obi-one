@@ -1,6 +1,6 @@
 import json
-from collections.abc import Callable
 from http import HTTPStatus
+from typing import Protocol
 from uuid import UUID
 
 import entitysdk
@@ -38,7 +38,7 @@ from app.schemas.task import (
 )
 from app.types import CallBackAction, CallBackEvent, TaskType
 from obi_one.db_sdk import db_sdk
-from obi_one.db_sdk.em_cell_mesh import has_unfinished_conversion, settle_failed_conversion
+from obi_one.db_sdk.em_cell_mesh import settle_unless_converting
 
 # Errors raised before the request reached the launch system, so no job can exist.
 REQUEST_NOT_SENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
@@ -401,16 +401,16 @@ def _settle_failed_mesh_conversion(
     left to that one.
     """
     for entity in activity.used or []:
-        if entity.type != EntityType.em_cell_mesh:
-            continue
-        if has_unfinished_conversion(db_client, entity.id):
-            L.warning(f"EM cell mesh {entity.id} has another unfinished conversion; not settling")
-            continue
-        settle_failed_conversion(db_client, entity.id)
+        if entity.type == EntityType.em_cell_mesh:
+            settle_unless_converting(db_client, entity.id)
+
+
+class FailureHandler(Protocol):
+    def __call__(self, *, db_client: entitysdk.Client, activity: models.Activity) -> None: ...
 
 
 # Cleanup a task type needs when its job fails, after the activity is marked as error.
-FAILURE_HANDLERS: dict[TaskType, Callable[..., None]] = {
+FAILURE_HANDLERS: dict[TaskType, FailureHandler] = {
     TaskType.em_cell_mesh_conversion: _settle_failed_mesh_conversion,
 }
 

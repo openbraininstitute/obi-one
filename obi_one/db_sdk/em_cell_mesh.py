@@ -1,18 +1,16 @@
 """Asset and lifecycle rules of an EM cell mesh whose OBJ is converted to GLB.
 
-The mesh stays ``draft`` while it is converted. It ends ``active`` with only a GLB, or
-``disqualified`` with no mesh file: the OBJ is never kept. A mesh that is not ``draft`` is
-never changed.
+The mesh stays ``draft`` while it is converted. It ends ``active`` with only a GLB, or, when
+the conversion fails before a GLB upload finished, ``disqualified`` with no mesh file. The OBJ
+is never kept. A mesh that is not ``draft`` is never changed.
 """
 
 import logging
-import tempfile
 from datetime import datetime
-from pathlib import Path
 from uuid import UUID
 
 from entitysdk import Client
-from entitysdk.models import Asset, EMCellMesh, TaskActivity, TaskConfig
+from entitysdk.models import Asset, EMCellMesh, TaskActivity
 from entitysdk.types import (
     ActivityStatus,
     AssetLabel,
@@ -20,15 +18,8 @@ from entitysdk.types import (
     ContentType,
     EntityLifecycleStatus,
     TaskActivityType,
-    TaskConfigType,
 )
 from entitysdk.utils.asset import filter_assets
-
-from obi_one.core.serialization_constants import COORDINATE_CONFIG_FILENAME
-from obi_one.db_sdk import db_sdk
-from obi_one.scientific.tasks.em_cell_mesh_conversion.config import (
-    EMCellMeshConversionSingleConfig,
-)
 
 L = logging.getLogger(__name__)
 
@@ -66,8 +57,16 @@ def _unfinished_glb_assets(mesh: EMCellMesh) -> list[Asset]:
 
 
 def _delete_assets(db_client: Client, mesh: EMCellMesh, assets: list[Asset]) -> None:
+    """Tries every delete, then raises the first error."""
+    errors = []
     for asset in assets:
-        db_client.delete_asset(entity_id=mesh.id, entity_type=EMCellMesh, asset_id=asset.id)
+        try:
+            db_client.delete_asset(entity_id=mesh.id, entity_type=EMCellMesh, asset_id=asset.id)
+        except Exception as error:  # ruff: ignore[blind-except]
+            L.exception(f"Could not delete asset {asset.id} of EM cell mesh {mesh.id}")
+            errors.append(error)
+    if errors:
+        raise errors[0]
 
 
 def delete_obj_assets(db_client: Client, mesh: EMCellMesh) -> None:
@@ -119,33 +118,6 @@ def has_earlier_unfinished_conversion(db_client: Client, mesh_id: UUID, activity
     return any(_creation_order(activity) < _creation_order(own) for activity in unfinished)
 
 
-def register_conversion_config(db_client: Client, mesh: EMCellMesh) -> TaskConfig:
-    config = EMCellMeshConversionSingleConfig(em_cell_mesh_id=mesh.id)
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        config_path = Path(tmp_dir) / COORDINATE_CONFIG_FILENAME
-        config_path.write_text(config.model_dump_json())
-        task_config, _ = db_sdk.register_task_config_with_asset(
-            client=db_client,
-            name=f"EM cell mesh conversion {mesh.name}",
-            description=f"OBJ to GLB conversion of EM cell mesh {mesh.id}",
-            task_config_type=TaskConfigType.em_cell_mesh_conversion__config,
-            multiple_value_parameters_dictionary={},
-            input_entities=[mesh],  # ty:ignore[invalid-argument-type]
-            task_config_file_path=config_path,
-        )
-    return task_config
-
-
-def download_obj(db_client: Client, mesh: EMCellMesh, obj_asset: Asset, output_path: Path) -> Path:
-    L.info(f"Downloading {obj_asset.size} bytes of OBJ")
-    return db_client.download_file(
-        entity_id=mesh.id,
-        entity_type=EMCellMesh,
-        asset_id=obj_asset,
-        output_path=output_path,
-    )
-
-
 def settle_failed_conversion(db_client: Client, mesh_id: UUID) -> None:
     """Deletes the OBJ and any unfinished GLB, then marks the mesh active if a GLB was uploaded,
     else disqualified. A mesh that is not draft is left as it is.
@@ -164,3 +136,16 @@ def settle_failed_conversion(db_client: Client, mesh_id: UUID) -> None:
         _delete_assets(db_client, mesh, [*obj_assets(mesh), *_unfinished_glb_assets(mesh)])
     finally:
         set_lifecycle_status(db_client, mesh_id, status)
+
+
+def settle_unless_converting(db_client: Client, mesh_id: UUID) -> bool:
+    """Settles the failed mesh unless a conversion of it is unfinished; returns whether it did.
+
+    An unfinished conversion's job may be running; that job, or its failure callback, settles
+    the mesh.
+    """
+    if has_unfinished_conversion(db_client, mesh_id):
+        L.warning(f"EM cell mesh {mesh_id} has an unfinished conversion; not settling it")
+        return False
+    settle_failed_conversion(db_client, mesh_id)
+    return True
