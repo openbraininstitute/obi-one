@@ -34,8 +34,8 @@ from obi_one.scientific.library.compartment_sets import MaterializedCompartmentS
 from obi_one.scientific.library.ion_channel_model_circuit import CircuitFromIonChannelModels
 from obi_one.scientific.library.memodel_circuit import MEModelCircuit
 from obi_one.scientific.library.simulation_counts import (
+    count_simulation,
     replay_spike_files,
-    simulation_synapse_counts,
 )
 from obi_one.scientific.library.sonata_circuit_helpers import (
     add_neuron_sets_to_sonata_circuit,
@@ -551,7 +551,9 @@ class GenerateSimulationTask(Task):
 
     def _update_simulation_counts(self, db_client: Client | None) -> None:
         if db_client:
-            number_synapses, number_synapses_in_replay, number_spikes_in_replay = 0, 0, 0
+            # Essentially the memodel case when no neuron_sets
+            neuron_set_ids: dict[str, list[int]] = {}
+            number_neurons = 1
             if hasattr(self.config, "neuron_sets") and hasattr(self.config.initialize, "node_set"):
                 neuron_set = self.config.initialize.node_set
                 if neuron_set is None:
@@ -561,36 +563,30 @@ class GenerateSimulationTask(Task):
                     raise OBIONEError(msg)
                 neuron_set_ids = neuron_set.block.get_neuron_ids(self._circuit)  # ty:ignore[unresolved-attribute]
                 number_neurons = sum(len(v) for v in neuron_set_ids.values())
-                circuit = getattr(self.config.initialize, "circuit", None)
-                if (
-                    isinstance(self.config, CircuitSimulationSingleConfig)
-                    and isinstance(circuit, CircuitFromID)
-                    and isinstance(self._circuit, Circuit)
-                ):
-                    spike_files = replay_spike_files(
-                        self._sonata_config, self.config.coordinate_output_root
-                    )
-                    try:
-                        (
-                            number_synapses,
-                            number_synapses_in_replay,
-                            number_spikes_in_replay,
-                        ) = simulation_synapse_counts(
+
+            number_synapses, number_synapses_in_replay, number_spikes_in_replay = 0, 0, 0
+            circuit = getattr(self.config.initialize, "circuit", None)
+            if (
+                isinstance(self.config, CircuitSimulationSingleConfig)
+                and isinstance(circuit, CircuitFromID)
+                and isinstance(self._circuit, Circuit)
+            ):
+                try:
+                    number_synapses, number_synapses_in_replay, number_spikes_in_replay = (
+                        count_simulation(
                             db_client,
                             circuit,
                             self._circuit,
                             neuron_set_ids,
-                            spike_files,
+                            replay_spike_files(
+                                self._sonata_config, self.config.coordinate_output_root
+                            ),
                             self._synapses_per_cell_file,
                         )
-                    except Exception:  # ruff: ignore[blind-except]
-                        # The counts are optional: the estimator falls back to the neurons.
-                        L.warning(
-                            "The synapses of circuit %s are not counted", circuit, exc_info=True
-                        )
-            else:
-                # Essentially the memodel case when no neuron_sets
-                number_neurons = 1
+                    )
+                except Exception:  # ruff: ignore[blind-except]
+                    # The counts are optional: the estimator falls back to the neurons.
+                    L.warning("The synapses of circuit %s are not counted", circuit, exc_info=True)
 
             db_client.update_entity(
                 entity_id=self.config.single_entity.id,
