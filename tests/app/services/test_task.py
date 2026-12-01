@@ -10,12 +10,7 @@ import httpx
 import libsonata
 import pytest
 from entitysdk.common import ProjectContext
-from entitysdk.types import (
-    ActivityStatus,
-    AssetLabel,
-    TaskActivityType,
-    TaskConfigType,
-)
+from entitysdk.types import ActivityStatus, AssetLabel, TaskActivityType, TaskConfigType
 
 import app.services.resource_estimation.circuit_simulation
 from app.config import settings
@@ -1202,7 +1197,7 @@ def test_emodel_optimization_job_data(config_id, activity_id, callbacks):
 
 
 def test_handle_task_failure_callback_runs_the_on_failure_hook_after_marking_the_error():
-    activity = SimpleNamespace(status="running", used=[])
+    activity = SimpleNamespace(status=ActivityStatus.running)
     db_client = create_autospec(entitysdk.Client, instance=True)
     db_client.get_entity.return_value = activity
     calls = Mock()
@@ -1225,64 +1220,18 @@ def test_em_cell_mesh_conversion_settles_its_meshes_when_the_job_fails():
     assert on_failure is em_cell_mesh.settle_meshes_of_failed_job
 
 
-@pytest.mark.parametrize(
-    "error", [httpx.ConnectError("refused"), httpx.ConnectTimeout("timed out")]
-)
-def test_submit_task_job_marks_the_activity_error_when_the_launch_request_fails(
-    project_context, error
-):
-    activity_id = uuid4()
-    db_client = Mock()
-    db_client.get_entity.return_value = SimpleNamespace(id=uuid4())
-    ls_client = Mock()
-    ls_client.post.side_effect = error
+def test_handle_task_failure_callback_skips_the_on_failure_hook_of_a_finished_activity():
+    db_client = create_autospec(entitysdk.Client, instance=True)
+    db_client.get_entity.return_value = SimpleNamespace(status=ActivityStatus.done)
+    on_failure = Mock()
+    task_definition = TASK_DEFINITIONS[TaskType.circuit_extraction].model_copy(
+        update={"on_failure": on_failure}
+    )
 
-    with (
-        patch.object(
-            test_module.db_sdk,
-            "create_generic_activity",
-            return_value=SimpleNamespace(id=activity_id),
-        ),
-        patch.object(test_module.db_sdk, "update_activity_status") as update_status,
-        pytest.raises(type(error)),
-    ):
-        test_module.submit_task_job(
-            db_client=db_client,
-            ls_client=ls_client,
-            config_id=uuid4(),
-            task_definition=get_launchable_task_definition(TaskType.em_cell_mesh_conversion),
-            project_context=project_context,
-            callback_url="http://my-callback-url",
-            callbacks=[],
+    with patch.object(test_module.db_sdk, "finalize_activity") as finalize_activity:
+        test_module.handle_task_failure_callback(
+            activity_id=uuid4(), db_client=db_client, task_definition=task_definition
         )
 
-    assert update_status.call_args.kwargs["activity_id"] == activity_id
-    assert update_status.call_args.kwargs["status"] == ActivityStatus.error
-
-
-def test_submit_task_job_keeps_the_activity_pending_when_the_job_may_exist(project_context):
-    db_client = Mock()
-    db_client.get_entity.return_value = SimpleNamespace(id=uuid4())
-    ls_client = Mock()
-    ls_client.post.side_effect = httpx.ReadTimeout("no response")
-
-    with (
-        patch.object(
-            test_module.db_sdk,
-            "create_generic_activity",
-            return_value=SimpleNamespace(id=uuid4()),
-        ),
-        patch.object(test_module.db_sdk, "update_activity_status") as update_status,
-        pytest.raises(httpx.ReadTimeout),
-    ):
-        test_module.submit_task_job(
-            db_client=db_client,
-            ls_client=ls_client,
-            config_id=uuid4(),
-            task_definition=get_launchable_task_definition(TaskType.em_cell_mesh_conversion),
-            project_context=project_context,
-            callback_url="http://my-callback-url",
-            callbacks=[],
-        )
-
-    update_status.assert_not_called()
+    finalize_activity.assert_not_called()
+    on_failure.assert_not_called()

@@ -22,6 +22,8 @@ from entitysdk.utils.asset import filter_assets
 L = logging.getLogger(__name__)
 
 OBJ_MAX_BYTES = 6 * 1024**3
+# The conversion task refuses a mesh pylmesh cannot hold in this memory.
+CONVERSION_JOB_MEMORY_GB = 30
 
 
 def obj_assets(mesh: EMCellMesh) -> list[Asset]:

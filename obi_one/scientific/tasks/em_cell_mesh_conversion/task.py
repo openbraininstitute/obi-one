@@ -32,8 +32,7 @@ class EMCellMeshConversionTask(Task):
 
     On any failure the OBJ is deleted and the mesh disqualified, or activated if its GLB upload
     had already finished. A mesh that already has a GLB is only cleaned up and activated, so a
-    repeated run does not convert again. A mesh that is
-    not draft is refused and left as it is.
+    repeated run does not convert again. A mesh that is not draft is refused and left as it is.
     """
 
     config: EMCellMeshConversionSingleConfig
@@ -65,34 +64,37 @@ class EMCellMeshConversionTask(Task):
         if glb_assets(mesh):
             L.info(f"EM cell mesh {mesh_id} already has a GLB; nothing to convert")
         else:
-            work_dir = Path(self.config.coordinate_output_root)
-            work_dir.mkdir(parents=True, exist_ok=True)
-            obj_asset = self._single_obj_asset(mesh)
-            L.info(f"Downloading {obj_asset.size} bytes of OBJ")
-            obj_path = db_client.download_file(
-                entity_id=mesh_id,
-                entity_type=EMCellMesh,
-                asset_id=obj_asset,
-                output_path=work_dir / OBJ_FILE_NAME,
-            )
-            glb_path = convert_obj_to_glb(obj_path, work_dir)
-            current = db_client.get_entity(entity_id=mesh_id, entity_type=EMCellMesh)
-            self._check_draft(current)
-            if glb_assets(current):
-                L.info(f"EM cell mesh {mesh_id} got a GLB while converting; not uploading")
-            else:
-                delete_unfinished_glb_assets(db_client, current)
-                L.info(f"Uploading {glb_path.stat().st_size} bytes of GLB")
-                db_client.upload_file(
-                    entity_id=mesh_id,
-                    entity_type=EMCellMesh,
-                    file_path=glb_path,
-                    file_name=f"{Path(obj_asset.path).stem}.glb",
-                    file_content_type=ContentType.model_gltf_binary,
-                    asset_label=AssetLabel.cell_surface_mesh,
-                )
+            self._convert_and_upload(db_client=db_client, mesh=mesh)
         delete_obj_assets(db_client, mesh)
         set_lifecycle_status(db_client, mesh_id, EntityLifecycleStatus.active)
+
+    def _convert_and_upload(self, *, db_client: Client, mesh: EMCellMesh) -> None:
+        work_dir = Path(self.config.coordinate_output_root)
+        work_dir.mkdir(parents=True, exist_ok=True)
+        obj_asset = self._single_obj_asset(mesh)
+        L.info(f"Downloading {obj_asset.size} bytes of OBJ")
+        obj_path = db_client.download_file(
+            entity_id=mesh.id,
+            entity_type=EMCellMesh,
+            asset_id=obj_asset,
+            output_path=work_dir / OBJ_FILE_NAME,
+        )
+        glb_path = convert_obj_to_glb(obj_path, work_dir)
+        current = db_client.get_entity(entity_id=mesh.id, entity_type=EMCellMesh)
+        self._check_draft(current)
+        if glb_assets(current):
+            L.info(f"EM cell mesh {mesh.id} got a GLB while converting; not uploading")
+            return
+        delete_unfinished_glb_assets(db_client, current)
+        L.info(f"Uploading {glb_path.stat().st_size} bytes of GLB")
+        db_client.upload_file(
+            entity_id=mesh.id,
+            entity_type=EMCellMesh,
+            file_path=glb_path,
+            file_name=f"{Path(obj_asset.path).stem}.glb",
+            file_content_type=ContentType.model_gltf_binary,
+            asset_label=AssetLabel.cell_surface_mesh,
+        )
 
     @staticmethod
     def _single_obj_asset(mesh: EMCellMesh) -> Asset:

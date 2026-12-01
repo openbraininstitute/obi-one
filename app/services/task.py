@@ -38,9 +38,6 @@ from app.schemas.task import (
 from app.types import CallBackAction, CallBackEvent, TaskType
 from obi_one.db_sdk import db_sdk
 
-# Errors raised before the request reached the launch system, so no job can exist.
-REQUEST_NOT_SENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
-
 
 def apply_placement_type(resources: Resources, compute_cell: str) -> Resources:
     """Pick the placement the task definition declares for this compute cell.
@@ -150,13 +147,14 @@ def submit_task_job(
             )
 
     # Submit job
-    try:
-        response = ls_client.post(url="/job", json=job_data)
-    except REQUEST_NOT_SENT_ERRORS:
-        _mark_activity_error(db_client, activity_id, activity_type)
-        raise
+    response = ls_client.post(url="/job", json=job_data)
     if not response.is_success:
-        _mark_activity_error(db_client, activity_id, activity_type)
+        db_sdk.update_activity_status(
+            client=db_client,
+            activity_id=activity_id,
+            activity_type=activity_type,
+            status=ActivityStatus.error,
+        )
         msg = f"Job submission failed!\n{json.loads(response.text)}"
         raise RuntimeError(msg)
     response_body = response.json()
@@ -175,17 +173,6 @@ def submit_task_job(
         config_id=config_id,
         activity_id=activity_id,
         job_id=job_id,
-    )
-
-
-def _mark_activity_error(
-    db_client: entitysdk.Client, activity_id: UUID, activity_type: type[models.Activity]
-) -> None:
-    db_sdk.update_activity_status(
-        client=db_client,
-        activity_id=activity_id,
-        activity_type=activity_type,
-        status=ActivityStatus.error,
     )
 
 
@@ -378,9 +365,8 @@ def handle_task_failure_callback(
             activity_type=task_activity_type,
             status=ActivityStatus.error,
         )
-
-    if isinstance(task_definition, TaskDefinition) and task_definition.on_failure:
-        task_definition.on_failure(db_client=db_client, activity=activity)
+        if isinstance(task_definition, TaskDefinition) and task_definition.on_failure:
+            task_definition.on_failure(db_client=db_client, activity=activity)
 
 
 def estimate_task_resources(

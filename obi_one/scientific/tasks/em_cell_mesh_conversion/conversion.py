@@ -12,14 +12,15 @@ import logging
 import math
 import struct
 import sys
-from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import partial
 from io import BufferedReader
 from pathlib import Path
 
 import pylmesh
 
 from obi_one.core.exception import OBIONEError
+from obi_one.db_sdk.em_cell_mesh import CONVERSION_JOB_MEMORY_GB
 
 L = logging.getLogger(__name__)
 
@@ -39,8 +40,8 @@ MAX_LINE_BYTES = 64 * 1024
 # pylmesh's peak memory, measured on macOS: about 81 bytes a vertex plus 137 bytes a face.
 BYTES_PER_VERTEX = 81
 BYTES_PER_FACE = 137
-# The job has 30 GB; the rest is left for Python and the scan.
-MESH_MEMORY_LIMIT_BYTES = 26 * 1024**3
+# 4 GB of the job's memory is left for Python and the scan.
+MESH_MEMORY_LIMIT_BYTES = (CONVERSION_JOB_MEMORY_GB - 4) * 1024**3
 
 
 class MeshConversionError(OBIONEError):
@@ -55,14 +56,13 @@ class ObjSummary:
     max_index: int
 
 
-def _check_vertex(tokens: bytes, line_number: int) -> None:
-    coordinates = tokens.split()[:VERTEX_COORDINATES]
+def _check_vertex(line: bytes, parts: list[bytes], line_number: int) -> None:
     try:
         # float() also reads "1_000"; a C parser does not.
         finite = (
-            len(coordinates) == VERTEX_COORDINATES
-            and b"_" not in tokens
-            and all(map(math.isfinite, map(float, coordinates)))
+            len(parts) > VERTEX_COORDINATES
+            and b"_" not in line
+            and all(map(math.isfinite, map(float, parts[1 : VERTEX_COORDINATES + 1])))
         )
     except ValueError:
         finite = False
@@ -71,15 +71,18 @@ def _check_vertex(tokens: bytes, line_number: int) -> None:
         raise MeshConversionError(msg)
 
 
-def _face_indices(tokens: bytes, line_number: int) -> list[int]:
-    msg = f"Line {line_number} of the OBJ is not a valid face."
+def _not_a_face(line_number: int) -> MeshConversionError:
+    return MeshConversionError(f"Line {line_number} of the OBJ is not a valid face.")
+
+
+def _face_indices(line: bytes, parts: list[bytes], line_number: int) -> list[int]:
     # int() also reads "0_5"; a C parser stops at the "_".
-    if b"_" in tokens:
-        raise MeshConversionError(msg)
+    if b"_" in line:
+        raise _not_a_face(line_number)
     try:
-        indices = [int(token.split(b"/", 1)[0]) for token in tokens.split()]
+        indices = [int(token.split(b"/", 1)[0]) for token in parts[1:]]
     except ValueError as error:
-        raise MeshConversionError(msg) from error
+        raise _not_a_face(line_number) from error
     if len(indices) != TRIANGLE_VERTICES:
         msg = (
             f"Line {line_number} of the OBJ is a face with {len(indices)} vertices;"
@@ -89,18 +92,14 @@ def _face_indices(tokens: bytes, line_number: int) -> list[int]:
     return indices
 
 
-def _lines(obj_file: BufferedReader) -> Iterator[tuple[int, bytes]]:
-    """The OBJ's lines, refusing one longer than ``MAX_LINE_BYTES`` or ending in a bare CR."""
-    line_number = 0
-    while line := obj_file.readline(MAX_LINE_BYTES):
-        line_number += 1
-        if b"\r" in line and b"\r" in line.rstrip(b"\r\n"):
-            msg = f"Line {line_number} of the OBJ has a carriage return inside it; use LF or CRLF."
-            raise MeshConversionError(msg)
-        if line[-1:] != b"\n" and obj_file.peek(1):
-            msg = f"Line {line_number} of the OBJ is longer than {MAX_LINE_BYTES} bytes."
-            raise MeshConversionError(msg)
-        yield line_number, line
+def _check_line_end(obj_file: BufferedReader, line: bytes, line_number: int) -> None:
+    """Refuses a line with a bare carriage return or longer than ``MAX_LINE_BYTES``."""
+    if b"\r" in line.rstrip(b"\r\n"):
+        msg = f"Line {line_number} of the OBJ has a carriage return inside it; use LF or CRLF."
+        raise MeshConversionError(msg)
+    if line[-1:] != b"\n" and obj_file.peek(1):
+        msg = f"Line {line_number} of the OBJ is longer than {MAX_LINE_BYTES} bytes."
+        raise MeshConversionError(msg)
 
 
 def scan_obj(obj_path: Path) -> ObjSummary:
@@ -114,17 +113,19 @@ def scan_obj(obj_path: Path) -> ObjSummary:
     min_index = sys.maxsize
     max_index = 0
     with obj_path.open("rb") as obj_file:
-        for line_number, line in _lines(obj_file):
-            parts = line.split(maxsplit=1)
+        lines = iter(partial(obj_file.readline, MAX_LINE_BYTES), b"")
+        for line_number, line in enumerate(lines, 1):
+            if b"\r" in line or line[-1:] != b"\n":
+                _check_line_end(obj_file, line, line_number)
+            parts = line.split()
             if not parts:
                 continue
-            rest = parts[1] if len(parts) > 1 else b""
             if parts[0] == VERTEX_STATEMENT:
                 vertices += 1
-                _check_vertex(rest, line_number)
+                _check_vertex(line, parts, line_number)
             elif parts[0] == FACE_STATEMENT:
                 faces += 1
-                indices = _face_indices(rest, line_number)
+                indices = _face_indices(line, parts, line_number)
                 min_index = min(min_index, *indices)
                 max_index = max(max_index, *indices)
     return ObjSummary(vertices=vertices, faces=faces, min_index=min_index, max_index=max_index)

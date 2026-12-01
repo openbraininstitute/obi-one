@@ -10,7 +10,7 @@ from app.dependencies.callback import CallBackUrlDep
 from app.dependencies.compute_cell import ComputeCellDep
 from app.dependencies.entitysdk import DatabaseClientDep
 from app.dependencies.launch_system import LaunchSystemClientDep
-from app.errors import ApiError, ApiErrorCode
+from app.errors import ApiError, ApiErrorCode, internal_error
 from app.logger import L
 from app.mappings import get_launchable_task_definition
 from app.schemas.task import TaskLaunchInfo, TaskLaunchSubmit
@@ -94,8 +94,5 @@ def convert_em_cell_mesh_endpoint(
         )
     except Exception as exc:
         L.exception(f"Failed to submit the conversion of EM cell mesh {entity_id}")
-        raise ApiError(
-            message="Failed to submit the conversion task",
-            http_status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            error_code=ApiErrorCode.INTERNAL_ERROR,
-        ) from exc
+        msg = "Failed to submit the conversion task"
+        raise internal_error(msg) from exc

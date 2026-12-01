@@ -48,7 +48,6 @@ def db_client(mesh, project_context):
     client = create_autospec(Client, instance=True)
     client.project_context = project_context
     client.get_entity.return_value = mesh
-    client.search_entity.return_value = []
     return client
 
 
@@ -75,15 +74,19 @@ def register_config(task_config):
         yield patched
 
 
-def test_convert_launches_a_free_task_with_the_mesh_as_input(
-    api, mesh, task_config, register_config
-):
-    launch_info = TaskLaunchInfo(
+@pytest.fixture
+def launch_info(task_config):
+    return TaskLaunchInfo(
         task_type=TaskType.em_cell_mesh_conversion,
         config_id=task_config.id,
         activity_id=uuid4(),
         job_id=uuid4(),
     )
+
+
+def test_convert_launches_a_free_task_with_the_mesh_as_input(
+    api, mesh, task_config, register_config, launch_info
+):
     with patch(f"{TARGET_MODULE}.task_service.submit_task_job", return_value=launch_info) as submit:
         response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")
 
@@ -133,14 +136,8 @@ def test_convert_refuses_a_mesh_that_is_not_ready(api, mesh, register_config, ch
     ("size", "status"),
     [(6 * 1024**3, HTTPStatus.OK), (6 * 1024**3 + 1, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)],
 )
-def test_convert_refuses_an_obj_over_6_gib(api, mesh, register_config, size, status):
+def test_convert_refuses_an_obj_over_6_gib(api, mesh, register_config, launch_info, size, status):
     mesh.assets = [make_asset(ContentType.application_obj, size=size)]
-    launch_info = TaskLaunchInfo(
-        task_type=TaskType.em_cell_mesh_conversion,
-        config_id=uuid4(),
-        activity_id=uuid4(),
-        job_id=uuid4(),
-    )
 
     with patch(f"{TARGET_MODULE}.task_service.submit_task_job", return_value=launch_info):
         response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")

@@ -131,7 +131,7 @@ class TestScanObj:
 
         summary = test_module.scan_obj(write(tmp_path / "mesh.obj", obj))
 
-        assert summary == ObjSummary(vertices=4, faces=2, min_index=1, max_index=4)
+        assert summary == CUBE_CORNER_SUMMARY
 
 
 class TestCheckObj:

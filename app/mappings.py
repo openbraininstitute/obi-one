@@ -20,7 +20,7 @@ from app.schemas.task import (
 )
 from app.types import BuiltinScript, MachineExecutorImageType, MachinePlacementType, TaskType
 from obi_one.config import settings as obi_settings
-from obi_one.db_sdk.em_cell_mesh import settle_meshes_of_failed_job
+from obi_one.db_sdk.em_cell_mesh import CONVERSION_JOB_MEMORY_GB, settle_meshes_of_failed_job
 from obi_one.utils.versions import release_tag_ref
 
 OBI_ONE_CODE_PATH = str(Path(settings.OBI_ONE_LAUNCH_PATH) / "main.py")
@@ -421,7 +421,7 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
         code=_obi_one_code("default.txt"),
         resources=MachineResources(
             cores=4,
-            memory=30,
+            memory=CONVERSION_JOB_MEMORY_GB,
             timelimit="00:45",
             compute_cell="local",
             ephemeral_storage=30,

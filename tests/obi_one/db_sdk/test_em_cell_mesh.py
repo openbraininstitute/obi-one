@@ -5,13 +5,96 @@ from uuid import uuid4
 import pytest
 from entitysdk import Client
 from entitysdk.models import TaskConfig
-from entitysdk.types import EntityType
+from entitysdk.types import (
+    AssetLabel,
+    AssetStatus,
+    ContentType,
+    EntityLifecycleStatus,
+    EntityType,
+)
 
 from obi_one.db_sdk import em_cell_mesh as test_module
 
 
+def make_asset(content_type: ContentType, status: AssetStatus = AssetStatus.created):
+    return SimpleNamespace(
+        id=uuid4(), label=AssetLabel.cell_surface_mesh, content_type=content_type, status=status
+    )
+
+
 def used_config(config_id=None):
     return SimpleNamespace(id=config_id or uuid4(), type=EntityType.task_config)
+
+
+@pytest.fixture
+def obj_asset():
+    return make_asset(ContentType.application_obj)
+
+
+@pytest.fixture
+def mesh(obj_asset):
+    return SimpleNamespace(
+        id=uuid4(), lifecycle_status=EntityLifecycleStatus.draft, assets=[obj_asset]
+    )
+
+
+@pytest.fixture
+def db_client(mesh):
+    client = create_autospec(Client, instance=True)
+    client.get_entity.return_value = mesh
+    return client
+
+
+def lifecycle_updates(db_client):
+    return [
+        c.kwargs["attrs_or_entity"]["lifecycle_status"] for c in db_client.update_entity.mock_calls
+    ]
+
+
+class TestSettleFailedConversion:
+    def test_activates_a_mesh_with_an_uploaded_glb(self, mesh, db_client):
+        mesh.assets.append(make_asset(ContentType.model_gltf_binary))
+
+        test_module.settle_failed_conversion(db_client, mesh.id)
+
+        assert lifecycle_updates(db_client) == [EntityLifecycleStatus.active]
+        db_client.delete_asset.assert_called_once()
+
+    def test_deletes_an_unfinished_glb_and_disqualifies(self, mesh, obj_asset, db_client):
+        unfinished = make_asset(ContentType.model_gltf_binary, AssetStatus.uploading)
+        mesh.assets.append(unfinished)
+
+        test_module.settle_failed_conversion(db_client, mesh.id)
+
+        deleted = [c.kwargs["asset_id"] for c in db_client.delete_asset.mock_calls]
+        assert deleted == [obj_asset.id, unfinished.id]
+        assert lifecycle_updates(db_client) == [EntityLifecycleStatus.disqualified]
+
+    def test_still_disqualifies_when_the_delete_fails(self, mesh, db_client):
+        db_client.delete_asset.side_effect = RuntimeError("entitycore down")
+
+        with pytest.raises(RuntimeError, match="entitycore down"):
+            test_module.settle_failed_conversion(db_client, mesh.id)
+
+        assert lifecycle_updates(db_client) == [EntityLifecycleStatus.disqualified]
+
+    def test_tries_every_delete_before_raising(self, mesh, db_client):
+        mesh.assets.append(make_asset(ContentType.model_gltf_binary, AssetStatus.uploading))
+        db_client.delete_asset.side_effect = [RuntimeError("first delete"), None]
+
+        with pytest.raises(RuntimeError, match="first delete"):
+            test_module.settle_failed_conversion(db_client, mesh.id)
+
+        assert db_client.delete_asset.call_count == 2
+        assert lifecycle_updates(db_client) == [EntityLifecycleStatus.disqualified]
+
+    def test_leaves_a_mesh_that_is_not_draft_alone(self, mesh, db_client):
+        mesh.lifecycle_status = EntityLifecycleStatus.active
+
+        test_module.settle_failed_conversion(db_client, mesh.id)
+
+        db_client.delete_asset.assert_not_called()
+        db_client.update_entity.assert_not_called()
 
 
 class TestSettleMeshesOfFailedJob:
