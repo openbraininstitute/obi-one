@@ -124,7 +124,7 @@ def simulation_synapse_counts(
                 asset=db_client.select_assets(entity, SONATA_CIRCUIT_ASSET_SELECTION).one(),
                 dest_dir=Path(staged.path).parent.resolve(),
             )
-        synapses = CircuitSynapses.from_circuit_config(staged.path, open_edges_file)
+        synapses = CircuitSynapses.from_circuit_config_file(staged.path, open_edges_file)
         if synapses_file is not None:
             synapses.save(synapses_file)
 
