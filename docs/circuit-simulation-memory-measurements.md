@@ -155,7 +155,7 @@ Fitted with non-negative least squares on relative errors over all the runs but 
 | Replayed connection (counted per replayed synapse) | 2.05 KB | split over the nodes |
 | LFP weights of the simulated cells | 1.04 times | split over the nodes |
 
-With a margin of 1.15 (the largest measured peak is 1.09 times the fit), 90% of a node's memory for the simulation and a floor of 0.03 GB per cell (the rule SSCX ran with; the 0.025 GB per cell of the production runs behind it is about twice what was measured here, and the gap is not explained):
+All 76 runs are within 0.85 to 1.09 times the fit. With a margin of 1.15 (the largest measured peak is 1.09 times the fit), 90% of a node's memory for the simulation and a floor of 0.03 GB per cell (the rule SSCX ran with; the 0.025 GB per cell of the production runs behind it is about twice what was measured here, and the gap is not explained):
 
 ```
 per_node = 1.15 * ranks_per_node * (34.9 MB + 41.4 B * spikes + 6.5 MB if LFP)
@@ -485,6 +485,8 @@ Uniform estimate against the exact count, over 371 populations of 100 cells or m
 | Random 10% of the cells | 0.53 | 0.81 |
 | Random 1% | 0.22 | 0.52 |
 | Contiguous 10% of the node ids (about one layer or m-type) | 0.29 | 0.46 |
+
+End to end, obi-one's count (the circuit staged without its edges, the indices read remotely) was run on 89 circuits of staging and production chosen for their layouts. One had been deleted (404). The totals equal the edges of each of the 88 others, and the per-cell counts equal the survey's exact ones on the 81 counted fully per cell; the 7 others have populations counted in total.
 
 One layer of an SSCX circuit holds up to 2.2 times the mean synapses per cell, hence the factor of 2.5 on the share of cells (and of sources) of a node set counted in total.
 
