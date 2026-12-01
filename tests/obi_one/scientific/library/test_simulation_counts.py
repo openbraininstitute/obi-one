@@ -1,9 +1,16 @@
+from pathlib import Path
+
 import h5py
 import numpy as np
 import pytest
 
-from obi_one.scientific.library import replay_inputs as module
-from obi_one.scientific.library.replay_inputs import ReplayCounts, count_replay, replayed_synapses
+from obi_one.scientific.library import simulation_counts as module
+from obi_one.scientific.library.simulation_counts import (
+    ReplayCounts,
+    count_replay,
+    replay_spike_files,
+    replayed_synapses,
+)
 
 SIZES = {"VPM": 10, "POm": 4, "cells": 5}
 
@@ -68,3 +75,19 @@ class TestReplayedSynapses:
     @pytest.mark.parametrize("sources", [{}, {"VPM": 0}])
     def test_no_spiking_source_replays_nothing(self, sources):
         assert replayed_synapses({"VPM": 1000.0}, sources, SIZES) == 0
+
+
+def test_the_spike_files_of_the_replay_inputs_only(tmp_path):
+    config = {
+        "inputs": {
+            "volley": {"module": "synapse_replay", "spike_file": "volley_spikes.h5"},
+            "clamp": {"module": "linear", "amp_start": 0.1},
+            "empty": {"module": "synapse_replay", "spike_file": None},
+        }
+    }
+
+    assert replay_spike_files(config, tmp_path) == [Path(tmp_path, "volley_spikes.h5")]
+
+
+def test_a_config_without_inputs_has_no_spike_files(tmp_path):
+    assert replay_spike_files({}, tmp_path) == []
