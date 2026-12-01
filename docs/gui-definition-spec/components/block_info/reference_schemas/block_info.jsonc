@@ -23,7 +23,7 @@
   },
   "additionalProperties": false,
   "type": "object",
-  "required": ["campaign_name", "campaign_description"], // Not needed until the campaign is generated.
+  "required": ["campaign_name", "campaign_description"], // Required by the schema; the UI asks for them on Generate instead of flagging them while editing.
   "title": "Title of the block",
   "description": "description of the block",
   "group": "Group 1", // Must be present in its parent config's `group_order` array.

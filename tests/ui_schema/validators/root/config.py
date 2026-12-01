@@ -46,9 +46,9 @@ def validate_root_element(
     ui_element = schema.get(SchemaKey.UI_ELEMENT)
     validator = ROOT_VALIDATOR_BY_UI_ELEMENT.get(ui_element)
     if validator is None:
+        allowed = ", ".join(f"'{name}'" for name in ROOT_VALIDATOR_BY_UI_ELEMENT)
         msg = (
-            f"Validation error at {config_ref} {element}: 'ui_element' must be 'block_single',"
-            f" 'block_dictionary', 'block_union', or 'emodel_optimisation_parameters'."
+            f"Validation error at {config_ref} {element}: 'ui_element' must be one of {allowed}."
             f" Got: {ui_element}"
         )
         raise ValueError(msg)
