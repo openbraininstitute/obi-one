@@ -203,11 +203,12 @@ class BaseSimulationScanConfig(InfoScanConfig, abc.ABC):
         circuit_simulator = circuit.sonata_circuit.config.get("target_simulator")
         if circuit_simulator is None:
             return
-        simulators = {circuit_simulator, self.target_simulator.name}
-        if len(simulators) > 1 and not simulators <= NEURON_SIMULATORS:
+        simulator = self.target_simulator.name
+        accepted = NEURON_SIMULATORS if simulator in NEURON_SIMULATORS else {simulator}
+        if circuit_simulator not in accepted:
             msg = (
                 f"Circuit '{circuit.name}' targets the {circuit_simulator} simulator, but this "
-                f"configuration simulates with {self.target_simulator.name}."
+                f"configuration simulates with {simulator}."
             )
             raise ConfigValidationError(msg)
 
