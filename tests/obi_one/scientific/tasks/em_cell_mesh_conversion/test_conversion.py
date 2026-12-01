@@ -85,7 +85,9 @@ class TestScanObj:
         with pytest.raises(MeshConversionError, match=r"Line 2 .*longer than 8 bytes"):
             test_module.scan_obj(write(tmp_path / "mesh.obj", obj))
 
-    def test_rejects_carriage_return_line_endings(self, tmp_path):
+    @pytest.mark.parametrize("max_line_bytes", [12, 64 * 1024])
+    def test_rejects_carriage_return_line_endings(self, monkeypatch, tmp_path, max_line_bytes):
+        monkeypatch.setattr(test_module, "MAX_LINE_BYTES", max_line_bytes)
         obj = "v 0 0 0\rv 1 0 0\rv 0 1 0\rf 1 2 3\r"
 
         with pytest.raises(MeshConversionError, match=r"Line 1 .*carriage return"):

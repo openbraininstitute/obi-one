@@ -410,7 +410,8 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
             },
         ),
     ),
-    # Memory and disk are sized for a 6 GB OBJ (~155M triangles). pylmesh is single-threaded;
+    # Disk is sized for a 6 GB OBJ; the task refuses a mesh pylmesh can't hold in this memory
+    # (about 155M triangles, see conversion.py). pylmesh is single-threaded;
     # the 4 vCPU are what Fargate pairs with 30 GB.
     TaskDefinition(
         task_type=TaskType.em_cell_mesh_conversion,

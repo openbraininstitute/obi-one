@@ -94,11 +94,11 @@ def _lines(obj_file: BufferedReader) -> Iterator[tuple[int, bytes]]:
     line_number = 0
     while line := obj_file.readline(MAX_LINE_BYTES):
         line_number += 1
-        if not line.endswith(b"\n") and obj_file.peek(1):
-            msg = f"Line {line_number} of the OBJ is longer than {MAX_LINE_BYTES} bytes."
-            raise MeshConversionError(msg)
-        if b"\r" in line.rstrip(b"\r\n"):
+        if b"\r" in line and b"\r" in line.rstrip(b"\r\n"):
             msg = f"Line {line_number} of the OBJ has a carriage return inside it; use LF or CRLF."
+            raise MeshConversionError(msg)
+        if line[-1:] != b"\n" and obj_file.peek(1):
+            msg = f"Line {line_number} of the OBJ is longer than {MAX_LINE_BYTES} bytes."
             raise MeshConversionError(msg)
         yield line_number, line
 
