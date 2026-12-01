@@ -33,7 +33,7 @@ dependencies = [
     # `make compile-deps` updates the uv lock file and ensures entitysdk is at the latest version.
     # WARNING: `make upgrade-deps` upgrades all dependencies (including optional) and may introduce breaking changes.
     # Add an upper bound version only if automatic upgrades must be prevented.
-    "entitysdk>=0.19.33",
+    "entitysdk>=0.22",
     "pydantic>=2.10.6",
     # -- SCIENTIFIC
     "bluepyefe>=2.3.59",
@@ -44,10 +44,10 @@ dependencies = [
     "morph_spines>=1.1.0",
     "morph-tool",
     "neurom",
-    "libsonata>=0.2.0",
+    "libsonata>=0.2.4",  # NEST circuits since 0.2.3
     "obi-auth>=1.0.0",
     "psutil>=6.1.0",
-    "pylmesh",
+    "pylmesh>=0.1.3",
     "numpy",
     "scipy",
 ]
@@ -76,7 +76,11 @@ meshing = ["ultraliser>=2.1.9"]
 
 # SIMPLIFICATION - optional, private dependency needed to run circuit simplification.
 # sonata-simplify already depends on bluecellulab.
-simplification = ["sonata-simplify[simulation,reduction]>=0.2.6"]
+simplification = ["sonata-simplify[simulation,reduction]>=0.3.0"]
+
+# NEST - optional, needed to convert/run NEST point-neuron SONATA-extension simulations.
+# libsonata and h5py are already core dependencies; only NEST and NESTML are task-scoped here.
+nest = ["nest-simulator>=3.8", "nestml>=8.0.0"]
 
 # NOTEBOOKS - optional, needed to run the notebooks locally
 notebooks = [
@@ -88,14 +92,13 @@ notebooks = [
 ]
 
 # SERVICE - optional, needed to run obi-one as a service.
-# Includes connectivity and emodel (needed by the production image and service tests).
 # The Docker image and `make install-service` install this extra only (plus default/dev groups).
 service = [
-    "obi-one[connectivity,emodel]",
+    "obi-one[emodel]",
     "cachetools>=5.5.2",
     "fastapi",
     "httpx>=0.28.1",
-    "obp-accounting-sdk>=0.6.8",
+    "obp-accounting-sdk>=0.7.0",
     "pydantic-core",
     "pydantic-settings>=2.8.1",
     "pyjwt>=2.10.1",
@@ -106,8 +109,8 @@ service = [
 ]
 
 # ALL - convenience alias to install all optional dependencies.
-# connectivity and emodel are listed explicitly (also pulled by service) so all stays complete if they leave service later.
-all = ["obi-one[bluecellulab,brian2,circuit-extraction,connectivity,emodel,meshing,notebooks,service]"]
+# emodel is listed explicitly (also pulled by service) so all stays complete if it leaves service later.
+all = ["obi-one[bluecellulab,brian2,circuit-extraction,connectivity,emodel,meshing,nest,notebooks,service]"]
 
 # BLUERECORDING - optional, needed for extracellular recording array tasks.
 # neurodamus 4.2.8 frees the memory of the cells built in each batch.
@@ -250,6 +253,10 @@ max-returns = 6
 max-branches = 12
 max-statements = 50
 max-public-methods = 60
+
+[tool.ty.analysis]
+# PyNEST builds its API at runtime
+replace-imports-with-any = ["nest"]
 
 [tool.ty.src]
 include = ["app", "obi_one", "launch_scripts"]
