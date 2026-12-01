@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from obi_one.scientific.library import circuit_synapses as module
-from obi_one.scientific.library.circuit_synapses import CircuitSynapses
+from obi_one.scientific.library.circuit_synapses import CircuitSynapses, worst_case_share
 
 from tests.utils import CIRCUIT_DIR
 
@@ -262,6 +262,19 @@ class TestCountSynapses:
 
     def test_ids_outside_the_population_or_repeated_are_ignored(self, synapses):
         assert synapses.count({CELLS: [0, 0, N_CELLS, -1]}) == synapses.count({CELLS: [0]})
+
+
+class TestWorstCaseShare:
+    def test_a_part_gets_its_share_times_the_factor(self):
+        assert worst_case_share(1, 10) == pytest.approx(
+            module.WORST_CASE_SUBSET_DENSITY_VS_AVERAGE / 10
+        )
+
+    def test_the_share_is_capped_at_the_whole(self):
+        assert worst_case_share(5, 10) == pytest.approx(1.0)
+
+    def test_an_empty_whole_is_all_of_it(self):
+        assert worst_case_share(3, 0) == pytest.approx(1.0)
 
 
 class TestEstimatedSynapses:

@@ -23,7 +23,19 @@ from obi_one.scientific.library.circuit_constants import (
 L = logging.getLogger(__name__)
 
 MAX_INDEX_BYTES = 32 * 1024 * 1024
+INDEX_ROW_BYTES = 16
 WORST_CASE_SUBSET_DENSITY_VS_AVERAGE = 2.5
+
+
+def worst_case_share(part: float, whole: float) -> float:
+    """Return the share of a whole's synapses (or weights) that a part of its members may hold.
+
+    The part may be denser than average, up to ``WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`` times;
+    the share is capped at all of it, and is all of it for an empty whole.
+    """
+    if whole <= 0:
+        return 1.0
+    return min(1.0, WORST_CASE_SUBSET_DENSITY_VS_AVERAGE * part / whole)
 
 
 def _exact_synapses_per_cell(group: h5py.Group, size: int, n_edges: int) -> np.ndarray | None:
@@ -34,7 +46,9 @@ def _exact_synapses_per_cell(group: h5py.Group, size: int, n_edges: int) -> np.n
     if "node_id_to_ranges" not in index or "range_to_edge_id" not in index:
         return None
     node_ranges_ds, ranges_ds = index["node_id_to_ranges"], index["range_to_edge_id"]
-    if (min(node_ranges_ds.shape[0], size) + ranges_ds.shape[0]) * 16 > MAX_INDEX_BYTES:
+    if (
+        min(node_ranges_ds.shape[0], size) + ranges_ds.shape[0]
+    ) * INDEX_ROW_BYTES > MAX_INDEX_BYTES:
         return None
     first, last = node_ranges_ds[:size].astype(np.int64).reshape(-1, 2).T
     ranges = ranges_ds[:].astype(np.int64).reshape(-1, 2)
@@ -57,6 +71,24 @@ def _exact_synapses_per_cell(group: h5py.Group, size: int, n_edges: int) -> np.n
 def _attribute(dataset: h5py.Dataset, name: str) -> str:
     value = dataset.attrs[name]
     return value.decode() if isinstance(value, bytes) else str(value)
+
+
+def _biophysical_population_sizes(config: libsonata.CircuitConfig) -> dict[str, int]:
+    return {
+        name: size
+        for name in config.node_populations
+        if config.node_population_properties(name).type in TYPES_OF_BIOPHYS_NODES
+        and (size := config.node_population(name).size)
+    }
+
+
+def _chemical_edge_populations_by_file(config: libsonata.CircuitConfig) -> dict[str, list[str]]:
+    populations_by_file: dict[str, list[str]] = {}
+    for name in config.edge_populations:
+        properties = config.edge_population_properties(name)
+        if properties.type in TYPES_OF_CHEMICAL_SYNS:
+            populations_by_file.setdefault(properties.elements_path, []).append(name)
+    return populations_by_file
 
 
 class CircuitSynapses(BaseModel):
@@ -82,31 +114,30 @@ class CircuitSynapses(BaseModel):
         circuit_config_path: str | Path,
         open_edges_file: Callable[[str], io.IOBase] | None = None,
     ) -> Self:
+        """Count the synapses of the circuit of a config file, see ``from_circuit_config``."""
+        return cls.from_circuit_config(
+            libsonata.CircuitConfig.from_file(str(circuit_config_path)), open_edges_file
+        )
+
+    @classmethod
+    def from_circuit_config(
+        cls,
+        config: libsonata.CircuitConfig,
+        open_edges_file: Callable[[str], io.IOBase] | None = None,
+    ) -> Self:
         """Count the synapses onto each cell of every biophysical population of a circuit.
 
         An edges file that cannot be opened fails the count.
 
         Args:
-            circuit_config_path: Config of a circuit whose node files are on disk.
+            config: Config of a circuit whose node files are on disk.
             open_edges_file: Opens an edges file given its path in the config; opens the path
                 itself by default.
         """
-        config = libsonata.CircuitConfig.from_file(str(circuit_config_path))
-        sizes = {
-            name: size
-            for name in config.node_populations
-            if config.node_population_properties(name).type in TYPES_OF_BIOPHYS_NODES
-            and (size := config.node_population(name).size)
-        }
-        populations_by_file: dict[str, list[str]] = {}
-        for name in config.edge_populations:
-            properties = config.edge_population_properties(name)
-            if properties.type in TYPES_OF_CHEMICAL_SYNS:
-                populations_by_file.setdefault(properties.elements_path, []).append(name)
-
+        sizes = _biophysical_population_sizes(config)
         exact: dict[str, dict[str, np.ndarray]] = {target: {} for target in sizes}
         estimated: dict[str, dict[str, int]] = {target: {} for target in sizes}
-        for path, names in populations_by_file.items():
+        for path, names in _chemical_edge_populations_by_file(config).items():
             opened = open_edges_file(path) if open_edges_file else nullcontext(path)
             with opened as edges_file, h5py.File(edges_file, "r") as f:
                 for name in names:
@@ -191,12 +222,9 @@ class CircuitSynapses(BaseModel):
             source: float(c[ids].sum(dtype=np.int64))
             for source, c in self.exact.get(population, {}).items()
         }
-        # Populations counted in total have no per-cell counts. Their total is split by the node
-        # set's share of the cells, scaled up in case its cells are denser than average, so that
-        # the memory of the simulation is not underestimated.
-        worst_case_fraction_of_total = min(
-            1.0, WORST_CASE_SUBSET_DENSITY_VS_AVERAGE * len(ids) / size
-        )
+        # Populations counted in total have no per-cell counts: the node set gets its worst-case
+        # share of their total, so that the memory of the simulation is not underestimated.
+        worst_case_fraction_of_total = worst_case_share(len(ids), size)
         for source, synapses in self.estimated.get(population, {}).items():
             counts[source] = counts.get(source, 0.0) + synapses * worst_case_fraction_of_total
         return counts

@@ -9,7 +9,7 @@ The nodes allocated to a neurodamus circuit simulation come from the memory it n
 
 ## Counting at generation
 
-Generation (`GenerateSimulationTask`, through `simulation_synapse_counts` of `obi_one/scientific/library/simulation_counts.py`) records three counts on the `Simulation` next to `number_neurons` (entitysdk 0.22.1, entitycore 2026.11.11):
+Generation (`GenerateSimulationTask`, through `count_simulation` of `obi_one/scientific/library/simulation_counts.py`) records three counts on the `Simulation` next to `number_neurons` (entitysdk 0.22.1, entitycore 2026.11.11):
 
 - `number_synapses`: the synapses of the chemical edge populations onto the biophysical cells of the node set, as neurodamus creates them (`obi_one/scientific/library/circuit_synapses.py`).
 - `number_synapses_in_replay`: those whose source spikes in a spike stimulus. For each source population, its synapses times the share of its nodes that spike, times `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`, up to all of them (`obi_one/scientific/library/simulation_counts.py`).
