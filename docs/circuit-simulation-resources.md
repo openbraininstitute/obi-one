@@ -15,6 +15,8 @@ Generation (`GenerateSimulationTask`, through `count_simulation` of `obi_one/sci
 - `number_synapses_in_replay`: those whose source spikes in a spike stimulus. For each source population, its synapses times the share of its nodes that spike, times `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`, up to all of them (`obi_one/scientific/library/simulation_counts.py`).
 - `number_spikes_in_replay`: the spikes of all the spike files generation wrote.
 
+Production needs entitycore 2026.11.11 or later before this code: entitycore ignores fields it does not know, so an older one would drop the replay counts without an error, and the estimate would leave replay out.
+
 Simulations that are not counted (another simulator, a local circuit, or any error while counting) record 0 for the three counts, which the estimator reads as not counted.
 
 Generation runs in the API service with the nodes of the circuit staged and not its edges, which can be many GB. The synapses come from the `indices/target_to_source` index of each edges file: `node_id_to_ranges` gives each cell its ranges of `range_to_edge_id`, which give its edges. The index is read with `Client.open_file`, from the local asset store if it has the file and otherwise with HTTP range reads of `REMOTE_BLOCK_SIZE`. With the entity cache, as in the service, the simulations of a campaign share the staged circuit: the first one reads the synapses per cell and writes them into the circuit's cache directory (`GenerateSimulationTask.SYNAPSES_PER_CELL_FILE_NAME`), and the others load that file. Without it, each simulation reads the indices. Nothing is kept in the service between requests: each campaign reads the indices once.
