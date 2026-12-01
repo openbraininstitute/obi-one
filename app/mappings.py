@@ -20,6 +20,7 @@ from app.schemas.task import (
 )
 from app.types import BuiltinScript, MachineExecutorImageType, MachinePlacementType, TaskType
 from obi_one.config import settings as obi_settings
+from obi_one.db_sdk.em_cell_mesh import settle_meshes_of_failed_job
 from obi_one.utils.versions import release_tag_ref
 
 OBI_ONE_CODE_PATH = str(Path(settings.OBI_ONE_LAUNCH_PATH) / "main.py")
@@ -429,6 +430,7 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
                 "cell_b": MachinePlacementType.azure_container_apps,
             },
         ),
+        on_failure=settle_meshes_of_failed_job,
     ),
     TaskDefinition(
         task_type=TaskType.circuit_simplification,

@@ -10,13 +10,14 @@ from datetime import datetime
 from uuid import UUID
 
 from entitysdk import Client
-from entitysdk.models import Asset, EMCellMesh, TaskActivity
+from entitysdk.models import Activity, Asset, EMCellMesh, TaskActivity
 from entitysdk.types import (
     ActivityStatus,
     AssetLabel,
     AssetStatus,
     ContentType,
     EntityLifecycleStatus,
+    EntityType,
     TaskActivityType,
 )
 from entitysdk.utils.asset import filter_assets
@@ -149,3 +150,14 @@ def settle_unless_converting(db_client: Client, mesh_id: UUID) -> bool:
         return False
     settle_failed_conversion(db_client, mesh_id)
     return True
+
+
+def settle_meshes_of_failed_job(*, db_client: Client, activity: Activity) -> None:
+    """Settles the meshes a conversion job used when the job died without settling them.
+
+    The job settles the mesh itself on errors it can catch; this covers a killed container, a
+    timeout and a job that never started.
+    """
+    for entity in activity.used or []:
+        if entity.type == EntityType.em_cell_mesh:
+            settle_unless_converting(db_client, entity.id)

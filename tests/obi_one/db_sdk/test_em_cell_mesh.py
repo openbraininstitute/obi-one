@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 from entitysdk import Client
 from entitysdk.models import TaskActivity
-from entitysdk.types import ActivityStatus, TaskActivityType
+from entitysdk.types import ActivityStatus, EntityType, TaskActivityType
 
 from obi_one.db_sdk import em_cell_mesh as test_module
 
@@ -99,3 +99,28 @@ class TestSettleUnlessConverting:
             assert test_module.settle_unless_converting(db_client, uuid4()) is False
 
         settle.assert_not_called()
+
+
+def test_settle_meshes_of_failed_job_settles_only_the_meshes_the_job_used():
+    mesh_id = uuid4()
+    activity = SimpleNamespace(
+        used=[
+            SimpleNamespace(id=uuid4(), type=EntityType.task_config),
+            SimpleNamespace(id=mesh_id, type=EntityType.em_cell_mesh),
+        ]
+    )
+    db_client = create_autospec(Client, instance=True)
+
+    with patch.object(test_module, "settle_unless_converting") as settle:
+        test_module.settle_meshes_of_failed_job(db_client=db_client, activity=activity)
+
+    settle.assert_called_once_with(db_client, mesh_id)
+
+
+def test_settle_meshes_of_failed_job_accepts_an_activity_without_used_entities():
+    with patch.object(test_module, "settle_unless_converting") as settle:
+        test_module.settle_meshes_of_failed_job(
+            db_client=create_autospec(Client, instance=True), activity=SimpleNamespace(used=None)
+        )
+
+    settle.assert_not_called()

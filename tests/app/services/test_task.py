@@ -13,7 +13,6 @@ from entitysdk.common import ProjectContext
 from entitysdk.types import (
     ActivityStatus,
     AssetLabel,
-    EntityType,
     TaskActivityType,
     TaskConfigType,
 )
@@ -1202,76 +1201,28 @@ def test_emodel_optimization_job_data(config_id, activity_id, callbacks):
     assert result["callbacks"]
 
 
-def test_handle_task_failure_callback_settles_the_converted_mesh():
-    mesh_id = uuid4()
-    activity = SimpleNamespace(
-        status="running",
-        used=[
-            SimpleNamespace(id=uuid4(), type=EntityType.task_config),
-            SimpleNamespace(id=mesh_id, type=EntityType.em_cell_mesh),
-        ],
-    )
+def test_handle_task_failure_callback_runs_the_on_failure_hook_after_marking_the_error():
+    activity = SimpleNamespace(status="running", used=[])
     db_client = create_autospec(entitysdk.Client, instance=True)
     db_client.get_entity.return_value = activity
-    db_client.search_entity.return_value = []
-
-    with (
-        patch.object(test_module.db_sdk, "finalize_activity") as finalize,
-        patch.object(em_cell_mesh, "settle_failed_conversion") as settle,
-    ):
-        test_module.handle_task_failure_callback(
-            activity_id=uuid4(),
-            db_client=db_client,
-            task_definition=TASK_DEFINITIONS[TaskType.em_cell_mesh_conversion],
-        )
-
-    finalize.assert_called_once()
-    settle.assert_called_once_with(db_client, mesh_id)
-
-
-def test_handle_task_failure_callback_leaves_a_mesh_another_conversion_works_on():
-    activity = SimpleNamespace(
-        status="running", used=[SimpleNamespace(id=uuid4(), type=EntityType.em_cell_mesh)]
+    calls = Mock()
+    task_definition = TASK_DEFINITIONS[TaskType.circuit_extraction].model_copy(
+        update={"on_failure": calls.on_failure}
     )
-    db_client = create_autospec(entitysdk.Client, instance=True)
-    db_client.get_entity.return_value = activity
-    db_client.search_entity.return_value = [SimpleNamespace(status=ActivityStatus.running)]
 
-    with (
-        patch.object(test_module.db_sdk, "finalize_activity"),
-        patch.object(em_cell_mesh, "settle_failed_conversion") as settle,
-    ):
+    with patch.object(test_module.db_sdk, "finalize_activity", calls.finalize_activity):
         test_module.handle_task_failure_callback(
-            activity_id=uuid4(),
-            db_client=db_client,
-            task_definition=TASK_DEFINITIONS[TaskType.em_cell_mesh_conversion],
+            activity_id=uuid4(), db_client=db_client, task_definition=task_definition
         )
 
-    settle.assert_not_called()
+    assert [name for name, _, _ in calls.mock_calls] == ["finalize_activity", "on_failure"]
+    calls.on_failure.assert_called_once_with(db_client=db_client, activity=activity)
 
 
-def test_handle_task_failure_callback_finalizes_before_a_settle_error():
-    activity = SimpleNamespace(
-        status="running", used=[SimpleNamespace(id=uuid4(), type=EntityType.em_cell_mesh)]
-    )
-    db_client = create_autospec(entitysdk.Client, instance=True)
-    db_client.get_entity.return_value = activity
-    db_client.search_entity.return_value = []
+def test_em_cell_mesh_conversion_settles_its_meshes_when_the_job_fails():
+    on_failure = TASK_DEFINITIONS[TaskType.em_cell_mesh_conversion].on_failure
 
-    with (
-        patch.object(test_module.db_sdk, "finalize_activity") as finalize,
-        patch.object(
-            em_cell_mesh, "settle_failed_conversion", side_effect=RuntimeError("mesh deleted")
-        ),
-        pytest.raises(RuntimeError, match="mesh deleted"),
-    ):
-        test_module.handle_task_failure_callback(
-            activity_id=uuid4(),
-            db_client=db_client,
-            task_definition=TASK_DEFINITIONS[TaskType.em_cell_mesh_conversion],
-        )
-
-    finalize.assert_called_once()
+    assert on_failure is em_cell_mesh.settle_meshes_of_failed_job
 
 
 def test_submit_task_job_records_extra_used_entities(project_context):

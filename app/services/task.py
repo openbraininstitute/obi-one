@@ -1,6 +1,5 @@
 import json
 from http import HTTPStatus
-from typing import Protocol
 from uuid import UUID
 
 import entitysdk
@@ -12,7 +11,6 @@ from entitysdk.types import (
     AssetLabel,
     CircuitScale,
     ContentType,
-    EntityType,
     ExecutorType,
     TargetSimulator,
 )
@@ -32,13 +30,13 @@ from app.schemas.task import (
     LaunchableTaskDefinition,
     MachineResources,
     Resources,
+    TaskDefinition,
     TaskDefinitionLegacy,
     TaskLaunchInfo,
     TaskLaunchSubmit,
 )
 from app.types import CallBackAction, CallBackEvent, TaskType
 from obi_one.db_sdk import db_sdk
-from obi_one.db_sdk.em_cell_mesh import settle_unless_converting
 
 # Errors raised before the request reached the launch system, so no job can exist.
 REQUEST_NOT_SENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
@@ -386,33 +384,8 @@ def handle_task_failure_callback(
             status=ActivityStatus.error,
         )
 
-    on_failure = FAILURE_HANDLERS.get(task_definition.task_type)
-    if on_failure:
-        on_failure(db_client=db_client, activity=activity)
-
-
-def _settle_failed_mesh_conversion(
-    *, db_client: entitysdk.Client, activity: models.Activity
-) -> None:
-    """Leaves no mesh in draft with an OBJ when the conversion job died without cleaning up.
-
-    The job settles the mesh itself on errors it can catch; this covers a killed container, a
-    timeout and a job that never started. A mesh that another conversion is still working on is
-    left to that one.
-    """
-    for entity in activity.used or []:
-        if entity.type == EntityType.em_cell_mesh:
-            settle_unless_converting(db_client, entity.id)
-
-
-class FailureHandler(Protocol):
-    def __call__(self, *, db_client: entitysdk.Client, activity: models.Activity) -> None: ...
-
-
-# Cleanup a task type needs when its job fails, after the activity is marked as error.
-FAILURE_HANDLERS: dict[TaskType, FailureHandler] = {
-    TaskType.em_cell_mesh_conversion: _settle_failed_mesh_conversion,
-}
+    if isinstance(task_definition, TaskDefinition) and task_definition.on_failure:
+        task_definition.on_failure(db_client=db_client, activity=activity)
 
 
 def estimate_task_resources(

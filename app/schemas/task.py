@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -128,6 +129,9 @@ class TaskDefinition(Schema):
     activity_type: TaskActivityType
     code: Code
     resources: Resources
+    # Cleanup the task needs when its job fails (killed, timed out), called with
+    # ``db_client`` and ``activity`` after the activity is marked as error.
+    on_failure: Annotated[Callable[..., None] | None, Field(exclude=True)] = None
 
     @property
     def config_type_name(self) -> str:
