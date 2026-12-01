@@ -96,15 +96,13 @@ class Brian2SimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
     )
 
     @override
-    def validate_circuit(self, circuit: Circuit | None) -> None:
+    def validate_circuit(self, circuit: Circuit) -> None:
         """Refuse a circuit the Brian2 runner cannot build a network from.
 
         ``simulate_brian2`` asserts a single node population, so a circuit with none or several
         would only fail once the simulation ran.
         """
         super().validate_circuit(circuit)
-        if circuit is None:
-            return
         populations = Circuit.get_node_population_names(
             circuit.sonata_circuit, incl_virtual=False, incl_biophysical=False
         )

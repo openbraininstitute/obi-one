@@ -192,7 +192,7 @@ class BaseSimulationScanConfig(InfoScanConfig, abc.ABC):
 
     initialize: Initialize
 
-    def validate_circuit(self, circuit: "Circuit | None") -> None:
+    def validate_circuit(self, circuit: "Circuit") -> None:
         """Check the resolved circuit can be simulated by this configuration's simulator.
 
         Called by the generation task once the circuit is staged. The job is dispatched on the
@@ -200,8 +200,6 @@ class BaseSimulationScanConfig(InfoScanConfig, abc.ABC):
         simulator would only fail once launched. A circuit that declares none is accepted.
         Simulators with structural requirements extend this to fail early with a clear message.
         """
-        if circuit is None:
-            return
         circuit_simulator = circuit.sonata_circuit.config.get("target_simulator")
         if circuit_simulator is None:
             return
