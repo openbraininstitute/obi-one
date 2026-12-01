@@ -140,6 +140,15 @@ class TestFromCircuitConfigFile:
         assert estimated(counted) == vpm_edges(circuit)
         assert exact(counted).sum() + estimated(counted) == N_SYNAPSES
 
+    @pytest.mark.parametrize("dataset", ["node_id_to_ranges", "range_to_edge_id"])
+    def test_an_index_missing_a_dataset_is_counted_in_total(self, circuit, dataset):
+        with h5py.File(circuit.parent / VPM / "edges.h5", "r+") as f:
+            del f[f"edges/{VPM}/indices/target_to_source/{dataset}"]
+
+        assert CircuitSynapses.from_circuit_config_file(circuit).estimated[CELLS] == {
+            "VPM": vpm_edges(circuit)
+        }
+
     def test_an_index_without_its_last_cells_is_counted_in_total(self, circuit):
         """One synaptome writer leaves the last target cell out of the index."""
         rewrite_node_ranges(circuit, operator.itemgetter(slice(-1)))
