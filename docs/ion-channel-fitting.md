@@ -5,7 +5,7 @@ tags:
 
 # Ion Channel Model Fitting
 
-`IonChannelFittingScanConfig` fits a Hodgkin-Huxley ion channel model to one or more ion channel recordings with `ion-channel-builder`, writes it out as a NEURON mod file and registers it as an `IonChannelModel`.
+`IonChannelFittingScanConfig` fits a Hodgkin-Huxley ion channel model, depolarization-activated (e.g. Kv) or hyperpolarization-activated (e.g. HCN), to one or more ion channel recordings with `ion-channel-builder`, writes it out as a NEURON mod file and registers it as an `IonChannelModel`.
 
 ## Configuration
 
@@ -17,7 +17,11 @@ tags:
     - the brain region is the deepest region containing every recording's region.
 
     A set property wins even when the recordings agree. When the recordings differ in the channel, temperature, species or strain, that property has to be set; generation rejects the config before registering anything.
-- **Model** (`model_type`): one equation per gating variable (m∞, τₘ, h∞, τₕ) and the exponents of m and h in g = ḡ·mᵖ·hᵠ. The exponents can be swept; each value pair becomes its own config and its own fitted model.
+- **Model** (`model_type`), which has to match the channel of the recordings:
+    - **Depolarization-activated** (`HodgkinHuxleyIonChannelModel`), e.g. Kv: one equation per gating variable (m∞, τₘ, h∞, τₕ) and the exponents of m and h in g = ḡ·mᵖ·hᵠ. The exponents can be swept; each value pair becomes its own config and its own fitted model. HCN recordings are rejected.
+    - **Hyperpolarization-activated** (`HyperpolarizationActivatedIonChannelModel`), e.g. HCN1 to HCN4: one activation gate m and no h, so g = ḡ·mᵖ (the exponent can be swept), with a non-specific current `ihcn`. The reversal potential is set (default -30 mV, can be swept) because the activation protocol cannot measure it. Only the Activation protocol of the recordings is fitted, and only HCN recordings are accepted.
+
+    Generation rejects a model that does not match the recordings, and recordings of both kinds cannot be mixed.
 
 ## Entities
 
