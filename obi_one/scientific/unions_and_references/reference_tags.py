@@ -72,3 +72,6 @@ class ReferenceTag(StrEnum):
 
     # The neurons a spike stimulus replays spikes from.
     SPIKE_STIMULUS_SOURCE = "spike_stimulus_source"
+
+    # The presynaptic neurons of the synapses a synaptic manipulation acts on.
+    SYNAPTIC_MANIPULATION_SOURCE = "synaptic_manipulation_source"

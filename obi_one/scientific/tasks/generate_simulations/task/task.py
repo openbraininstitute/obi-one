@@ -697,7 +697,7 @@ class GenerateSimulationTask(Task):
         self._sonata_config = self.config.base_sonata_config()
         self._check_the_simulator_runs_every_block()
         self._resolve_circuit(db_client)
-        self.config.validate_circuit(self._circuit)
+        self.config.validate_circuit(self._circuit)  # ty:ignore[invalid-argument-type]
         # Only a circuit from entitycore has an id to compare a recording array's circuit with.
         circuit = getattr(self.config.initialize, "circuit", None)
         if db_client and isinstance(circuit, CircuitFromID):
@@ -709,6 +709,7 @@ class GenerateSimulationTask(Task):
         self._add_sonata_simulation_config_inputs()
         self._add_sonata_simulation_config_reports(db_client)
         self._add_sonata_simulation_config_manipulations()
+        self.config.validate_sonata_config(self._sonata_config, self._circuit)
         self._resolve_neuron_sets_and_write_simulation_node_sets_file()
         self._write_materialized_compartment_sets_file()
         self._update_simulation_number_neurons(db_client)

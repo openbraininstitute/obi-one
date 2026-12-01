@@ -9,6 +9,7 @@ from obi_one.scientific.blocks.neuron_sets.combined import (
     PointCombinedNeuronSet,
     VirtualCombinedNeuronSet,
 )
+from obi_one.scientific.blocks.neuron_sets.specific import AllPopulationNeurons
 from obi_one.scientific.unions_and_references.neuron_sets import (
     ATOMIC_BIOPHYSICAL_NEURON_SETS,
     ATOMIC_BIOPHYSICAL_NEURON_SETS_REFERENCE_UNION,
@@ -66,6 +67,12 @@ CircuitExtractionNeuronSetUnion = _NonVirtualNeuronSetUnion
 NEURONMEModelWithSynapsesNeuronSetUnion = _VirtualNeuronSetUnion
 Brian2SimulationNeuronSetUnion = _PointNeuronSetUnion
 LearningEngineNeuronSetUnion = _PointNeuronSetUnion
+# A NEST simulation replays spikes from its virtual populations, so it also offers virtual sets,
+# and the neurons of every population: the default presynaptic set of a synaptic manipulation.
+NestSimulationNeuronSetUnion = Annotated[
+    _POINT_NEURON_SETS | _VIRTUAL_NEURON_SETS | AllPopulationNeurons,
+    Discriminator("type"),
+]
 NEURONSynapseParameterizationNeuronSetUnion = _AllNeuronSetUnion
 
 
@@ -84,6 +91,19 @@ class CombinedBiophysicalNeuronSetReference(BaseNeuronSetReference):
 
     json_schema_extra_additions: ClassVar[dict] = {
         "allowed_block_types": BlockReference.get_class_names(BiophysicalCombinedNeuronSet)
+    }
+
+
+class AllPopulationNeuronSetReference(BaseNeuronSetReference):
+    """A reference to the neurons of every population, whatever their type."""
+
+    allowed_block_types: ClassVar[Any] = Annotated[
+        AllPopulationNeurons,
+        Discriminator("type"),
+    ]
+
+    json_schema_extra_additions: ClassVar[dict] = {
+        "allowed_block_types": BlockReference.get_class_names(AllPopulationNeurons)
     }
 
 
@@ -141,6 +161,12 @@ POINT_NEURON_SETS_REFERENCE_UNION = (
     ATOMIC_POINT_NEURON_SETS_REFERENCE_UNION | CombinedPointNeuronSetReference
 )
 
+# The references to the sets a NEST simulation offers: see `NestSimulationNeuronSetUnion`.
+NEST_NEURON_SETS_REFERENCE_UNION = (
+    POINT_NEURON_SETS_REFERENCE_UNION
+    | VIRTUAL_NEURON_SETS_REFERENCE_UNION
+    | AllPopulationNeuronSetReference
+)
 
 NON_VIRTUAL_NEURON_SETS_REFERENCE_UNION = (
     BIOPHYSICAL_NEURON_SETS_REFERENCE_UNION
@@ -153,6 +179,7 @@ ALL_NEURON_SETS_REFERENCE_UNION = (
     | VIRTUAL_NEURON_SETS_REFERENCE_UNION
     | POINT_NEURON_SETS_REFERENCE_UNION
     | NON_VIRTUAL_NEURON_SETS_REFERENCE_UNION
+    | AllPopulationNeuronSetReference
 )
 
 
@@ -176,6 +203,8 @@ POINT_NEURON_SETS_REFERENCE_TYPES = BlockReference.get_class_names(
 VIRTUAL_NEURON_SETS_REFERENCE_TYPES = BlockReference.get_class_names(
     VIRTUAL_NEURON_SETS_REFERENCE_UNION
 )
+
+NEST_NEURON_SETS_REFERENCE_TYPES = BlockReference.get_class_names(NEST_NEURON_SETS_REFERENCE_UNION)
 
 NON_VIRTUAL_NEURON_SETS_REFERENCE_TYPES = BlockReference.get_class_names(
     NON_VIRTUAL_NEURON_SETS_REFERENCE_UNION
