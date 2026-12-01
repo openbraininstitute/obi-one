@@ -147,15 +147,12 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
         }
         if unsupported:
             msg = (
-                f"A NEST simulation needs 'nest_point' and 'virtual' node populations only; "
-                f"circuit '{circuit.name}' has {unsupported}."
+                "A NEST simulation needs 'nest_point' and 'virtual' node populations only; "
+                f"the circuit also has {unsupported}."
             )
             raise ConfigValidationError(msg)
         if not any(population_type in NEURON_TYPES for population_type in types.values()):
-            msg = (
-                f"A NEST simulation needs a 'nest_point' population; circuit '{circuit.name}' "
-                "has none."
-            )
+            msg = "A NEST simulation needs a 'nest_point' population; the circuit has none."
             raise ConfigValidationError(msg)
 
     @staticmethod
@@ -297,7 +294,7 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
                     if missing:
                         msg += (
                             f", because it filters on {', '.join(repr(a) for a in missing)}, "
-                            f"which no population of circuit '{circuit.name}' has"
+                            "which no population of the circuit has"
                         )
                     raise ConfigValidationError(msg + ".")
 

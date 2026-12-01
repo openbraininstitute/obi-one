@@ -208,7 +208,8 @@ class TestCircuitValidation:
         config = NestCircuitSimulationSingleConfig.empty_config()
 
         with pytest.raises(
-            ConfigValidationError, match="needs a 'nest_point' population; circuit 'projections'"
+            ConfigValidationError,
+            match=re.escape("needs a 'nest_point' population; the circuit has none."),
         ):
             config.validate_circuit(circuit)
 
@@ -471,7 +472,7 @@ class TestRefusedAtGeneration:
             ConfigValidationError,
             match=re.escape(
                 "Recording 'Voltage': its neuron set 'Excitatory' resolves to no neuron, because "
-                "it filters on 'synapse_class', which no population of circuit 'nest' has."
+                "it filters on 'synapse_class', which no population of the circuit has."
             ),
         ):
             generate(config, tmp_path / "out")
