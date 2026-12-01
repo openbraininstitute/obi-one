@@ -9,9 +9,8 @@ import logging
 from uuid import UUID
 
 from entitysdk import Client
-from entitysdk.models import Activity, Asset, EMCellMesh, TaskActivity, TaskConfig
+from entitysdk.models import Activity, Asset, EMCellMesh, TaskConfig
 from entitysdk.types import (
-    ActivityStatus,
     AssetLabel,
     AssetStatus,
     ContentType,
@@ -23,12 +22,6 @@ from entitysdk.utils.asset import filter_assets
 L = logging.getLogger(__name__)
 
 OBJ_MAX_BYTES = 6 * 1024**3
-
-UNFINISHED_ACTIVITY_STATUSES = {
-    ActivityStatus.created,
-    ActivityStatus.pending,
-    ActivityStatus.running,
-}
 
 
 def obj_assets(mesh: EMCellMesh) -> list[Asset]:
@@ -83,14 +76,6 @@ def set_lifecycle_status(db_client: Client, mesh_id: UUID, status: EntityLifecyc
         attrs_or_entity={"lifecycle_status": status},
     )
     L.info(f"EM cell mesh {mesh_id} is now {status}")
-
-
-def has_unfinished_activity(db_client: Client, config_id: UUID) -> bool:
-    """Whether an activity that uses the task config is still created, pending or running."""
-    activities = db_client.search_entity(
-        entity_type=TaskActivity, query={"used__id": str(config_id)}
-    )
-    return any(activity.status in UNFINISHED_ACTIVITY_STATUSES for activity in activities)
 
 
 def settle_failed_conversion(db_client: Client, mesh_id: UUID) -> None:

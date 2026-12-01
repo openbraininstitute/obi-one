@@ -1,7 +1,6 @@
 from http import HTTPStatus
 from uuid import UUID
 
-import entitysdk
 from entitysdk import models
 from entitysdk.types import AssetStatus, EntityLifecycleStatus
 from fastapi import APIRouter, Depends
@@ -17,13 +16,7 @@ from app.mappings import get_launchable_task_definition
 from app.schemas.task import TaskLaunchInfo, TaskLaunchSubmit
 from app.services import task as task_service
 from app.types import TaskType
-from obi_one.db_sdk.em_cell_mesh import (
-    OBJ_MAX_BYTES,
-    glb_assets,
-    has_unfinished_activity,
-    obj_assets,
-    settle_failed_conversion,
-)
+from obi_one.db_sdk.em_cell_mesh import OBJ_MAX_BYTES, glb_assets, obj_assets
 from obi_one.scientific.tasks.em_cell_mesh_conversion.staging import register_conversion_config
 
 router = APIRouter(
@@ -57,32 +50,14 @@ def _check_convertible(mesh: models.EMCellMesh) -> None:
         raise _refuse(msg, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
 
 
-def _settle_unless_submitted(
-    db_client: entitysdk.Client, mesh_id: UUID, config_id: UUID | None
-) -> bool:
-    """Settles the mesh unless this call's job may be running; returns whether it did.
-
-    The job may be running while the activity that uses this call's config is unfinished; that
-    job, or the failure callback, settles the mesh.
-    """
-    try:
-        if config_id and has_unfinished_activity(db_client, config_id):
-            L.warning(f"The conversion of EM cell mesh {mesh_id} may be running; not settling it")
-            return False
-        settle_failed_conversion(db_client, mesh_id)
-    except Exception:  # ruff: ignore[blind-except]
-        L.exception(f"Could not settle EM cell mesh {mesh_id} after the failed submission")
-        return False
-    return True
-
-
 @router.post(
     "/{entity_id}/convert",
     summary="Convert the OBJ surface mesh of a draft EM cell mesh to GLB.",
     description=(
         "Launches a free task that converts the mesh's OBJ to a Draco GLB, deletes the OBJ and"
         " sets the mesh to active. On failure the OBJ is deleted and the mesh disqualified,"
-        " or set to active if its GLB upload had already finished."
+        " or set to active if its GLB upload had already finished. If the launch itself fails,"
+        " the mesh is left as it is for the caller to delete."
     ),
 )
 def convert_em_cell_mesh_endpoint(
@@ -96,10 +71,8 @@ def convert_em_cell_mesh_endpoint(
     mesh = db_client.get_entity(entity_id=entity_id, entity_type=models.EMCellMesh)
     _check_convertible(mesh)
 
-    config_id = None
     try:
         task_config = register_conversion_config(db_client, mesh)
-        config_id = task_config.id
         task_definition = get_launchable_task_definition(TaskType.em_cell_mesh_conversion)
         resources = task_service.estimate_task_resources(
             json_model=TaskLaunchSubmit(
@@ -121,11 +94,8 @@ def convert_em_cell_mesh_endpoint(
         )
     except Exception as exc:
         L.exception(f"Failed to submit the conversion of EM cell mesh {entity_id}")
-        settled = _settle_unless_submitted(db_client, entity_id, config_id)
         raise ApiError(
             message="Failed to submit the conversion task",
             http_status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             error_code=ApiErrorCode.INTERNAL_ERROR,
-            # The mesh is settled, so no conversion of it runs; otherwise one may.
-            details={"mesh_settled": settled},
         ) from exc

@@ -4,32 +4,10 @@ from uuid import uuid4
 
 import pytest
 from entitysdk import Client
-from entitysdk.models import TaskActivity, TaskConfig
-from entitysdk.types import ActivityStatus, EntityType
+from entitysdk.models import TaskConfig
+from entitysdk.types import EntityType
 
 from obi_one.db_sdk import em_cell_mesh as test_module
-
-
-class TestHasUnfinishedActivity:
-    @pytest.mark.parametrize(
-        ("statuses", "expected"),
-        [
-            ([], False),
-            ([ActivityStatus.done, ActivityStatus.error], False),
-            ([ActivityStatus.error, ActivityStatus.pending], True),
-            ([ActivityStatus.created], True),
-            ([ActivityStatus.running], True),
-        ],
-    )
-    def test_reports_a_created_pending_or_running_activity(self, statuses, expected):
-        config_id = uuid4()
-        db_client = create_autospec(Client, instance=True)
-        db_client.search_entity.return_value = [SimpleNamespace(status=s) for s in statuses]
-
-        assert test_module.has_unfinished_activity(db_client, config_id) is expected
-        db_client.search_entity.assert_called_once_with(
-            entity_type=TaskActivity, query={"used__id": str(config_id)}
-        )
 
 
 def used_config(config_id=None):

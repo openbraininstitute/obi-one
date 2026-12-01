@@ -19,7 +19,7 @@ The mesh stays `draft` while it is converted, and ends in one of these states:
 
 There is no retry. A job that is killed or times out is settled by the failure callback, which finds the mesh among the inputs of the task config the activity used. A mesh that is not `draft` is never changed, by the job or by the failure callback.
 
-If the launch fails before the job reaches the launch system, the endpoint settles the mesh itself and returns a 500 with `details: {"mesh_settled": true}`. If the job may have been submitted (an activity that uses this call's task config is still unfinished, for example because the launch system did not answer), the endpoint returns a 500 with `details: {"mesh_settled": false}` and leaves the mesh to the job and the failure callback.
+If the launch itself fails, the endpoint returns a 500 and leaves the mesh as it is; the caller deletes it (the UI does). If the launch system created the job anyway, the job or the failure callback settles the mesh as usual.
 
 ## Requests that are refused
 
