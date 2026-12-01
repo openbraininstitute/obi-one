@@ -33,7 +33,7 @@ from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.compartment_sets import MaterializedCompartmentSet
 from obi_one.scientific.library.ion_channel_model_circuit import CircuitFromIonChannelModels
 from obi_one.scientific.library.memodel_circuit import MEModelCircuit
-from obi_one.scientific.library.simulation_synapses import (
+from obi_one.scientific.library.simulation_counts import (
     replay_spike_files,
     simulation_synapse_counts,
 )
