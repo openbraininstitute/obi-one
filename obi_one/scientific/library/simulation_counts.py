@@ -4,13 +4,13 @@ See docs/circuit-simulation-resources.md.
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import h5py
 import libsonata
 import numpy as np
 from entitysdk.client import Client
+from pydantic import BaseModel, ConfigDict
 
 from obi_one.db_sdk.circuit import circuit_file_opener
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
@@ -25,8 +25,7 @@ from obi_one.scientific.library.constants import SONATA
 CHUNK = 1_000_000
 
 
-@dataclass
-class ReplayCounts:
+class ReplayCounts(BaseModel):
     """Sources and spikes found in a simulation's replay spike files.
 
     Attributes:
@@ -34,7 +33,9 @@ class ReplayCounts:
         spikes: Total number of spikes in all the files.
     """
 
-    sources: dict[str, int] = field(default_factory=dict)
+    model_config = ConfigDict(frozen=True)
+
+    sources: dict[str, int] = {}
     spikes: int = 0
 
 
@@ -46,12 +47,12 @@ def count_replay(spike_files: Iterable[Path], population_sizes: dict[str, int]) 
         population_sizes: Number of nodes in each population of the circuit.
     """
     masks: dict[str, np.ndarray] = {}
-    counts = ReplayCounts()
+    spikes = 0
     for path in spike_files:
         with h5py.File(path, "r") as f:
             for population, group in f.get("spikes", {}).items():
                 node_ids = group["node_ids"]
-                counts.spikes += node_ids.shape[0]
+                spikes += node_ids.shape[0]
                 size = population_sizes.get(population)
                 if size is None:
                     continue
@@ -59,8 +60,10 @@ def count_replay(spike_files: Iterable[Path], population_sizes: dict[str, int]) 
                 for start in range(0, node_ids.shape[0], CHUNK):
                     ids = node_ids[start : start + CHUNK].astype(np.int64)
                     mask[ids[(ids >= 0) & (ids < size)]] = True
-    counts.sources = {population: int(mask.sum()) for population, mask in masks.items()}
-    return counts
+    return ReplayCounts(
+        sources={population: int(mask.sum()) for population, mask in masks.items()},
+        spikes=spikes,
+    )
 
 
 def replayed_synapses(

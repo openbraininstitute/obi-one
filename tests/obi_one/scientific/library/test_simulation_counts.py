@@ -3,6 +3,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from obi_one.scientific.library import simulation_counts as module
 from obi_one.scientific.library.simulation_counts import (
@@ -59,6 +60,12 @@ class TestCountReplay:
 
     def test_no_spike_file_replays_nothing(self):
         assert count_replay([], SIZES) == ReplayCounts()
+
+    def test_the_counts_cannot_be_replaced(self):
+        counts = count_replay([], SIZES)
+
+        with pytest.raises(ValidationError, match="frozen"):
+            counts.spikes = 1
 
 
 class TestReplayedSynapses:
