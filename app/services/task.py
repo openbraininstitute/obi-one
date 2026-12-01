@@ -65,13 +65,8 @@ def submit_task_job(
     project_context: entitysdk.ProjectContext,
     callback_url: str,
     callbacks: list[CallBack],
-    extra_used: list[models.Entity] | None = None,
 ) -> TaskLaunchInfo:
-    """Creates an activity and submits a task as a job on the launch-system.
-
-    ``extra_used`` entities are recorded as used by the activity next to the config, so the
-    activity can be found from them.
-    """
+    """Creates an activity and submits a task as a job on the launch-system."""
     # TODO: Remove once simulations are migrated to generic configs
     if isinstance(task_definition, TaskDefinitionLegacy):
         config_type = task_definition.config_type
@@ -89,7 +84,7 @@ def submit_task_job(
         activity_type = models.TaskActivity
         activity_id = db_sdk.create_generic_activity(
             client=db_client,
-            used=[config, *(extra_used or [])],
+            used=[config],
             activity_status=ActivityStatus.pending,
             activity_type=task_definition.activity_type,
         ).id

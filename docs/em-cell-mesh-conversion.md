@@ -17,24 +17,21 @@ The mesh stays `draft` while it is converted, and ends in one of these states:
 | Failed after the GLB upload finished | the GLB only; the OBJ is deleted | `active` |
 | Failed before that | none; the OBJ is deleted | `disqualified` |
 
-There is no retry. A job that is killed or times out is settled by the failure callback, which finds the mesh through the activity's `used` entities, unless another conversion of the mesh is still unfinished. A mesh that is not `draft` is never changed, by the job or by the failure callback.
+There is no retry. A job that is killed or times out is settled by the failure callback, which finds the mesh among the inputs of the task config the activity used. A mesh that is not `draft` is never changed, by the job or by the failure callback.
 
-The activity that uses the mesh keeps entitycore from deleting it, so a `disqualified` mesh stays in the project.
-
-If the launch fails before the job reaches the launch system, the endpoint settles the mesh itself and returns a 500 with `details: {"mesh_settled": true}`. If the job may have been submitted (the launch system did not answer, for example), the endpoint returns a 500 with `details: {"mesh_settled": false}` and leaves the mesh to the job and the failure callback.
+If the launch fails before the job reaches the launch system, the endpoint settles the mesh itself and returns a 500 with `details: {"mesh_settled": true}`. If the job may have been submitted (an activity that uses this call's task config is still unfinished, for example because the launch system did not answer), the endpoint returns a 500 with `details: {"mesh_settled": false}` and leaves the mesh to the job and the failure callback.
 
 ## Requests that are refused
 
 The endpoint returns a 409 when the mesh:
 
 - is not `draft`,
-- already has a GLB surface mesh,
-- does not have exactly one fully uploaded OBJ surface mesh, or
-- has a conversion that is created, pending or running.
+- already has a GLB surface mesh, or
+- does not have exactly one fully uploaded OBJ surface mesh.
 
 It returns a 413 when the OBJ is larger than 6 GiB, the uploader's limit. The job's memory is checked later, from the vertex and face counts.
 
-Two calls at the same time can still both launch a job. Only the job whose activity was created first converts; the other ends without changing the mesh.
+The endpoint doesn't look for a conversion that is already running, so a second call for the same mesh launches a second job. Whichever job finishes second finds the mesh no longer `draft` and leaves it, but if the second job fails first, its cleanup disqualifies the mesh while the first one is still converting. The UI calls the endpoint once per new mesh.
 
 ## OBJ requirements
 

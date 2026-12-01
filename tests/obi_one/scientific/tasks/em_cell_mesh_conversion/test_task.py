@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock, create_autospec
 from uuid import uuid4
@@ -7,7 +6,6 @@ import pytest
 from entitysdk import Client
 from entitysdk.models import EMCellMesh
 from entitysdk.types import (
-    ActivityStatus,
     AssetLabel,
     AssetStatus,
     ContentType,
@@ -49,7 +47,6 @@ def mesh(obj_asset):
 def db_client(mesh, tmp_path):
     client = create_autospec(Client, instance=True)
     client.get_entity.return_value = mesh
-    client.search_entity.return_value = []
     obj_path = tmp_path / "downloaded.obj"
     obj_path.write_text("v 0 0 0\n", encoding="utf-8")
     client.download_file.return_value = obj_path
@@ -106,27 +103,6 @@ class TestExecute:
         db_client.upload_file.assert_not_called()
         db_client.delete_asset.assert_called_once()
         assert lifecycle_updates(db_client) == [EntityLifecycleStatus.active]
-
-    def test_leaves_the_mesh_to_an_earlier_conversion(self, monkeypatch, task, mesh, db_client):
-        own_id = uuid4()
-        db_client.search_entity.return_value = [
-            SimpleNamespace(
-                id=activity_id,
-                status=ActivityStatus.running,
-                creation_date=datetime(2026, 11, 26, 12, minute, tzinfo=UTC),
-            )
-            for activity_id, minute in [(uuid4(), 1), (own_id, 2)]
-        ]
-        convert = Mock()
-        monkeypatch.setattr(test_module, "convert_obj_to_glb", convert)
-
-        task.execute(db_client=db_client, execution_activity_id=str(own_id))
-
-        assert db_client.search_entity.call_args.kwargs["query"]["used__id"] == str(mesh.id)
-        db_client.get_entity.assert_not_called()
-        convert.assert_not_called()
-        db_client.delete_asset.assert_not_called()
-        db_client.update_entity.assert_not_called()
 
     def test_deletes_the_obj_and_disqualifies_on_failure(
         self, monkeypatch, task, obj_asset, db_client

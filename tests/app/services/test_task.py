@@ -1225,38 +1225,6 @@ def test_em_cell_mesh_conversion_settles_its_meshes_when_the_job_fails():
     assert on_failure is em_cell_mesh.settle_meshes_of_failed_job
 
 
-def test_submit_task_job_records_extra_used_entities(project_context):
-    config = SimpleNamespace(id=uuid4())
-    mesh = SimpleNamespace(id=uuid4())
-    db_client = Mock()
-    db_client.get_entity.return_value = config
-    ls_client = Mock()
-    ls_client.post.return_value = Mock(
-        is_success=True, json=Mock(return_value={"id": str(uuid4())})
-    )
-
-    with (
-        patch.object(
-            test_module.db_sdk,
-            "create_generic_activity",
-            return_value=SimpleNamespace(id=uuid4()),
-        ) as create_activity,
-        patch.object(test_module.db_sdk, "update_activity_executor"),
-    ):
-        test_module.submit_task_job(
-            db_client=db_client,
-            ls_client=ls_client,
-            config_id=config.id,
-            task_definition=get_launchable_task_definition(TaskType.em_cell_mesh_conversion),
-            project_context=project_context,
-            callback_url="http://my-callback-url",
-            callbacks=[],
-            extra_used=[mesh],
-        )
-
-    assert create_activity.call_args.kwargs["used"] == [config, mesh]
-
-
 @pytest.mark.parametrize(
     "error", [httpx.ConnectError("refused"), httpx.ConnectTimeout("timed out")]
 )

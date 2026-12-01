@@ -12,7 +12,6 @@ from entitysdk.types import (
     AssetStatus,
     ContentType,
     EntityLifecycleStatus,
-    TaskActivityType,
     TaskConfigType,
 )
 
@@ -23,7 +22,6 @@ from app.types import MachinePlacementType, TaskType
 
 TARGET_MODULE = "app.endpoints.em_cell_mesh_conversion"
 DB_SDK_MODULE = "obi_one.db_sdk.db_sdk"
-EM_CELL_MESH_MODULE = "obi_one.db_sdk.em_cell_mesh"
 
 
 def make_asset(content_type, status=AssetStatus.created, size=123):
@@ -78,7 +76,9 @@ def register_config(task_config):
         yield patched
 
 
-def test_convert_launches_a_free_task_used_by_the_mesh(api, mesh, task_config, register_config):
+def test_convert_launches_a_free_task_with_the_mesh_as_input(
+    api, mesh, task_config, register_config
+):
     launch_info = TaskLaunchInfo(
         task_type=TaskType.em_cell_mesh_conversion,
         config_id=task_config.id,
@@ -98,7 +98,6 @@ def test_convert_launches_a_free_task_used_by_the_mesh(api, mesh, task_config, r
     submit_kwargs = submit.call_args.kwargs
     assert submit_kwargs["config_id"] == task_config.id
     assert submit_kwargs["callbacks"] == []
-    assert submit_kwargs["extra_used"] == [mesh]
     resources = submit_kwargs["task_definition"].resources
     assert resources.compute_cell == "cell_a"
     assert resources.placement_type == MachinePlacementType.fargate
@@ -151,19 +150,6 @@ def test_convert_refuses_an_obj_over_6_gib(api, mesh, register_config, size, sta
     assert register_config.called is (status == HTTPStatus.OK)
 
 
-def test_convert_refuses_a_second_conversion(api, mesh, db_client, register_config):
-    db_client.search_entity.return_value = [SimpleNamespace(status=ActivityStatus.running)]
-
-    response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")
-
-    assert response.status_code == HTTPStatus.CONFLICT
-    assert db_client.search_entity.call_args.kwargs["query"] == {
-        "used__id": str(mesh.id),
-        "task_activity_type": TaskActivityType.em_cell_mesh_conversion__execution,
-    }
-    register_config.assert_not_called()
-
-
 @pytest.mark.usefixtures("register_config")
 def test_convert_settles_the_mesh_when_the_launch_fails(api, mesh):
     with (
@@ -171,7 +157,7 @@ def test_convert_settles_the_mesh_when_the_launch_fails(api, mesh):
             f"{TARGET_MODULE}.task_service.submit_task_job",
             side_effect=RuntimeError("launch-system down"),
         ),
-        patch(f"{EM_CELL_MESH_MODULE}.settle_failed_conversion") as settle,
+        patch(f"{TARGET_MODULE}.settle_failed_conversion") as settle,
     ):
         response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")
 
@@ -182,34 +168,37 @@ def test_convert_settles_the_mesh_when_the_launch_fails(api, mesh):
 
 
 @pytest.mark.usefixtures("register_config")
-def test_convert_leaves_the_mesh_to_a_job_that_may_be_running(api, mesh, db_client):
-    db_client.search_entity.side_effect = [[], [SimpleNamespace(status=ActivityStatus.pending)]]
+def test_convert_leaves_the_mesh_to_a_job_that_may_be_running(api, mesh, db_client, task_config):
+    db_client.search_entity.return_value = [SimpleNamespace(status=ActivityStatus.pending)]
     with (
         patch(
             f"{TARGET_MODULE}.task_service.submit_task_job",
             side_effect=httpx.ReadTimeout("no response from the launch-system"),
         ),
-        patch(f"{EM_CELL_MESH_MODULE}.settle_failed_conversion") as settle,
+        patch(f"{TARGET_MODULE}.settle_failed_conversion") as settle,
     ):
         response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")
 
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
     assert response.json()["details"] == {"mesh_settled": False}
     settle.assert_not_called()
+    assert db_client.search_entity.call_args.kwargs["query"] == {"used__id": str(task_config.id)}
 
 
-def test_convert_settles_the_mesh_when_the_config_cannot_be_registered(api, mesh):
+def test_convert_settles_the_mesh_when_the_config_cannot_be_registered(api, mesh, db_client):
     with (
         patch(
             f"{DB_SDK_MODULE}.register_task_config_with_asset",
             side_effect=RuntimeError("entitycore down"),
         ),
-        patch(f"{EM_CELL_MESH_MODULE}.settle_failed_conversion") as settle,
+        patch(f"{TARGET_MODULE}.settle_failed_conversion") as settle,
     ):
         response = api.post(f"/declared/em-cell-mesh/{mesh.id}/convert")
 
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert response.json()["details"] == {"mesh_settled": True}
     assert settle.call_args.args[1] == mesh.id
+    db_client.search_entity.assert_not_called()
 
 
 @pytest.mark.usefixtures("register_config")
@@ -220,7 +209,7 @@ def test_convert_reports_the_launch_failure_even_if_settling_fails(api, mesh):
             side_effect=RuntimeError("launch-system down"),
         ),
         patch(
-            f"{EM_CELL_MESH_MODULE}.settle_failed_conversion",
+            f"{TARGET_MODULE}.settle_failed_conversion",
             side_effect=RuntimeError("entitycore down"),
         ),
     ):

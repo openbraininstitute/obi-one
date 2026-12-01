@@ -20,9 +20,9 @@ from app.types import TaskType
 from obi_one.db_sdk.em_cell_mesh import (
     OBJ_MAX_BYTES,
     glb_assets,
-    has_unfinished_conversion,
+    has_unfinished_activity,
     obj_assets,
-    settle_unless_converting,
+    settle_failed_conversion,
 )
 from obi_one.scientific.tasks.em_cell_mesh_conversion.staging import register_conversion_config
 
@@ -41,7 +41,7 @@ def _refuse(message: str, status: HTTPStatus = HTTPStatus.CONFLICT) -> ApiError:
     )
 
 
-def _check_convertible(db_client: entitysdk.Client, mesh: models.EMCellMesh) -> None:
+def _check_convertible(mesh: models.EMCellMesh) -> None:
     if mesh.lifecycle_status != EntityLifecycleStatus.draft:
         msg = f"Only a draft mesh is converted; this one is {mesh.lifecycle_status}."
         raise _refuse(msg)
@@ -55,18 +55,25 @@ def _check_convertible(db_client: entitysdk.Client, mesh: models.EMCellMesh) -> 
     if objs[0].size > OBJ_MAX_BYTES:
         msg = f"The OBJ is larger than {OBJ_MAX_BYTES // 1024**3} GiB."
         raise _refuse(msg, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-    if has_unfinished_conversion(db_client, mesh.id):
-        msg = "A conversion of this mesh is already pending or running."
-        raise _refuse(msg)
 
 
-def _settle_unless_submitted(db_client: entitysdk.Client, mesh_id: UUID) -> bool:
-    """Settles the mesh only when no conversion job of it can be running; returns whether it did."""
+def _settle_unless_submitted(
+    db_client: entitysdk.Client, mesh_id: UUID, config_id: UUID | None
+) -> bool:
+    """Settles the mesh unless this call's job may be running; returns whether it did.
+
+    The job may be running while the activity that uses this call's config is unfinished; that
+    job, or the failure callback, settles the mesh.
+    """
     try:
-        return settle_unless_converting(db_client, mesh_id)
+        if config_id and has_unfinished_activity(db_client, config_id):
+            L.warning(f"The conversion of EM cell mesh {mesh_id} may be running; not settling it")
+            return False
+        settle_failed_conversion(db_client, mesh_id)
     except Exception:  # ruff: ignore[blind-except]
         L.exception(f"Could not settle EM cell mesh {mesh_id} after the failed submission")
         return False
+    return True
 
 
 @router.post(
@@ -76,7 +83,6 @@ def _settle_unless_submitted(db_client: entitysdk.Client, mesh_id: UUID) -> bool
         "Launches a free task that converts the mesh's OBJ to a Draco GLB, deletes the OBJ and"
         " sets the mesh to active. On failure the OBJ is deleted and the mesh disqualified,"
         " or set to active if its GLB upload had already finished."
-        " Two calls at the same time can both launch a job; only the earlier one converts."
     ),
 )
 def convert_em_cell_mesh_endpoint(
@@ -88,10 +94,12 @@ def convert_em_cell_mesh_endpoint(
     _user_context: UserContextWithProjectIdDep,
 ) -> TaskLaunchInfo:
     mesh = db_client.get_entity(entity_id=entity_id, entity_type=models.EMCellMesh)
-    _check_convertible(db_client, mesh)
+    _check_convertible(mesh)
 
+    config_id = None
     try:
         task_config = register_conversion_config(db_client, mesh)
+        config_id = task_config.id
         task_definition = get_launchable_task_definition(TaskType.em_cell_mesh_conversion)
         resources = task_service.estimate_task_resources(
             json_model=TaskLaunchSubmit(
@@ -110,11 +118,10 @@ def convert_em_cell_mesh_endpoint(
             project_context=db_client.project_context,  # ty:ignore[invalid-argument-type]
             task_definition=task_definition,
             callbacks=[],
-            extra_used=[mesh],
         )
     except Exception as exc:
         L.exception(f"Failed to submit the conversion of EM cell mesh {entity_id}")
-        settled = _settle_unless_submitted(db_client, entity_id)
+        settled = _settle_unless_submitted(db_client, entity_id, config_id)
         raise ApiError(
             message="Failed to submit the conversion task",
             http_status_code=HTTPStatus.INTERNAL_SERVER_ERROR,

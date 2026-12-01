@@ -6,11 +6,10 @@ is never kept. A mesh that is not ``draft`` is never changed.
 """
 
 import logging
-from datetime import datetime
 from uuid import UUID
 
 from entitysdk import Client
-from entitysdk.models import Activity, Asset, EMCellMesh, TaskActivity
+from entitysdk.models import Activity, Asset, EMCellMesh, TaskActivity, TaskConfig
 from entitysdk.types import (
     ActivityStatus,
     AssetLabel,
@@ -18,7 +17,6 @@ from entitysdk.types import (
     ContentType,
     EntityLifecycleStatus,
     EntityType,
-    TaskActivityType,
 )
 from entitysdk.utils.asset import filter_assets
 
@@ -87,36 +85,12 @@ def set_lifecycle_status(db_client: Client, mesh_id: UUID, status: EntityLifecyc
     L.info(f"EM cell mesh {mesh_id} is now {status}")
 
 
-def _unfinished_conversions(db_client: Client, mesh_id: UUID) -> list[TaskActivity]:
-    conversions = db_client.search_entity(
-        entity_type=TaskActivity,
-        query={
-            "used__id": str(mesh_id),
-            "task_activity_type": TaskActivityType.em_cell_mesh_conversion__execution,
-        },
+def has_unfinished_activity(db_client: Client, config_id: UUID) -> bool:
+    """Whether an activity that uses the task config is still created, pending or running."""
+    activities = db_client.search_entity(
+        entity_type=TaskActivity, query={"used__id": str(config_id)}
     )
-    return [activity for activity in conversions if activity.status in UNFINISHED_ACTIVITY_STATUSES]
-
-
-def has_unfinished_conversion(db_client: Client, mesh_id: UUID) -> bool:
-    """Whether a conversion activity that uses the mesh is still created, pending or running."""
-    return bool(_unfinished_conversions(db_client, mesh_id))
-
-
-def _creation_order(activity: TaskActivity) -> tuple[datetime, str]:
-    return activity.creation_date, str(activity.id)
-
-
-def has_earlier_unfinished_conversion(db_client: Client, mesh_id: UUID, activity_id: UUID) -> bool:
-    """Whether a conversion of the mesh created before ``activity_id`` is still unfinished.
-
-    Of two jobs launched for the same mesh, only the one with the earliest activity converts.
-    """
-    unfinished = _unfinished_conversions(db_client, mesh_id)
-    own = next((activity for activity in unfinished if activity.id == activity_id), None)
-    if own is None:
-        return False
-    return any(_creation_order(activity) < _creation_order(own) for activity in unfinished)
+    return any(activity.status in UNFINISHED_ACTIVITY_STATUSES for activity in activities)
 
 
 def settle_failed_conversion(db_client: Client, mesh_id: UUID) -> None:
@@ -139,25 +113,17 @@ def settle_failed_conversion(db_client: Client, mesh_id: UUID) -> None:
         set_lifecycle_status(db_client, mesh_id, status)
 
 
-def settle_unless_converting(db_client: Client, mesh_id: UUID) -> bool:
-    """Settles the failed mesh unless a conversion of it is unfinished; returns whether it did.
-
-    An unfinished conversion's job may be running; that job, or its failure callback, settles
-    the mesh.
-    """
-    if has_unfinished_conversion(db_client, mesh_id):
-        L.warning(f"EM cell mesh {mesh_id} has an unfinished conversion; not settling it")
-        return False
-    settle_failed_conversion(db_client, mesh_id)
-    return True
-
-
 def settle_meshes_of_failed_job(*, db_client: Client, activity: Activity) -> None:
-    """Settles the meshes a conversion job used when the job died without settling them.
+    """Settles the meshes of a conversion job that died without settling them.
 
-    The job settles the mesh itself on errors it can catch; this covers a killed container, a
-    timeout and a job that never started.
+    The meshes are the inputs of the task config the activity used. The job settles the mesh
+    itself on errors it can catch; this covers a killed container, a timeout and a job that
+    never started.
     """
-    for entity in activity.used or []:
-        if entity.type == EntityType.em_cell_mesh:
-            settle_unless_converting(db_client, entity.id)
+    for used in activity.used or []:
+        if used.type != EntityType.task_config:
+            continue
+        config = db_client.get_entity(entity_id=used.id, entity_type=TaskConfig)
+        for entity in config.inputs or []:
+            if entity.type == EntityType.em_cell_mesh:
+                settle_failed_conversion(db_client, entity.id)
