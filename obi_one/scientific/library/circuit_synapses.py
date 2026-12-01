@@ -5,6 +5,7 @@ See docs/circuit-simulation-resources.md.
 
 import io
 import logging
+from collections import Counter
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
@@ -200,13 +201,11 @@ class CircuitSynapses(BaseModel):
             node_ids: The cells, by population. Ids outside a population, repeated, or of a
                 population that is not biophysical are ignored.
         """
-        counts: dict[str, float] = {}
+        counts: Counter[str] = Counter()
         for population, ids in node_ids.items():
-            if population not in self.population_sizes:
-                continue
-            for source, n in self._population_count_by_source(population, ids).items():
-                counts[source] = counts.get(source, 0.0) + n
-        return counts
+            if population in self.population_sizes:
+                counts.update(self._population_count_by_source(population, ids))
+        return dict(counts)
 
     def count(self, node_ids: dict[str, list[int]]) -> int:
         """Return the number of synapses onto the given cells."""
@@ -214,17 +213,23 @@ class CircuitSynapses(BaseModel):
 
     def _population_count_by_source(
         self, population: str, ids: list[int] | np.ndarray
-    ) -> dict[str, float]:
+    ) -> Counter[str]:
         size = self.population_sizes[population]
         ids = np.unique(np.asarray(ids, dtype=np.int64))
         ids = ids[(ids >= 0) & (ids < size)]
-        counts = {
-            source: float(c[ids].sum(dtype=np.int64))
-            for source, c in self.exact.get(population, {}).items()
-        }
+        counts: Counter[str] = Counter(
+            {
+                source: float(c[ids].sum(dtype=np.int64))
+                for source, c in self.exact.get(population, {}).items()
+            }
+        )
         # Populations counted in total have no per-cell counts: the node set gets its worst-case
         # share of their total, so that the memory of the simulation is not underestimated.
         worst_case_fraction_of_total = worst_case_share(len(ids), size)
-        for source, synapses in self.estimated.get(population, {}).items():
-            counts[source] = counts.get(source, 0.0) + synapses * worst_case_fraction_of_total
+        counts.update(
+            {
+                source: synapses * worst_case_fraction_of_total
+                for source, synapses in self.estimated.get(population, {}).items()
+            }
+        )
         return counts

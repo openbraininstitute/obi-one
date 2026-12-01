@@ -10,38 +10,27 @@ import h5py
 import libsonata
 import numpy as np
 from entitysdk.client import Client
-from pydantic import BaseModel, ConfigDict
 
 from obi_one.db_sdk.circuit import circuit_file_opener
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
 from obi_one.scientific.library.circuit import Circuit
-from obi_one.scientific.library.circuit_staging import SONATA_CIRCUIT_ASSET_SELECTION
 from obi_one.scientific.library.circuit_synapses import CircuitSynapses, worst_case_share
 from obi_one.scientific.library.constants import SONATA
 
-CHUNK = 1_000_000
+SPIKE_IDS_PER_READ = 1_000_000
 
 
-class ReplayCounts(BaseModel):
-    """Sources and spikes found in a simulation's replay spike files.
-
-    Attributes:
-        sources: Number of distinct spiking nodes, by population.
-        spikes: Total number of spikes in all the files.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    sources: dict[str, int] = {}
-    spikes: int = 0
-
-
-def count_replay(spike_files: Iterable[Path], population_sizes: dict[str, int]) -> ReplayCounts:
+def count_replay(
+    spike_files: Iterable[Path], population_sizes: dict[str, int]
+) -> tuple[dict[str, int], int]:
     """Count the spiking nodes and the spikes in SONATA spike files, reading them in chunks.
 
     Args:
         spike_files: Spike files of the replay inputs.
         population_sizes: Number of nodes in each population of the circuit.
+
+    Returns:
+        The number of distinct spiking nodes by population, and the spikes of all the files.
     """
     masks: dict[str, np.ndarray] = {}
     spikes = 0
@@ -54,13 +43,10 @@ def count_replay(spike_files: Iterable[Path], population_sizes: dict[str, int]) 
                 if size is None:
                     continue
                 mask = masks.setdefault(population, np.zeros(size, dtype=bool))
-                for start in range(0, node_ids.shape[0], CHUNK):
-                    ids = node_ids[start : start + CHUNK].astype(np.int64)
+                for start in range(0, node_ids.shape[0], SPIKE_IDS_PER_READ):
+                    ids = node_ids[start : start + SPIKE_IDS_PER_READ].astype(np.int64)
                     mask[ids[(ids >= 0) & (ids < size)]] = True
-    return ReplayCounts(
-        sources={population: int(mask.sum()) for population, mask in masks.items()},
-        spikes=spikes,
-    )
+    return {population: int(mask.sum()) for population, mask in masks.items()}, spikes
 
 
 def replayed_synapses(
@@ -98,12 +84,8 @@ def _circuit_synapses(
         return CircuitSynapses.load(synapses_file)
     open_edges_file = None
     if not staged.has_staged_edges:
-        entity = circuit.entity(db_client)
         open_edges_file = circuit_file_opener(
-            db_client,
-            entity_id=entity.id,
-            asset=db_client.select_assets(entity, SONATA_CIRCUIT_ASSET_SELECTION).one(),
-            dest_dir=Path(staged.path).parent.resolve(),
+            db_client, circuit.entity(db_client), dest_dir=Path(staged.path).parent.resolve()
         )
     synapses = CircuitSynapses.from_circuit_config(config, open_edges_file)
     if synapses_file is not None:
@@ -117,7 +99,7 @@ def count_simulation(
     staged: Circuit,
     node_ids: dict[str, list[int]],
     spike_files: list[Path],
-    synapses_file: Path | None = None,
+    synapses_file: Path | None,
 ) -> tuple[int, int, int]:
     """Count the synapses onto the simulated cells, those with a replayed source, and the spikes.
 
@@ -128,7 +110,8 @@ def count_simulation(
         node_ids: The simulated cells, by population.
         spike_files: The spike files of the simulation's replay inputs.
         synapses_file: Where the synapses per cell of the circuit are kept for the next
-            simulations of the campaign: loaded if it exists, written otherwise.
+            simulations of the campaign: loaded if it exists, written otherwise. None to read
+            them without keeping them.
 
     Returns:
         ``number_synapses``, ``number_synapses_in_replay`` and ``number_spikes_in_replay``.
@@ -136,12 +119,9 @@ def count_simulation(
     config = libsonata.CircuitConfig.from_file(staged.path)
     synapses = _circuit_synapses(db_client, circuit, staged, config, synapses_file)
     by_source = synapses.count_by_source(node_ids)
+    number_synapses = round(sum(by_source.values()))
     if not spike_files:
-        return round(sum(by_source.values())), 0, 0
+        return number_synapses, 0, 0
     sizes = {pop: config.node_population(pop).size for pop in config.node_populations}
-    replay = count_replay(spike_files, sizes)
-    return (
-        round(sum(by_source.values())),
-        replayed_synapses(by_source, replay.sources, sizes),
-        replay.spikes,
-    )
+    replayed_sources, spikes = count_replay(spike_files, sizes)
+    return number_synapses, replayed_synapses(by_source, replayed_sources, sizes), spikes

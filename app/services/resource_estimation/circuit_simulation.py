@@ -84,7 +84,7 @@ def simulation_nodes(
 ) -> int:
     """Return the number of nodes the simulation needs."""
     cells = config.number_neurons
-    # 0: not counted (generated before the counts existed).
+    # 0: not counted (simulations from before the counts, or not countable).
     synapses = config.number_synapses
     if not synapses:
         return nodes_per_cell(model.uncounted_gb_per_cell, cells, instance)
