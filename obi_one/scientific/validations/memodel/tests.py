@@ -23,10 +23,13 @@ from bluecellulab.validation.protocol import Protocol, StepProtocol
 from obi_one.scientific.validations.memodel.config import SimulatorConfig
 from obi_one.scientific.validations.memodel.descriptions import (
     DescribedValidationTest,
+    ValidationDescription,
     describe_protocol,
     format_current,
+    format_duration,
     format_rheobase_percentage,
-    holding_note,
+    holding_parameter,
+    step_type,
 )
 from obi_one.scientific.validations.memodel.names import ValidationName
 
@@ -45,6 +48,17 @@ CURVE_DURATION_MS = 500.0
 CURVE_POST_DELAY_MS = 100.0
 CURVE_NB_BINS = 5
 FI_MAX_RHEOBASE_FACTOR = 3.0
+
+
+def curve_timing_parameters() -> list[tuple[str, str]]:
+    """Describe the timing of each IV/FI curve step."""
+    total = CURVE_STIM_START_MS + CURVE_DURATION_MS + CURVE_POST_DELAY_MS
+    return [
+        ("Delay", format_duration(CURVE_STIM_START_MS)),
+        ("Duration", format_duration(CURVE_DURATION_MS)),
+        ("Post-delay", format_duration(CURVE_POST_DELAY_MS)),
+        ("Total duration per step", format_duration(total)),
+    ]
 
 
 def _optional_finite_current(name: str, value: float | None) -> float | None:
@@ -100,15 +114,29 @@ class HyperpolarizationTest(DescribedValidationTest, ValidationTest):
         return ValidationName.HYPERPOLARIZATION
 
     @override
-    def describe(self, holding_current: float) -> str:
+    def describe(self, holding_current: float) -> ValidationDescription:
         """Describe the protocol and pass condition."""
         amplitude = format_rheobase_percentage(HYPERPOLARIZATION_THRESHOLD_PERCENTAGE)
+        delay = IVTimings.PRE_DELAY.value
+        duration = IVTimings.DURATION.value
+        post_delay = IVTimings.POST_DELAY.value
+        # The steady state is taken at the end of the IDRest window, not of the IV step.
         measured_until = IDRestTimings.PRE_DELAY.value + IDRestTimings.DURATION.value
-        return (
-            f"Injects a step of {amplitude} into the soma, {holding_note(holding_current)}, "
-            f"for {IVTimings.DURATION.value:g} ms, after {IVTimings.PRE_DELAY.value:g} ms. "
-            f"Passes if the steady-state voltage at {measured_until:g} ms is below the "
-            "resting potential before the step."
+        return ValidationDescription(
+            summary=f"Runs the model with a step of {amplitude} in the soma",
+            parameters=[
+                ("Type", step_type(HYPERPOLARIZATION_THRESHOLD_PERCENTAGE)),
+                holding_parameter(holding_current),
+                ("Amplitude", amplitude),
+                ("Delay", format_duration(delay)),
+                ("Duration", format_duration(duration)),
+                ("Post-delay", format_duration(post_delay)),
+                ("Total duration", format_duration(delay + duration + post_delay)),
+            ],
+            condition=(
+                f"Passes if the steady-state voltage at {measured_until:g} ms is below the "
+                "resting potential before the step"
+            ),
         )
 
     def run(self, template_params: Any, rheobase: float, out_dir: Path) -> TestResult:
@@ -185,13 +213,15 @@ class RinTest(DescribedValidationTest, ValidationTest):
         return ValidationName.INPUT_RESISTANCE
 
     @override
-    def describe(self, holding_current: float) -> str:
+    def describe(self, holding_current: float) -> ValidationDescription:
         """Describe where Rin comes from and the pass condition."""
         _ = holding_current  # No current is injected for this test.
-        return (
-            "Uses the input resistance of the model, taken from its calibration or "
-            "measured during setup. No extra simulation is run. Passes if it is below "
-            f"{_MAX_INPUT_RESISTANCE_MOHM} MOhm."
+        return ValidationDescription(
+            summary=(
+                "Uses the input resistance of the model, taken from its calibration or "
+                "measured during setup. No extra simulation is run"
+            ),
+            condition=f"Passes if it is below {_MAX_INPUT_RESISTANCE_MOHM} MOhm",
         )
 
     @override
@@ -232,12 +262,16 @@ class ThumbnailTest(DescribedValidationTest, ValidationTest):
         return ValidationName.THUMBNAIL
 
     @override
-    def describe(self, holding_current: float) -> str:
+    def describe(self, holding_current: float) -> ValidationDescription:
         """Describe the protocol shown in the preview."""
-        protocol = describe_protocol(
-            self.protocol or StepProtocol(), holding_current, mark_measured=False
-        )
-        return f"{protocol} Shows the soma voltage as the model's preview. Always passes."
+        protocol = self.protocol or StepProtocol()
+        description = describe_protocol(protocol, holding_current, mark_measured=False)
+        if description is None:
+            description = ValidationDescription(
+                summary=f"Runs the model with a {type(protocol).__name__}"
+            )
+        description.condition = "Always passes: the soma voltage is the model's preview"
+        return description
 
     def run(self, template_params: Any, rheobase: float, out_dir: Path) -> TestResult:
         out_dir = Path(out_dir)
@@ -275,17 +309,20 @@ class AISSpikingTest(DescribedValidationTest, ValidationTest):
         return ValidationName.AIS_SPIKING
 
     @override
-    def describe(self, holding_current: float) -> str:
+    def describe(self, holding_current: float) -> ValidationDescription:
         """Describe the protocol and pass condition."""
-        protocol = describe_protocol(
+        description = describe_protocol(
             StepProtocol(threshold_percentage=AIS_THRESHOLD_PERCENTAGE), holding_current
         )
-        return (
-            f"{protocol} Records at axon[0] and soma[0]. Passes if the first axon spike "
-            "is not later than the first soma spike (eFEL peak_time, "
-            f"Threshold={SPIKE_THRESHOLD_MV:g} mV). Models without an axon pass without "
-            "being simulated."
+        if description is None:  # pragma: no cover - a StepProtocol is always described
+            raise AssertionError
+        description.parameters.append(("Recordings", "axon[0] and soma[0]"))
+        description.condition = (
+            "Passes if the first axon spike is not later than the first soma spike (eFEL "
+            f"peak_time, Threshold={SPIKE_THRESHOLD_MV:g} mV). Models without an axon pass "
+            "without being simulated"
         )
+        return description
 
     def run(self, template_params: Any, rheobase: float, out_dir: Path) -> TestResult:
         out_dir = Path(out_dir)
@@ -442,30 +479,39 @@ class BPAPTest(DescribedValidationTest, ValidationTest):
         return ValidationName.BACK_PROPAGATING_AP
 
     @override
-    def describe(self, holding_current: float) -> str:
+    def describe(self, holding_current: float) -> ValidationDescription:
         """Describe the pulse, the recordings and the pass condition."""
         amplitude = (
             format_current(self.amplitude)
             if self.amplitude is not None
             else f"{self.amplitude_factor:g} times the rheobase"
         )
-        # The cell's holding current, unless this test replays its own.
-        holding = holding_note(
-            self.holding_current if self.holding_current is not None else holding_current
-        )
-        text = (
-            f"Injects a {self.stim_duration:g} ms pulse of {amplitude} into the soma, "
-            f"{holding}, in a {self.sim_duration:g} ms simulation, and records the voltage "
-            "in every section. Passes if the action potential is smaller at the furthest "
-            "basal and apical dendrites than at the soma"
+        condition = (
+            "Passes if the action potential is smaller at the furthest basal and apical "
+            "dendrites than at the soma"
         )
         if self.expected_spike_count is not None:
-            text += (
+            condition += (
                 f", and the soma fires exactly {self.expected_spike_count} "
                 f"{'spike' if self.expected_spike_count == 1 else 'spikes'} over the "
                 f"whole simulation (threshold {self.spike_threshold:g} mV)"
             )
-        return f"{text}."
+        return ValidationDescription(
+            summary=(
+                "Runs the model with a short current pulse in the soma and records the "
+                "voltage in every section"
+            ),
+            parameters=[
+                ("Pulse amplitude", amplitude),
+                ("Pulse duration", format_duration(self.stim_duration)),
+                # The cell's holding current, unless this test replays its own.
+                holding_parameter(
+                    self.holding_current if self.holding_current is not None else holding_current
+                ),
+                ("Simulation duration", format_duration(self.sim_duration)),
+            ],
+            condition=condition,
+        )
 
     def run(  # ruff: ignore[complex-structure,too-many-branches,too-many-locals,too-many-statements]
         self, template_params: Any, rheobase: float, out_dir: Path
@@ -734,15 +780,25 @@ class IVCurveTest(DescribedValidationTest, ValidationTest):
         return ValidationName.IV_CURVE
 
     @override
-    def describe(self, holding_current: float) -> str:
+    def describe(self, holding_current: float) -> ValidationDescription:
         """Describe the current sweep and pass condition."""
-        return (
-            f"Injects {CURVE_NB_BINS} steps from {self.min_amp_factor:g} to "
-            f"{self.max_amp_factor:g} times the rheobase into the soma, "
-            f"{holding_note(holding_current)}, for {CURVE_DURATION_MS:g} ms, after "
-            f"{CURVE_STIM_START_MS:g} ms and followed by {CURVE_POST_DELAY_MS:g} ms. Passes "
-            "if the steady-state voltage at the end of the step increases with the injected "
-            "current (positive linear-fit slope)."
+        return ValidationDescription(
+            summary="Runs the model with a series of current steps in the soma",
+            parameters=[
+                (
+                    "Steps",
+                    (
+                        f"{CURVE_NB_BINS} steps from {self.min_amp_factor:g} to "
+                        f"{self.max_amp_factor:g} times the rheobase"
+                    ),
+                ),
+                holding_parameter(holding_current),
+                *curve_timing_parameters(),
+            ],
+            condition=(
+                "Passes if the steady-state voltage at the end of the step increases with the "
+                "injected current (positive linear-fit slope)"
+            ),
         )
 
     def run(self, template_params: Any, rheobase: float, out_dir: Path) -> TestResult:
@@ -817,15 +873,25 @@ class FICurveTest(DescribedValidationTest, ValidationTest):
         return ValidationName.FI_CURVE
 
     @override
-    def describe(self, holding_current: float) -> str:
+    def describe(self, holding_current: float) -> ValidationDescription:
         """Describe the current sweep and pass condition."""
-        return (
-            f"Injects {CURVE_NB_BINS} steps from 1 to {FI_MAX_RHEOBASE_FACTOR:g} times the "
-            f"rheobase into the soma, {holding_note(holding_current)}, for "
-            f"{CURVE_DURATION_MS:g} ms, after {CURVE_STIM_START_MS:g} ms and followed by "
-            f"{CURVE_POST_DELAY_MS:g} ms. Passes if "
-            "the spike count increases with the injected current (positive linear-fit slope, "
-            f"spike threshold {SPIKE_THRESHOLD_MV:g} mV)."
+        return ValidationDescription(
+            summary="Runs the model with a series of current steps in the soma",
+            parameters=[
+                (
+                    "Steps",
+                    (
+                        f"{CURVE_NB_BINS} steps from 1 to {FI_MAX_RHEOBASE_FACTOR:g} times the "
+                        "rheobase"
+                    ),
+                ),
+                holding_parameter(holding_current),
+                *curve_timing_parameters(),
+            ],
+            condition=(
+                "Passes if the spike count increases with the injected current (positive "
+                f"linear-fit slope, spike threshold {SPIKE_THRESHOLD_MV:g} mV)"
+            ),
         )
 
     def run(self, template_params: Any, rheobase: float, out_dir: Path) -> TestResult:

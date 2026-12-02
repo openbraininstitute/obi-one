@@ -26,6 +26,7 @@ from obi_one.scientific.validations.memodel.config import (
 from obi_one.scientific.validations.memodel.descriptions import (
     DescribedValidationTest,
     UndescribedValidationTestError,
+    ValidationDescription,
 )
 from obi_one.scientific.validations.memodel.names import ValidationName
 from obi_one.scientific.validations.memodel.presets import (
@@ -598,7 +599,7 @@ class TestMEModelValidationWorkflow:
                 return "Hold"
 
             def describe(self, holding_current):
-                return f"hold {holding_current}"
+                return ValidationDescription(summary=f"hold {holding_current}")
 
             def run(self, template_params, rheobase, out_dir):
                 _ = (template_params, rheobase, out_dir)
@@ -618,7 +619,7 @@ class TestMEModelValidationWorkflow:
         with patch.object(workflow, "get_tests", return_value=[HoldReporter()]):
             workflow.run(context)
 
-        assert context.descriptions == {"Hold": "hold 0.06"}
+        assert context.descriptions == {"Hold": "hold 0.06."}
 
     def test_run_records_a_description_per_test(self, tmp_path):
         template_params = _template_params()
