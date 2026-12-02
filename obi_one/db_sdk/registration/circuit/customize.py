@@ -1,6 +1,5 @@
 """Client-side circuit customization with validation delegated to the obi-one service."""
 
-import logging
 import tempfile
 from pathlib import Path
 from uuid import UUID
@@ -15,8 +14,6 @@ from obi_one.utils.circuit_customization.validation import (
     check_parent_circuit,
     validate_overrides,
 )
-
-L = logging.getLogger(__name__)
 
 
 def customize_circuit_with_remote_validation(  # ruff: ignore[too-many-arguments]
@@ -33,7 +30,6 @@ def customize_circuit_with_remote_validation(  # ruff: ignore[too-many-arguments
     node_overrides: list[Path] | None = None,
     node_sets_override: Path | None = None,
     circuit_config_override: Path | None = None,
-    staging_dir: Path | None = None,
     dry_run: bool = False,
 ) -> tuple[models.Circuit, UUID | None]:
     """Customize a parent circuit and let the obi-one service validate the result.
@@ -65,8 +61,6 @@ def customize_circuit_with_remote_validation(  # ruff: ignore[too-many-arguments
         node_sets_override: Replacement SONATA nodeset JSON file.
         circuit_config_override: Replacement circuit_config.json. When given, node and edge
             overrides may introduce populations declared in it that the parent lacks.
-        staging_dir: Empty directory to stage the customized circuit in, kept afterwards
-            for inspection. Defaults to a temporary directory that is removed on return.
         dry_run: If True, run the checks, stage the circuit and compute its metadata without
             registering anything or contacting the obi-one service.
 
@@ -117,7 +111,7 @@ def customize_circuit_with_remote_validation(  # ruff: ignore[too-many-arguments
         merged_config = stage_customized_circuit(
             client,
             parent=parent,
-            output_dir=staging_dir or Path(tmp_dir),
+            output_dir=Path(tmp_dir),
             edge_overrides=edge_overrides,
             emodel_overrides=emodel_overrides,
             emodel_population_map=emodel_population_map,
@@ -126,8 +120,6 @@ def customize_circuit_with_remote_validation(  # ruff: ignore[too-many-arguments
             node_sets_override=node_sets_override,
             circuit_config_override=circuit_config_override,
         )
-        L.info("Customized circuit staged at %s", merged_config.parent)
-
         return register_circuit_with_remote_validation(
             client,
             merged_config,

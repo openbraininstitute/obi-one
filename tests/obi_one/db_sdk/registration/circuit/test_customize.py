@@ -91,26 +91,6 @@ class TestCustomizeCircuitWithRemoteValidation:
         client.get_entity.assert_called_once_with(entity_id=parent_id, entity_type=models.Circuit)
         assert mock_stage.call_args.kwargs["parent"] is parent
 
-    def test_staging_dir_is_used(self, tmp_path):
-        staging_dir = tmp_path / "staged"
-        staging_dir.mkdir()
-
-        with (
-            patch(VALIDATE, return_value=[]),
-            patch(STAGE, side_effect=_staged_config) as mock_stage,
-            patch(REGISTER),
-        ):
-            customize_circuit_with_remote_validation(
-                MagicMock(),
-                _active_parent(),
-                obi_one_client=MagicMock(),
-                name="custom",
-                node_sets_override=tmp_path / "node_sets.json",
-                staging_dir=staging_dir,
-            )
-
-        assert mock_stage.call_args.kwargs["output_dir"] == staging_dir
-
     def test_dry_run_without_project_context_is_allowed(self, tmp_path):
         client = MagicMock()
         client.project_context = None
