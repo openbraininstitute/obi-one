@@ -339,22 +339,21 @@ class TestNodesHocConsistencyExtra:
         with pytest.raises(ValueError, match="GhostCell"):
             _validate_nodes_hoc_consistency([node], [uploaded], parent)
 
-    def test_template_check_skipped_without_parent_hoc_stems(self, tmp_path):
-        """An unreadable parent must not turn into a spurious rejection."""
+    def test_template_check_runs_when_parent_has_no_hoc_files(self, tmp_path):
+        """Check 1 also applies to a parent without HOC files (e.g. point neurons)."""
         node = self._nodes_with_template(tmp_path / "nodes.h5", b"hoc:GhostCell")
 
-        uploaded = tmp_path / "GhostCell.hoc"
-        uploaded.write_text("begintemplate GhostCell\nendtemplate GhostCell\n")
         other = tmp_path / "OtherCell.hoc"
         other.write_text("begintemplate OtherCell\nendtemplate OtherCell\n")
 
-        empty_parent = ParentCircuitContext(
+        parent = ParentCircuitContext(
             mechanism_suffixes=set(),
             mechanism_filenames=set(),
             hoc_stems=set(),
             model_template_stems={"OtherCell"},
         )
-        _validate_nodes_hoc_consistency([node], [uploaded, other], empty_parent)
+        with pytest.raises(ValueError, match="GhostCell"):
+            _validate_nodes_hoc_consistency([node], [other], parent)
 
 
 # ---------------------------------------------------------------------------
@@ -444,17 +443,16 @@ class TestGetParentContext:
         assert context.model_template_stems
         assert context.model_template_stems <= context.hoc_stems
 
-    def test_staging_failure_yields_empty_context(self):
-        with patch(
-            f"{CUSTOMIZATION_MODULE}.stage_circuit",
-            side_effect=OSError("no assets"),
+    def test_staging_failure_raises(self):
+        """An unreadable parent must not silently disable the cross-checks."""
+        with (
+            patch(
+                f"{CUSTOMIZATION_MODULE}.stage_circuit",
+                side_effect=OSError("no assets"),
+            ),
+            pytest.raises(OSError, match="no assets"),
         ):
-            context = _get_parent_context(MagicMock(), MagicMock(name="parent"))
-
-        assert context.mechanism_suffixes == set()
-        assert context.mechanism_filenames == set()
-        assert context.hoc_stems == set()
-        assert context.model_template_stems == set()
+            _get_parent_context(MagicMock(), MagicMock(name="parent"))
 
     def test_falls_back_to_rglob_when_no_per_population_mechanisms_dir(self):
         """Circuits predating per-population ``mechanisms_dir`` fall back to an rglob scan.

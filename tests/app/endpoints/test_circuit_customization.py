@@ -13,6 +13,7 @@ from app.endpoints.circuit_customization import (
     ModValidationError,
     NodeSetsValidationError,
     NodeValidationError,
+    ParentCircuitContext,
     _extract_mod_mechanism_names,
     _validate_edges,
     _validate_hoc,
@@ -216,8 +217,14 @@ class TestValidateNodesHocConsistency:
 
         hoc = tmp_path / "UnusedCell.hoc"
         hoc.write_text("begintemplate UnusedCell\nendtemplate UnusedCell\n")
+        parent = ParentCircuitContext(
+            mechanism_suffixes=set(),
+            mechanism_filenames=set(),
+            hoc_stems={"UsedCell"},
+            model_template_stems={"UsedCell"},
+        )
         with pytest.raises(ValueError, match="UnusedCell"):
-            _validate_nodes_hoc_consistency([node], [hoc])
+            _validate_nodes_hoc_consistency([node], [hoc], parent)
 
     def test_referenced_hoc_passes(self, tmp_path):
         node = tmp_path / "nodes.h5"

@@ -72,8 +72,7 @@ class ParentCircuitContext:
     """What the cross-file validations need to know about the parent circuit.
 
     Collected in a single staging pass, since staging the parent is the expensive
-    part. Every field is empty when the parent could not be resolved, in which
-    case the checks that depend on it are skipped rather than failed.
+    part.
 
     Mechanisms are tracked two ways because the two consumers need different keys:
     ``mechanism_suffixes`` holds the parsed ``SUFFIX`` tokens, which is what HOC
@@ -312,10 +311,7 @@ def _validate_nodes_hoc_consistency(
 
     Validates:
     1. Every model_template in the uploaded nodes resolves to a HOC file, either
-       uploaded here or already present in the parent. Skipped when the parent's
-       HOC files could not be resolved, so that an unreadable parent cannot turn
-       into a spurious rejection — the async validation task checks emodel paths
-       against the merged circuit either way.
+       uploaded here or already present in the parent.
     2. Every uploaded HOC file is referenced by a model_template, either in the
        uploaded nodes or in one of the parent's node populations. The latter covers
        replacing a HOC used by populations the customization does not touch.
@@ -330,14 +326,13 @@ def _validate_nodes_hoc_consistency(
     uploaded_hoc_stems = {p.stem for p in hoc_paths}
     node_template_stems = _template_stems(templates_in_nodes)
 
-    if parent_hoc_stems:
-        missing_hoc = node_template_stems - uploaded_hoc_stems - parent_hoc_stems
-        if missing_hoc:
-            msg = (
-                f"model_template(s) {sorted(missing_hoc)} in the uploaded nodes files have no"
-                " matching HOC file, neither uploaded nor present in the parent circuit"
-            )
-            raise ValueError(msg)
+    missing_hoc = node_template_stems - uploaded_hoc_stems - parent_hoc_stems
+    if missing_hoc:
+        msg = (
+            f"model_template(s) {sorted(missing_hoc)} in the uploaded nodes files have no"
+            " matching HOC file, neither uploaded nor present in the parent circuit"
+        )
+        raise ValueError(msg)
 
     unused_hoc = uploaded_hoc_stems - node_template_stems - parent_template_stems
     if unused_hoc:
@@ -436,34 +431,25 @@ def _get_parent_context(
     db_client: entitysdk.client.Client, parent: models.Circuit
 ) -> ParentCircuitContext:
     """Stage the parent circuit once and read what the cross-checks need via SNAP."""
-    try:  # ruff: ignore[too-many-statements-in-try-clause]
-        with tempfile.TemporaryDirectory() as ptmp:
-            config_path = stage_circuit(db_client, model=parent, output_dir=Path(ptmp))
-            circuit = SnapCircuit(str(config_path))
-            mechanism_suffixes, mechanism_filenames, hoc_stems, template_stems = (
-                _collect_parent_node_facts(circuit)
-            )
+    with tempfile.TemporaryDirectory() as ptmp:
+        config_path = stage_circuit(db_client, model=parent, output_dir=Path(ptmp))
+        circuit = SnapCircuit(str(config_path))
+        mechanism_suffixes, mechanism_filenames, hoc_stems, template_stems = (
+            _collect_parent_node_facts(circuit)
+        )
 
-            if not mechanism_filenames:
-                # Fallback for circuits predating per-population "mechanisms_dir"
-                fallback_mods = list(Path(ptmp).rglob("*.mod"))
-                mechanism_filenames = {p.stem for p in fallback_mods}
-                mechanism_suffixes = _extract_mod_mechanism_names(fallback_mods)
+        if not mechanism_filenames:
+            # Fallback for circuits predating per-population "mechanisms_dir"
+            fallback_mods = list(Path(ptmp).rglob("*.mod"))
+            mechanism_filenames = {p.stem for p in fallback_mods}
+            mechanism_suffixes = _extract_mod_mechanism_names(fallback_mods)
 
-            return ParentCircuitContext(
-                mechanism_suffixes=mechanism_suffixes,
-                mechanism_filenames=mechanism_filenames,
-                hoc_stems=hoc_stems,
-                model_template_stems=template_stems,
-            )
-    except (OSError, KeyError, ValueError, TypeError) as e:
-        L.warning("Could not resolve parent circuit context: %s", e)
-    return ParentCircuitContext(
-        mechanism_suffixes=set(),
-        mechanism_filenames=set(),
-        hoc_stems=set(),
-        model_template_stems=set(),
-    )
+        return ParentCircuitContext(
+            mechanism_suffixes=mechanism_suffixes,
+            mechanism_filenames=mechanism_filenames,
+            hoc_stems=hoc_stems,
+            model_template_stems=template_stems,
+        )
 
 
 def _run_validations(

@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import h5py
 import numpy as np
+import pytest
 from fastapi import UploadFile
 
 from app.endpoints.circuit_customization import (
@@ -102,6 +103,66 @@ class TestCustomizeCircuitEndpointJobId:
             assert body["circuit_id"] == str(circuit_id)
             assert body["job_id"] == str(job_id)
             mock_trigger.assert_called_once()
+        finally:
+            app.dependency_overrides.pop(get_client, None)
+            app.dependency_overrides.pop(get_compute_cell, None)
+
+    @pytest.mark.usefixtures("_override_check_user_info")
+    @patch("app.endpoints.circuit_customization._stage_and_register")
+    @patch("app.endpoints.circuit_customization._run_cross_validations")
+    @patch("app.endpoints.circuit_customization._get_parent_context")
+    @patch("app.endpoints.circuit_customization._run_validations")
+    def test_unreadable_parent_returns_500(
+        self,
+        mock_run_validations,
+        mock_parent_context,
+        mock_cross,
+        mock_stage_register,
+        tmp_path,
+    ):
+        """The parent read failure reaches the catch-all structured 500.
+
+        FastAPI's ServerErrorMiddleware re-raises after writing the response, so the
+        TestClient must disable ``raise_server_exceptions`` to observe that body.
+        """
+        from entitysdk.types import EntityLifecycleStatus  # ruff: ignore[import-outside-top-level]
+        from fastapi.testclient import TestClient  # ruff: ignore[import-outside-top-level]
+
+        from app.application import app  # ruff: ignore[import-outside-top-level]
+        from app.dependencies.compute_cell import (  # ruff: ignore[import-outside-top-level]
+            get_compute_cell,
+        )
+        from app.dependencies.entitysdk import get_client  # ruff: ignore[import-outside-top-level]
+
+        from tests.utils import (  # ruff: ignore[import-outside-top-level]
+            AUTH_HEADER_USER_1,
+            PROJECT_HEADERS,
+        )
+
+        parent_id = uuid4()
+        mock_parent = MagicMock()
+        mock_parent.lifecycle_status = EntityLifecycleStatus.active
+        mock_db = MagicMock()
+        mock_db.get_entity.return_value = mock_parent
+
+        mock_run_validations.return_value = ([], [tmp_path / "Cell.hoc"], [], [], None, [])
+        mock_parent_context.side_effect = OSError("storage unavailable")
+
+        app.dependency_overrides[get_client] = lambda: mock_db
+        app.dependency_overrides[get_compute_cell] = lambda: "cell_a"
+
+        try:
+            with TestClient(app, raise_server_exceptions=False) as test_client:
+                resp = test_client.post(
+                    "/declared/circuit/customize",
+                    data={"parent_circuit_id": str(parent_id), "name": "custom-circuit"},
+                    files={"emodel_files": ("Cell.hoc", b"begintemplate Cell\nendtemplate Cell\n")},
+                    headers=AUTH_HEADER_USER_1 | PROJECT_HEADERS,
+                )
+            assert resp.status_code == 500, resp.text
+            assert resp.json()["message"] == "storage unavailable"
+            mock_cross.assert_not_called()
+            mock_stage_register.assert_not_called()
         finally:
             app.dependency_overrides.pop(get_client, None)
             app.dependency_overrides.pop(get_compute_cell, None)

@@ -151,7 +151,8 @@ Fast checks that reject immediately with HTTP 422:
 - MOD files: `.mod` extension, `NEURON` block present
 - Node files: valid HDF5, `nodes` group
 - Node sets: valid JSON, SONATA expression syntax
-- Cross-checks: HOC mechanisms available (built-in + provided MODs + parent), unused HOC detected, new MODs must not have `NET_RECEIVE`
+- Cross-checks: HOC mechanisms available (built-in + provided MODs + parent), every `model_template` in uploaded nodes has a HOC file (uploaded or in the parent), unused HOC detected, new MODs must not have `NET_RECEIVE`
+- When HOC or MOD files are uploaded, the cross-checks read the parent circuit's mechanisms, HOC files and model templates. If the parent cannot be read, the request fails with a 500 instead of running the cross-checks without the parent.
 
 ### Layer 2 (Async, in validation task)
 Full circuit validation after merge:
