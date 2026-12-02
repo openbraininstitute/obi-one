@@ -168,7 +168,10 @@ def _parse_population_manifest(manifest_json: str | None) -> dict[str, str]:
         "\n\nTo place HOC files into a population-specific model directory, supply"
         " emodel_population_manifest as a JSON object mapping filename → population name."
         "\n\nLimitation: the infrastructure layer rejects any single uploaded file larger than"
-        " 2 GB, so each uploaded file must stay below that size."
+        " 2 GB, so each uploaded file must stay below that size. For larger files, use the SDK"
+        " function"
+        " obi_one.db_sdk.registration.circuit.customize.customize_circuit_with_remote_validation,"
+        " which runs the same checks in the calling process and the same remote validation."
     ),
 )
 def customize_circuit_endpoint(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]

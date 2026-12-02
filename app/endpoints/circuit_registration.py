@@ -245,7 +245,9 @@ def register_circuit_endpoint(  # ruff: ignore[too-many-arguments, too-many-posi
     metadata/assets — consider moving that off the request path if disk is tight.
 
     Limitation: the infrastructure layer rejects any single uploaded file larger than 2 GB,
-    so ``circuit_archive`` must stay below that size.
+    so ``circuit_archive`` must stay below that size. For larger circuits, use the SDK
+    function ``obi_one.db_sdk.registration.circuit.remote.register_circuit_with_remote_validation``,
+    which uploads directly to entitycore and runs the same remote validation.
 
     Set ``dry_run=true`` to compute circuit metadata and validate inputs without
     creating any entitycore records or triggering async validation/asset jobs.
