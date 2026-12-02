@@ -1,20 +1,15 @@
-"""Unit tests for circuit_customization — trigger_validation_task and _run_validations."""
+"""Unit tests for circuit_customization — endpoint flow, uploads, trigger_validation_task."""
 
-import json
 from io import BytesIO
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
-import h5py
-import numpy as np
 import pytest
 from fastapi import UploadFile
 
 from app.endpoints.circuit_customization import (
     CircuitCustomizationResponse,
-    _run_validations,
     _save_uploads,
-    _validate_file_groups,
 )
 from app.endpoints.circuit_helpers import trigger_validation_task
 
@@ -48,12 +43,10 @@ class TestCircuitCustomizationResponse:
 class TestCustomizeCircuitEndpointJobId:
     @patch("app.endpoints.circuit_customization.trigger_validation_task")
     @patch("app.endpoints.circuit_customization._stage_and_register")
-    @patch("app.endpoints.circuit_customization._run_cross_validations")
-    @patch("app.endpoints.circuit_customization._run_validations")
+    @patch("app.endpoints.circuit_customization.validate_overrides")
     def test_returns_validation_job_id(
         self,
-        mock_run_validations,
-        mock_cross,
+        mock_validate_overrides,
         mock_stage_register,
         mock_trigger,
         client,
@@ -78,8 +71,7 @@ class TestCustomizeCircuitEndpointJobId:
         mock_db.project_context.project_id = uuid4()
         mock_db.project_context.virtual_lab_id = uuid4()
 
-        mock_run_validations.return_value = ([], [], [], [], None, [])
-        mock_cross.return_value = []
+        mock_validate_overrides.return_value = []
         mock_registered = MagicMock()
         mock_registered.id = circuit_id
         mock_stage_register.return_value = mock_registered
@@ -109,16 +101,11 @@ class TestCustomizeCircuitEndpointJobId:
 
     @pytest.mark.usefixtures("_override_check_user_info")
     @patch("app.endpoints.circuit_customization._stage_and_register")
-    @patch("app.endpoints.circuit_customization._run_cross_validations")
-    @patch("app.endpoints.circuit_customization._get_parent_context")
-    @patch("app.endpoints.circuit_customization._run_validations")
+    @patch("obi_one.utils.circuit_customization.validation.get_parent_context")
     def test_unreadable_parent_returns_500(
         self,
-        mock_run_validations,
         mock_parent_context,
-        mock_cross,
         mock_stage_register,
-        tmp_path,
     ):
         """The parent read failure reaches the catch-all structured 500.
 
@@ -145,7 +132,6 @@ class TestCustomizeCircuitEndpointJobId:
         mock_db = MagicMock()
         mock_db.get_entity.return_value = mock_parent
 
-        mock_run_validations.return_value = ([], [tmp_path / "Cell.hoc"], [], [], None, [])
         mock_parent_context.side_effect = OSError("storage unavailable")
 
         app.dependency_overrides[get_client] = lambda: mock_db
@@ -161,7 +147,7 @@ class TestCustomizeCircuitEndpointJobId:
                 )
             assert resp.status_code == 500, resp.text
             assert resp.json()["message"] == "storage unavailable"
-            mock_cross.assert_not_called()
+            mock_parent_context.assert_called_once()
             mock_stage_register.assert_not_called()
         finally:
             app.dependency_overrides.pop(get_client, None)
@@ -207,137 +193,6 @@ class TestSaveUploads:
         assert len(paths) == 1
         assert paths[0] == tmp_path / "passwd"
         assert paths[0].read_bytes() == b"NEURON { SUFFIX X }\n"
-
-
-# ---------------------------------------------------------------------------
-# _validate_file_groups
-# ---------------------------------------------------------------------------
-
-
-class TestValidateFileGroups:
-    def test_all_none(self, tmp_path):
-        edge_paths, hoc_paths, mod_paths, node_paths, errors = _validate_file_groups(
-            tmp_path, None, None, None, None
-        )
-        assert edge_paths == []
-        assert hoc_paths == []
-        assert mod_paths == []
-        assert node_paths == []
-        assert errors == []
-
-    def test_valid_hoc_file(self, tmp_path):
-        upload = MagicMock(spec=UploadFile)
-        upload.filename = "cell.hoc"
-        upload.file = BytesIO(b"begintemplate X\nendtemplate X\n")
-
-        _, hoc_paths, _, _, errors = _validate_file_groups(tmp_path, None, [upload], None, None)
-        assert len(hoc_paths) == 1
-        assert errors == []
-
-    def test_invalid_hoc_file(self, tmp_path):
-        upload = MagicMock(spec=UploadFile)
-        upload.filename = "bad.hoc"
-        upload.file = BytesIO(b"no template here\n")
-
-        _, hoc_paths, _, _, errors = _validate_file_groups(tmp_path, None, [upload], None, None)
-        assert len(hoc_paths) == 1
-        assert len(errors) == 1
-        assert "emodels" in errors[0]
-
-    def test_valid_mod_file(self, tmp_path):
-        upload = MagicMock(spec=UploadFile)
-        upload.filename = "NaTg.mod"
-        upload.file = BytesIO(b"NEURON { SUFFIX NaTg }\n")
-
-        _, _, mod_paths, _, errors = _validate_file_groups(tmp_path, None, None, [upload], None)
-        assert len(mod_paths) == 1
-        assert errors == []
-
-    def test_invalid_mod_file(self, tmp_path):
-        upload = MagicMock(spec=UploadFile)
-        upload.filename = "bad.mod"
-        upload.file = BytesIO(b"no neuron block\n")
-
-        _, _, mod_paths, _, errors = _validate_file_groups(tmp_path, None, None, [upload], None)
-        assert len(mod_paths) == 1
-        assert len(errors) == 1
-        assert "mechanisms" in errors[0]
-
-    def test_valid_edge_file(self, tmp_path):
-        # Create an actual HDF5 edge file in memory
-        edge_data = BytesIO()
-        with h5py.File(edge_data, "w") as f:
-            pop = f.create_group("edges/pop_a")
-            n = 5
-            pop.create_dataset("source_node_id", data=np.arange(n, dtype=np.int64))
-            pop.create_dataset("target_node_id", data=np.arange(n, dtype=np.int64))
-            pop.create_dataset("edge_type_id", data=np.zeros(n, dtype=np.int32))
-        edge_data.seek(0)
-
-        upload = MagicMock(spec=UploadFile)
-        upload.filename = "edges.h5"
-        upload.file = edge_data
-
-        edge_paths, _, _, _, errors = _validate_file_groups(tmp_path, [upload], None, None, None)
-        assert len(edge_paths) == 1
-        assert errors == []
-
-    def test_invalid_edge_file(self, tmp_path):
-        upload = MagicMock(spec=UploadFile)
-        upload.filename = "bad_edges.h5"
-        upload.file = BytesIO(b"not hdf5 content")
-
-        edge_paths, _, _, _, errors = _validate_file_groups(tmp_path, [upload], None, None, None)
-        assert len(edge_paths) == 1
-        assert len(errors) == 1
-        assert "edges" in errors[0]
-
-    def test_valid_node_file(self, tmp_path):
-        node_data = BytesIO()
-        with h5py.File(node_data, "w") as f:
-            grp = f.create_group("nodes/pop_a")
-            grp.create_dataset("node_type_id", data=np.zeros(5, dtype=np.int32))
-        node_data.seek(0)
-
-        upload = MagicMock(spec=UploadFile)
-        upload.filename = "nodes.h5"
-        upload.file = node_data
-
-        _, _, _, node_paths, errors = _validate_file_groups(tmp_path, None, None, None, [upload])
-        assert len(node_paths) == 1
-        assert errors == []
-
-
-# ---------------------------------------------------------------------------
-# _run_validations (with node_sets)
-# ---------------------------------------------------------------------------
-
-
-class TestRunValidations:
-    def test_valid_node_sets(self, tmp_path):
-        ns_upload = MagicMock(spec=UploadFile)
-        ns_upload.filename = "node_sets.json"
-        ns_upload.file = BytesIO(json.dumps({"All": {"population": "default"}}).encode())
-
-        _, _, _, _, ns_path, errors = _run_validations(tmp_path, None, None, None, None, ns_upload)
-        assert ns_path is not None
-        assert ns_path.exists()
-        assert errors == []
-
-    def test_invalid_node_sets(self, tmp_path):
-        ns_upload = MagicMock(spec=UploadFile)
-        ns_upload.filename = "node_sets.json"
-        ns_upload.file = BytesIO(b"not valid json {{")
-
-        _, _, _, _, ns_path, errors = _run_validations(tmp_path, None, None, None, None, ns_upload)
-        assert ns_path is not None
-        assert len(errors) == 1
-        assert "node_sets" in errors[0]
-
-    def test_no_node_sets(self, tmp_path):
-        _, _, _, _, ns_path, errors = _run_validations(tmp_path, None, None, None, None, None)
-        assert ns_path is None
-        assert errors == []
 
 
 # ---------------------------------------------------------------------------
