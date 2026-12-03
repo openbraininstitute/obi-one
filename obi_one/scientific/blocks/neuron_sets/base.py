@@ -63,8 +63,8 @@ class NeuronSet(Block, abc.ABC):
         super().__init_subclass__(**kwargs)
         population_type = getattr(cls, "_neuron_set_population_type", None)
         if population_type is not None:
-            cls.model_config["json_schema_extra"][SchemaKey.BLOCK_TYPE_GROUP] = (  # ty:ignore[invalid-key]
-                POPULATION_TYPE_BLOCK_GROUPS[population_type]
+            cls.model_config["json_schema_extra"].update(  # ty:ignore[unresolved-attribute]
+                {SchemaKey.BLOCK_TYPE_GROUP: POPULATION_TYPE_BLOCK_GROUPS[population_type]}
             )
 
     def get_neuron_set_population_type(self) -> NeuronSetPopulationType:
