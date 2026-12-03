@@ -1,10 +1,11 @@
 import asyncio
+import errno
 import logging
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from http import HTTPStatus
-from typing import Any
+from typing import Any, TypeGuard
 
 import httpx
 from entitysdk.exception import EntitySDKError
@@ -29,6 +30,7 @@ from app.endpoints import (
     count_scan_coordinates,
     distance_function_validation,
     electrical_cell_recording_properties,
+    em_cell_mesh_conversion,
     ephys_metrics,
     extracellular_locations,
     ion_channel_properties,
@@ -50,11 +52,17 @@ from app.endpoints.scan_config import activate_scan_config_endpoints
 from app.errors import ApiError, ApiErrorCode
 from app.logger import L
 from app.schemas.base import ErrorResponse
+from obi_one.utils.log_redaction import RedactPresignedCredentials
 
 # Configure logging here (not only in app/__main__) so the level applies in the uvicorn worker
 # process too: under --reload the app runs in a spawned worker where __main__'s basicConfig never
 # executed, leaving the root logger at WARNING and dropping DEBUG logs.
 logging.basicConfig(level=settings.LOG_LEVEL, force=True)
+# Presigned storage URLs carry their signature in the query string, and they reach the logs
+# from more than one logger: httpx2 logs every request URL at INFO, and entitysdk's errors
+# quote the URL they were redirected to. One filter on the root handler covers them all.
+for root_handler in logging.getLogger().handlers:
+    root_handler.addFilter(RedactPresignedCredentials())
 
 
 @asynccontextmanager
@@ -161,6 +169,10 @@ async def http_exception_handler(request: Request, exception: StarletteHTTPExcep
     Modeled on entitycore's StarletteHTTPException handler: log the failure and return a
     structured body instead of FastAPI's default ``{"detail": ...}`` payload.
     """
+    # FastAPI turns a failure while parsing the body, such as spooling an upload to a full disk,
+    # into a 400; answer that case like any other full disk.
+    if _is_disk_full(exception.__cause__):
+        return await unhandled_exception_handler(request, exception.__cause__)
     err_content = _error_response_for_http_detail(exception.detail)
     L.warning("HTTP error in %s %s: %s", request.method, request.url, err_content)
     return Response(
@@ -170,13 +182,22 @@ async def http_exception_handler(request: Request, exception: StarletteHTTPExcep
     )
 
 
+DISK_FULL_MESSAGE = "The server has no space left to process this request. Try again later."
+
+
+def _is_disk_full(exception: BaseException | None) -> TypeGuard[OSError]:
+    return isinstance(exception, OSError) and exception.errno == errno.ENOSPC
+
+
 async def unhandled_exception_handler(request: Request, exception: Exception) -> Response:
-    """Return a structured 500 for otherwise-unhandled exceptions.
+    """Return a structured 500 for otherwise-unhandled exceptions, or a 507 when the disk is full.
 
     Lets endpoints propagate server failures (for example ``OSError`` during file conversion)
-    instead of catching them only to rebuild an HTTP 500 by hand.
+    instead of catching them only to rebuild an HTTP error by hand.
     """
-    message = str(exception) or exception.__class__.__name__
+    disk_full = _is_disk_full(exception)
+    message = DISK_FULL_MESSAGE if disk_full else str(exception) or exception.__class__.__name__
+    status = HTTPStatus.INSUFFICIENT_STORAGE if disk_full else HTTPStatus.INTERNAL_SERVER_ERROR
     err_content = ErrorResponse(
         message=message,
         error_code=ApiErrorCode.INTERNAL_ERROR,
@@ -185,7 +206,7 @@ async def unhandled_exception_handler(request: Request, exception: Exception) ->
     L.exception("Unhandled error in %s %s: %s", request.method, request.url, err_content)
     return Response(
         media_type="application/json",
-        status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+        status_code=status,
         content=err_content.model_dump_json(),
     )
 
@@ -257,6 +278,7 @@ app.include_router(ephys_metrics.router)
 app.include_router(extracellular_locations.router)
 app.include_router(ion_channel_properties.router)
 app.include_router(circuit_visualization.memodel_router)
+app.include_router(em_cell_mesh_conversion.router)
 app.include_router(mesh_registration.router)
 app.include_router(mesh_validation.router)
 app.include_router(morphology_locations.router)

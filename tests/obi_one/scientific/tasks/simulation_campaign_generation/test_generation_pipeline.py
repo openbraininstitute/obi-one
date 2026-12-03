@@ -184,7 +184,9 @@ class TestConfigFamilies:
             "node_sets_file": "node_sets.json",
         }
 
-    def test_learning_engine_full_config(self, learning_engine_config, point_circuit, tmp_path):
+    def test_learning_engine_full_config(
+        self, learning_engine_config, learning_engine_point_circuit, tmp_path
+    ):
         result = generate(learning_engine_config(), tmp_path)
 
         assert result.sonata_config == {
@@ -193,7 +195,7 @@ class TestConfigFamilies:
             "run": {"dt": 0.1, "random_seed": 1, "tstop": 100.0},
             "conditions": {"v_init": -80.0},
             "output": {"output_dir": "output", "spikes_file": "spikes.h5"},
-            "network": str(point_circuit.path),
+            "network": str(learning_engine_point_circuit.path),
             "node_set": DEFAULT_POINT_NODE_SET,
             "inputs": {},
             "reports": {},

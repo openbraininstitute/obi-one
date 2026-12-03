@@ -5,6 +5,8 @@
 import json
 import re
 import shutil
+import stat
+import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -19,6 +21,7 @@ from bluepysnap.nodes import NodePopulation
 
 from obi_one.scientific.blocks.morphology_locations.base import MorphologyLocationsBlock
 from obi_one.scientific.blocks.synaptic_models.base import SynapticModelBase
+from obi_one.scientific.from_id.circuit_from_id import MEModelWithSynapsesCircuitFromID
 from obi_one.scientific.library.circuit import ensure_mechanisms_dir
 from obi_one.scientific.library.map_em_synapses.write_sonata_edge_file import write_edges
 from obi_one.scientific.library.map_em_synapses.write_sonata_nodes_file import write_virtual_nodes
@@ -30,11 +33,14 @@ from obi_one.scientific.library.morphology_locations import (
     _SEG_ID,
     _SEG_OFF,
 )
+from obi_one.utils.filesystem import copy_tree
 
 if TYPE_CHECKING:
     from entitysdk import Client
 
-    from obi_one.scientific.tasks.build_synaptome import MEModelSynapticModelPlacementSingleConfig
+    from obi_one.scientific.tasks.build_synaptome.config import (
+        MEModelSynapticModelPlacementSingleConfig,
+    )
 
 _SOURCE_ID = "pre_node_id"
 _TARGET_ID = "post_node_id"
@@ -88,17 +94,11 @@ def _target_population(circuit: bluepysnap.Circuit) -> tuple[str, NodePopulation
     return populations[0], population
 
 
-def _derive_group_seed(random_seed: int, group_index: int) -> int:
-    """Derive a reproducible placement seed for a synapse group."""
-    return int(np.random.SeedSequence([random_seed, group_index]).generate_state(1)[0])
-
-
 def _generate_locations(
     morphology: morphio.Morphology,
     placement: MorphologyLocationsBlock,
     *,
     group_name: str,
-    group_index: int = 0,
 ) -> pd.DataFrame:
     count = placement.output_location_count()
     if not isinstance(count, int) or count <= 0:
@@ -106,16 +106,8 @@ def _generate_locations(
             f"Synapse group '{group_name}' has invalid location count {count!r}."
         )
     try:
-        placement_for_group = placement
-        random_seed = getattr(placement, "random_seed", None)
-        if group_index and isinstance(random_seed, int):
-            placement_for_group = placement.model_copy(
-                update={
-                    "random_seed": _derive_group_seed(random_seed, group_index),
-                }
-            )
         with _preserve_numpy_random_state():
-            locations = placement_for_group.points_on(morphology)
+            locations = placement.points_on(morphology)
     except Exception as exc:
         msg = (
             f"Synapse group '{group_name}' could not generate locations using "
@@ -212,13 +204,13 @@ def _append_population_config(
     edges_file: Path,
     edge_population: str,
 ) -> None:
-    circuit_config["networks"]["nodes"].append(
+    circuit_config["networks"].setdefault("nodes", []).append(
         {
             "nodes_file": f"$BASE_DIR/{nodes_file.as_posix()}",
             "populations": {node_population: {"type": "virtual"}},
         }
     )
-    circuit_config["networks"]["edges"].append(
+    circuit_config["networks"].setdefault("edges", []).append(
         {
             "edges_file": f"$BASE_DIR/{edges_file.as_posix()}",
             "populations": {edge_population: {"type": "chemical"}},
@@ -315,22 +307,42 @@ def build_synaptome_artifact(  # ruff: ignore[complex-structure, too-many-branch
     *,
     db_client: "Client",
 ) -> BuildSynaptomeResult:
-    """Stage an ME-model circuit and add generated virtual afferent populations."""
+    """Stage the input and add generated virtual afferent populations to it.
+
+    The input is either an ME-model, which has no synapses, or an existing synaptome. The existing
+    populations and their files are carried over unchanged.
+    """
     output_directory = Path(output_directory).resolve()
     if output_directory.exists():
         msg = f"Build Synaptome output directory already exists: '{output_directory}'."
         raise FileExistsError(msg)
+    input_reference = config.initialize.me_model
+    from_synaptome = isinstance(input_reference, MEModelWithSynapsesCircuitFromID)
+    kind = "synaptome" if from_synaptome else "ME-model"
+    if from_synaptome and not config.synapse_groups:
+        raise BuildSynaptomeError("Add at least one synapse group to build on a synaptome.")
     if db_client is None:
-        raise BuildSynaptomeError("Build Synaptome requires a db_client to resolve the ME-model.")
-    try:
-        staged = config.initialize.me_model.stage_circuit(
-            db_client=db_client,
-            dest_dir=output_directory,
-            entity_cache=False,
-        )
-    except Exception as exc:
-        msg = f"Unable to resolve or stage ME-model '{config.initialize.me_model.id_str}': {exc}"
-        raise BuildSynaptomeError(msg) from exc
+        raise BuildSynaptomeError(f"Build Synaptome requires a db_client to resolve the {kind}.")
+
+    # The staged data is left as fetched: it is copied into the output, and only the copy is edited.
+    output_directory.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output_directory.parent) as staging_root:
+        staging_directory = Path(staging_root) / "input"
+        try:
+            staged = input_reference.stage_circuit(
+                db_client=db_client,
+                dest_dir=staging_directory,
+                entity_cache=False,
+            )
+        except Exception as exc:
+            msg = f"Unable to resolve or stage {kind} '{input_reference.id_str}': {exc}"
+            raise BuildSynaptomeError(msg) from exc
+        copy_tree(staging_directory, output_directory)
+        config_path = output_directory / Path(staged.path).relative_to(staging_directory)
+    # A copy keeps the permissions of its source, which may be a read-only store.
+    for path in [output_directory, *output_directory.rglob("*")]:
+        path.chmod(path.stat().st_mode | stat.S_IWUSR)
+    staged = type(staged)(name=staged.name, path=str(config_path))
 
     circuit_config_path = Path(staged.path).resolve()
     try:
@@ -343,38 +355,50 @@ def build_synaptome_artifact(  # ruff: ignore[complex-structure, too-many-branch
     except BuildSynaptomeError:
         raise
     except Exception as exc:
-        msg = f"Unable to load staged ME-model '{config.initialize.me_model.id_str}': {exc}"
+        msg = f"Unable to load staged {kind} '{input_reference.id_str}': {exc}"
         raise BuildSynaptomeError(msg) from exc
 
     try:
         morphology = staged.load_morphology(0, population=target_name)
     except Exception as exc:
-        msg = (
-            f"Unable to load morphology from staged ME-model "
-            f"'{config.initialize.me_model.id_str}': {exc}"
-        )
+        msg = f"Unable to load morphology from staged {kind} '{input_reference.id_str}': {exc}"
         raise BuildSynaptomeError(msg) from exc
 
     try:
         circuit_config = json.loads(circuit_config_path.read_text())
-        if circuit.edges.population_names:
-            raise BuildSynaptomeError(
-                "The staged ME-model circuit already contains edges; Build Synaptome requires "
-                "an unconnected single-cell ME-model."
-            )
-
+        # Existing synapses without physiology (e.g. conductance, delay) are not rejected here:
+        # registration validates the whole circuit and rejects them.
+        existing_names = {*circuit.nodes.population_names, *circuit.edges.population_names}
+        # New groups continue the input's group ids, so they stay unique across the circuit.
+        first_group_id = max(
+            (
+                int(edges.get(edges.ids(), properties="afferent_group_id").max()) + 1
+                for edges in (circuit.edges[name] for name in circuit.edges.population_names)
+                if "afferent_group_id" in edges.property_names and edges.size
+            ),
+            default=0,
+        )
         expected_groups: dict[str, tuple[int, int]] = {}
         models_by_edge_population: dict[str, SynapticModelBase] = {}
-        used_names: set[str] = set(circuit.nodes.population_names)
+        used_names: set[str] = set()
         for group_index, (group_key, group) in enumerate(config.synapse_groups.items()):
             base = _safe_name(group_key)
             source_population = f"{base}_sources"
             edge_population = f"{source_population}__{_safe_name(target_name)}__chemical"
-            if source_population in used_names or edge_population in expected_groups:
+            clash = next(
+                (name for name in (source_population, edge_population) if name in existing_names),
+                None,
+            )
+            if clash is not None:
+                raise BuildSynaptomeError(
+                    f"Synapse group '{group_key}' would create population '{clash}', which "
+                    f"already exists in the input {kind}. Rename the group."
+                )
+            if source_population in used_names or edge_population in used_names:
                 raise BuildSynaptomeError(
                     f"Synapse group '{group_key}' produces a duplicate SONATA population name."
                 )
-            used_names.add(source_population)
+            used_names.update((source_population, edge_population))
 
             try:
                 placement_strategy = group.placement_strategy.block
@@ -391,7 +415,6 @@ def build_synaptome_artifact(  # ruff: ignore[complex-structure, too-many-branch
                 morphology,
                 placement_strategy,
                 group_name=group_key,
-                group_index=group_index,
             )
             count = len(locations)
             source_ids, source_labels = pd.factorize(locations[_PRE_IDX], sort=False)
@@ -419,7 +442,9 @@ def build_synaptome_artifact(  # ruff: ignore[complex-structure, too-many-branch
                 ],
                 axis=1,
             )
-            edge_data["afferent_group_id"] = np.full(count, group_index, dtype=np.int32)
+            edge_data["afferent_group_id"] = np.full(
+                count, first_group_id + group_index, dtype=np.int32
+            )
             nodes_relative = Path(source_population) / "nodes.h5"
             edges_relative = Path(edge_population) / "edges.h5"
             write_virtual_nodes(output_directory / nodes_relative, source_population, source_count)
@@ -453,11 +478,13 @@ def build_synaptome_artifact(  # ruff: ignore[complex-structure, too-many-branch
         # also stages the intrinsic mini mechanisms. Done after the config is written, since it
         # resolves the directory through libsonata and needs the edge population declared in the
         # config. Resolved per population, since the directory can be set per edge population,
-        # not only at the circuit level.
+        # not only at the circuit level. A synaptome already keeps its mechanisms in its declared
+        # directory, so there is nothing to fold.
         mechanisms_dir = None
         for edge_population, synaptic_model in models_by_edge_population.items():
             mechanisms_dir = ensure_mechanisms_dir(circuit_config_path, edge_population)
-            _fold_staged_mechanisms_into(mechanisms_dir, output_directory)
+            if not from_synaptome:
+                _fold_staged_mechanisms_into(mechanisms_dir, output_directory)
             type(synaptic_model).copy_mod_files(mechanisms_dir)
 
         # With no synapse groups there is no edge population to resolve against, so fall back to

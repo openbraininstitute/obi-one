@@ -4,7 +4,8 @@ from pydantic import Discriminator
 
 from obi_one.core.block_reference import BlockReference
 from obi_one.scientific.blocks.recordings.extracellular import (
-    ExtracellularElectrodeArrayRecordingBlock,
+    SummedExtracellularElectrodeArrayRecordingBlock,
+    TimeWindowSummedExtracellularElectrodeArrayRecordingBlock,
 )
 from obi_one.scientific.blocks.recordings.ion_channel import IonChannelVariableRecording
 from obi_one.scientific.blocks.recordings.morphology_location import (
@@ -28,7 +29,11 @@ _VOLTAGE_RECORDINGS = _SOMA_VOLTAGE_RECORDINGS | _MORPHOLOGY_LOCATION_VOLTAGE_RE
 
 # An extracellular recording needs a weight matrix computed for the whole circuit, so it is only
 # offered by simulations of a circuit.
-_CIRCUIT_RECORDINGS = _VOLTAGE_RECORDINGS | ExtracellularElectrodeArrayRecordingBlock
+_CIRCUIT_RECORDINGS = (
+    _VOLTAGE_RECORDINGS
+    | SummedExtracellularElectrodeArrayRecordingBlock
+    | TimeWindowSummedExtracellularElectrodeArrayRecordingBlock
+)
 
 _RECORDINGS = IonChannelVariableRecording | _CIRCUIT_RECORDINGS
 
@@ -43,6 +48,11 @@ RecordingUnion = Annotated[_VOLTAGE_RECORDINGS, Discriminator("type")]
 CircuitRecordingUnion = Annotated[_CIRCUIT_RECORDINGS, Discriminator("type")]
 
 Brian2RecordingUnion = Annotated[_SIMULATION_DT_SOMA_VOLTAGE_RECORDINGS, Discriminator("type")]
+# NEST samples a soma report every whole number of simulation steps, so it offers the recordings
+# with a Timestep of their own, as NEURON does; a Timestep of 0.025 ms samples every step. The
+# simulation-timestep variants are not offered as well: they carry the same titles, which the
+# form could not tell apart.
+NestRecordingUnion = Annotated[_SOMA_VOLTAGE_RECORDINGS, Discriminator("type")]
 
 # Morphology-location recordings are excluded: they require a `morphology_locations` block to
 # reference, and the ion channel configuration declares no such dictionary. Its circuit is built

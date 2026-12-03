@@ -2,7 +2,7 @@ import json
 from datetime import UTC, datetime
 from http import HTTPStatus
 from types import SimpleNamespace
-from unittest.mock import ANY, Mock, patch
+from unittest.mock import ANY, Mock, create_autospec, patch
 from uuid import UUID, uuid4
 
 import entitysdk
@@ -10,7 +10,7 @@ import httpx
 import libsonata
 import pytest
 from entitysdk.common import ProjectContext
-from entitysdk.types import AssetLabel, TaskActivityType, TaskConfigType
+from entitysdk.types import ActivityStatus, AssetLabel, TaskActivityType, TaskConfigType
 
 import app.services.resource_estimation.circuit_simulation
 from app.config import settings
@@ -27,6 +27,7 @@ from app.schemas.task import (
 )
 from app.services import task as test_module
 from app.types import BuiltinScript, MachinePlacementType, TaskType
+from obi_one.db_sdk import em_cell_mesh
 from obi_one.utils.versions import release_tag_ref
 
 from tests.utils import PROJECT_ID, VIRTUAL_LAB_ID
@@ -55,6 +56,7 @@ ECS_EC2_TASK_TYPES = {
     TaskType.circuit_simulation_neurodamus_machine,
     TaskType.ion_channel_fitting,
     TaskType.ion_channel_model_simulation_execution,
+    TaskType.memodel_build,
     TaskType.single_neuron_simulation_execution,
     TaskType.single_neuron_synaptome_simulation_execution,
 }
@@ -129,6 +131,8 @@ def callbacks(activity_id):
             TaskType.circuit_extraction,
             "task-config",
             {
+                "name": "task-config",
+                "description": "Test task config.",
                 "circuit_id": str(uuid4()),
                 "scan_parameters": {},
                 "task_config_type": TaskConfigType.circuit_extraction__config,
@@ -155,6 +159,8 @@ def callbacks(activity_id):
             TaskType.circuit_simulation_neurodamus_cluster,
             "simulation",
             {
+                "name": "sim",
+                "description": "Test simulation.",
                 "entity_id": str(uuid4()),
                 "simulation_campaign_id": str(uuid4()),
                 "number_neurons": 1000,
@@ -167,6 +173,8 @@ def callbacks(activity_id):
             TaskType.circuit_simulation_brian2_machine,
             "simulation",
             {
+                "name": "sim",
+                "description": "Test simulation.",
                 "entity_id": str(uuid4()),
                 "simulation_campaign_id": str(uuid4()),
                 "number_neurons": 1000,
@@ -250,6 +258,8 @@ def test_submit_task_job__success(
             TaskType.circuit_extraction,
             "task-config",
             {
+                "name": "task-config",
+                "description": "Test task config.",
                 "circuit_id": str(uuid4()),
                 "scan_parameters": {},
                 "assets": [
@@ -276,6 +286,8 @@ def test_submit_task_job__success(
             TaskType.circuit_simulation_neurodamus_cluster,
             "simulation",
             {
+                "name": "sim",
+                "description": "Test simulation.",
                 "entity_id": str(uuid4()),
                 "simulation_campaign_id": str(uuid4()),
                 "number_neurons": 1000,
@@ -288,6 +300,8 @@ def test_submit_task_job__success(
             TaskType.circuit_simulation_brian2_machine,
             "simulation",
             {
+                "name": "sim",
+                "description": "Test simulation.",
                 "entity_id": str(uuid4()),
                 "simulation_campaign_id": str(uuid4()),
                 "number_neurons": 1000,
@@ -443,7 +457,7 @@ def test_brian2_job_data(config_id, activity_id, callbacks):
             "location": task_definition.code.location,
             "ref": release_tag_ref(settings.APP_VERSION),
             "path": "obi_one/scientific/library/simulation/brian2/simulate_brian2.py",
-            "dependencies": "launch_scripts/launch_brian2_simulation/dependencies/default.txt",
+            "dependencies": "launch_scripts/launch_brian2_simulation/dependencies/brian2.txt",
             "capabilities": {"private_packages": False, "env_secrets": []},
             "staged_directories": [],
         },
@@ -978,6 +992,8 @@ def test_estimate_task_resources_circuit_simulation(db_client, config_id, httpx_
         url=f"http://my-url/simulation/{config_id}",
         method="GET",
         json={
+            "name": "sim",
+            "description": "Test simulation.",
             "id": str(config_id),
             "entity_id": str(circuit_id),
             "simulation_campaign_id": str(uuid4()),
@@ -1012,6 +1028,8 @@ def test_estimate_task_resources_circuit_simulation(db_client, config_id, httpx_
         ("CORENEURON", "small", TaskType.circuit_simulation_neurodamus_machine),
         ("CORENEURON", "microcircuit", TaskType.circuit_simulation_neurodamus_cluster),
         ("Brian2", "small", TaskType.circuit_simulation_brian2_machine),
+        ("NEST", "small", TaskType.circuit_simulation_nest_machine),
+        ("NEST", "microcircuit", TaskType.circuit_simulation_nest_machine),
     ],
 )
 def test_select_simulation_task(
@@ -1176,3 +1194,44 @@ def test_emodel_optimization_job_data(config_id, activity_id, callbacks):
     ]
     assert result["project_id"] == PROJECT_ID
     assert result["callbacks"]
+
+
+def test_handle_task_failure_callback_runs_the_on_failure_hook_after_marking_the_error():
+    activity = SimpleNamespace(status=ActivityStatus.running)
+    db_client = create_autospec(entitysdk.Client, instance=True)
+    db_client.get_entity.return_value = activity
+    calls = Mock()
+    task_definition = TASK_DEFINITIONS[TaskType.circuit_extraction].model_copy(
+        update={"on_failure": calls.on_failure}
+    )
+
+    with patch.object(test_module.db_sdk, "finalize_activity", calls.finalize_activity):
+        test_module.handle_task_failure_callback(
+            activity_id=uuid4(), db_client=db_client, task_definition=task_definition
+        )
+
+    assert [name for name, _, _ in calls.mock_calls] == ["finalize_activity", "on_failure"]
+    calls.on_failure.assert_called_once_with(db_client=db_client, activity=activity)
+
+
+def test_em_cell_mesh_conversion_settles_its_meshes_when_the_job_fails():
+    on_failure = TASK_DEFINITIONS[TaskType.em_cell_mesh_conversion].on_failure
+
+    assert on_failure is em_cell_mesh.settle_meshes_of_failed_job
+
+
+def test_handle_task_failure_callback_skips_the_on_failure_hook_of_a_finished_activity():
+    db_client = create_autospec(entitysdk.Client, instance=True)
+    db_client.get_entity.return_value = SimpleNamespace(status=ActivityStatus.done)
+    on_failure = Mock()
+    task_definition = TASK_DEFINITIONS[TaskType.circuit_extraction].model_copy(
+        update={"on_failure": on_failure}
+    )
+
+    with patch.object(test_module.db_sdk, "finalize_activity") as finalize_activity:
+        test_module.handle_task_failure_callback(
+            activity_id=uuid4(), db_client=db_client, task_definition=task_definition
+        )
+
+    finalize_activity.assert_not_called()
+    on_failure.assert_not_called()

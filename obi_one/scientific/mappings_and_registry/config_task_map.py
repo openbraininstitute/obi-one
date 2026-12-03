@@ -22,6 +22,7 @@ from obi_one.utils.lazy_import import ClassRef, class_name
 _TASKS = "obi_one.scientific.tasks"
 _NEURON_CONFIG = f"{_TASKS}.generate_simulations.config.neuron"
 _SIMULATION_EXECUTION = f"{_TASKS}.simulation_execution.neuron"
+_NEST_SIMULATION_EXECUTION = f"{_TASKS}.simulation_execution.nest"
 _EMODEL_BUILDING = f"{_TASKS}.emodel_building"
 _GENERATE_SIMULATION_TASK_REF = (
     f"{_TASKS}.generate_simulations.task.task",
@@ -159,6 +160,16 @@ TASK_SPECS: dict[TaskType, TaskSpec] = {
         single_task_config_type=TaskConfigType.mesh_lod_generation__config,
         single_task_activity_type=TaskActivityType.mesh_lod_generation__execution,
     ),
+    TaskType.em_cell_mesh_conversion: TaskSpec(
+        task_ref=(f"{_TASKS}.em_cell_mesh_conversion.task", "EMCellMeshConversionTask"),
+        single_config_ref=(
+            f"{_TASKS}.em_cell_mesh_conversion.config",
+            "EMCellMeshConversionSingleConfig",
+        ),
+        asset_label=AssetLabel.task_config,
+        single_task_config_type=TaskConfigType.em_cell_mesh_conversion__config,
+        single_task_activity_type=TaskActivityType.em_cell_mesh_conversion__execution,
+    ),
     TaskType.morphology_skeletonization: TaskSpec(
         task_ref=(f"{_TASKS}.skeletonization.task", "SkeletonizationTask"),
         single_config_ref=(f"{_TASKS}.skeletonization.config", "SkeletonizationSingleConfig"),
@@ -172,12 +183,15 @@ TASK_SPECS: dict[TaskType, TaskSpec] = {
         single_task_activity_type=TaskActivityType.skeletonization__execution,
     ),
     TaskType.basic_connectivity_plots: TaskSpec(
-        task_ref=(f"{_TASKS}.basic_connectivity_plots", "BasicConnectivityPlotsTask"),
+        task_ref=(f"{_TASKS}.basic_connectivity_plots.task", "BasicConnectivityPlotsTask"),
         single_config_ref=(
-            f"{_TASKS}.basic_connectivity_plots",
+            f"{_TASKS}.basic_connectivity_plots.config",
             "BasicConnectivityPlotsSingleConfig",
         ),
-        scan_config_ref=(f"{_TASKS}.basic_connectivity_plots", "BasicConnectivityPlotsScanConfig"),
+        scan_config_ref=(
+            f"{_TASKS}.basic_connectivity_plots.config",
+            "BasicConnectivityPlotsScanConfig",
+        ),
         asset_label=None,
     ),
     TaskType.brian2_circuit_simulation: TaskSpec(
@@ -192,34 +206,67 @@ TASK_SPECS: dict[TaskType, TaskSpec] = {
         ),
         asset_label=None,
     ),
-    TaskType.connectivity_matrix_extraction: TaskSpec(
-        task_ref=(f"{_TASKS}.connectivity_matrix_extraction", "ConnectivityMatrixExtractionTask"),
+    TaskType.nest_circuit_simulation: TaskSpec(
+        task_ref=_GENERATE_SIMULATION_TASK_REF,
         single_config_ref=(
-            f"{_TASKS}.connectivity_matrix_extraction",
+            f"{_TASKS}.generate_simulations.config.nest.nest_circuit",
+            "NestCircuitSimulationSingleConfig",
+        ),
+        scan_config_ref=(
+            f"{_TASKS}.generate_simulations.config.nest.nest_circuit",
+            "NestCircuitSimulationScanConfig",
+        ),
+        asset_label=None,
+    ),
+    TaskType.connectivity_matrix_extraction: TaskSpec(
+        task_ref=(
+            f"{_TASKS}.connectivity_matrix_extraction.task",
+            "ConnectivityMatrixExtractionTask",
+        ),
+        single_config_ref=(
+            f"{_TASKS}.connectivity_matrix_extraction.config",
             "ConnectivityMatrixExtractionSingleConfig",
         ),
         scan_config_ref=(
-            f"{_TASKS}.connectivity_matrix_extraction",
+            f"{_TASKS}.connectivity_matrix_extraction.config",
             "ConnectivityMatrixExtractionScanConfig",
         ),
         asset_label=None,
     ),
     TaskType.electrophysiology_metrics: TaskSpec(
-        task_ref=(f"{_TASKS}.ephys_extraction", "ElectrophysiologyMetricsTask"),
-        single_config_ref=(f"{_TASKS}.ephys_extraction", "ElectrophysiologyMetricsSingleConfig"),
-        scan_config_ref=(f"{_TASKS}.ephys_extraction", "ElectrophysiologyMetricsScanConfig"),
+        task_ref=(f"{_TASKS}.ephys_extraction.task", "ElectrophysiologyMetricsTask"),
+        single_config_ref=(
+            f"{_TASKS}.ephys_extraction.config",
+            "ElectrophysiologyMetricsSingleConfig",
+        ),
+        scan_config_ref=(
+            f"{_TASKS}.ephys_extraction.config",
+            "ElectrophysiologyMetricsScanConfig",
+        ),
         asset_label=None,
     ),
     TaskType.folder_compression: TaskSpec(
-        task_ref=(f"{_TASKS}.folder_compression", "FolderCompressionTask"),
-        single_config_ref=(f"{_TASKS}.folder_compression", "FolderCompressionSingleConfig"),
-        scan_config_ref=(f"{_TASKS}.folder_compression", "FolderCompressionScanConfig"),
+        task_ref=(f"{_TASKS}.folder_compression.task", "FolderCompressionTask"),
+        single_config_ref=(
+            f"{_TASKS}.folder_compression.config",
+            "FolderCompressionSingleConfig",
+        ),
+        scan_config_ref=(
+            f"{_TASKS}.folder_compression.config",
+            "FolderCompressionScanConfig",
+        ),
         asset_label=None,
     ),
     TaskType.ion_channel_fitting: TaskSpec(
-        task_ref=(f"{_TASKS}.ion_channel_modeling", "IonChannelFittingTask"),
-        single_config_ref=(f"{_TASKS}.ion_channel_modeling", "IonChannelFittingSingleConfig"),
-        scan_config_ref=(f"{_TASKS}.ion_channel_modeling", "IonChannelFittingScanConfig"),
+        task_ref=(f"{_TASKS}.ion_channel_modeling.task", "IonChannelFittingTask"),
+        single_config_ref=(
+            f"{_TASKS}.ion_channel_modeling.config",
+            "IonChannelFittingSingleConfig",
+        ),
+        scan_config_ref=(
+            f"{_TASKS}.ion_channel_modeling.config",
+            "IonChannelFittingScanConfig",
+        ),
         asset_label=AssetLabel.task_config,
         campaign_task_config_type=TaskConfigType.ion_channel_modeling__campaign,
         campaign_generation_task_activity_type=TaskActivityType.ion_channel_modeling__config_generation,
@@ -280,25 +327,31 @@ TASK_SPECS: dict[TaskType, TaskSpec] = {
         asset_label=None,
     ),
     TaskType.morphology_containerization: TaskSpec(
-        task_ref=(f"{_TASKS}.morphology_containerization", "MorphologyContainerizationTask"),
+        task_ref=(
+            f"{_TASKS}.morphology_containerization.task",
+            "MorphologyContainerizationTask",
+        ),
         single_config_ref=(
-            f"{_TASKS}.morphology_containerization",
+            f"{_TASKS}.morphology_containerization.config",
             "MorphologyContainerizationSingleConfig",
         ),
         scan_config_ref=(
-            f"{_TASKS}.morphology_containerization",
+            f"{_TASKS}.morphology_containerization.config",
             "MorphologyContainerizationScanConfig",
         ),
         asset_label=None,
     ),
     TaskType.morphology_decontainerization: TaskSpec(
-        task_ref=(f"{_TASKS}.morphology_decontainerization", "MorphologyDecontainerizationTask"),
+        task_ref=(
+            f"{_TASKS}.morphology_decontainerization.task",
+            "MorphologyDecontainerizationTask",
+        ),
         single_config_ref=(
-            f"{_TASKS}.morphology_decontainerization",
+            f"{_TASKS}.morphology_decontainerization.config",
             "MorphologyDecontainerizationSingleConfig",
         ),
         scan_config_ref=(
-            f"{_TASKS}.morphology_decontainerization",
+            f"{_TASKS}.morphology_decontainerization.config",
             "MorphologyDecontainerizationScanConfig",
         ),
         asset_label=None,
@@ -310,9 +363,15 @@ TASK_SPECS: dict[TaskType, TaskSpec] = {
         asset_label=None,
     ),
     TaskType.morphology_metrics: TaskSpec(
-        task_ref=(f"{_TASKS}.morphology_metrics", "MorphologyMetricsTask"),
-        single_config_ref=(f"{_TASKS}.morphology_metrics", "MorphologyMetricsSingleConfig"),
-        scan_config_ref=(f"{_TASKS}.morphology_metrics", "MorphologyMetricsScanConfig"),
+        task_ref=(f"{_TASKS}.morphology_metrics.task", "MorphologyMetricsTask"),
+        single_config_ref=(
+            f"{_TASKS}.morphology_metrics.config",
+            "MorphologyMetricsSingleConfig",
+        ),
+        scan_config_ref=(
+            f"{_TASKS}.morphology_metrics.config",
+            "MorphologyMetricsScanConfig",
+        ),
         asset_label=None,
     ),
     TaskType.circuit_simplification: TaskSpec(
@@ -341,13 +400,25 @@ TASK_SPECS: dict[TaskType, TaskSpec] = {
         ),
         asset_label=None,
     ),
-    TaskType.circuit_single_build: TaskSpec(
-        task_ref=(f"{_TASKS}.build_synaptome", "MEModelSynapticModelPlacementTask"),
+    TaskType.circuit_simulation_nest_machine: TaskSpec(
+        task_ref=(f"{_NEST_SIMULATION_EXECUTION}.task", "NestCircuitSimulationExecutionTask"),
         single_config_ref=(
-            f"{_TASKS}.build_synaptome",
+            f"{_NEST_SIMULATION_EXECUTION}.config",
+            "NestCircuitSimulationExecutionSingleConfig",
+        ),
+        asset_label=None,
+        requires_package="nest",
+    ),
+    TaskType.circuit_single_build: TaskSpec(
+        task_ref=(f"{_TASKS}.build_synaptome.task", "MEModelSynapticModelPlacementTask"),
+        single_config_ref=(
+            f"{_TASKS}.build_synaptome.config",
             "MEModelSynapticModelPlacementSingleConfig",
         ),
-        scan_config_ref=(f"{_TASKS}.build_synaptome", "MEModelSynapticModelPlacementScanConfig"),
+        scan_config_ref=(
+            f"{_TASKS}.build_synaptome.config",
+            "MEModelSynapticModelPlacementScanConfig",
+        ),
         asset_label=AssetLabel.task_config,
         campaign_task_config_type=TaskConfigType.circuit_single_build__campaign,
         campaign_generation_task_activity_type=(
@@ -395,6 +466,15 @@ TASK_SPECS: dict[TaskType, TaskSpec] = {
             TaskActivityType.optimized_emodel_analysis_validation__execution
         ),
         requires_package="bluepyemodel",
+    ),
+    TaskType.memodel_validation: TaskSpec(
+        task_ref=("obi_one.scientific.validations.memodel.task", "MEModelValidationTask"),
+        single_config_ref=(
+            "obi_one.scientific.validations.memodel.task",
+            "MEModelValidationSingleConfig",
+        ),
+        asset_label=None,
+        requires_package="bluecellulab",
     ),
 }
 

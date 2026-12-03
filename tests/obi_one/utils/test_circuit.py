@@ -13,6 +13,8 @@ from obi_one.core.exception import OBIONEError
 from obi_one.db_sdk.registration.circuit import register_circuit, register_circuit_from_metadata
 from obi_one.db_sdk.registration.circuit.assets import COMPRESSED_CIRCUIT_FILENAME
 from obi_one.scientific.library.circuit import Circuit
+from obi_one.scientific.library.circuit_constants import TYPES_OF_CHEMICAL_SYNS
+from obi_one.scientific.tasks.basic_connectivity_plots import task as basic_connectivity_plots
 from obi_one.utils.circuit import (
     copy_mod_files,
     count_cells_in_simulation_node_set,
@@ -47,8 +49,12 @@ def _copy_circuit(tmp_path, circuit_name=CIRCUIT_NAME):
 
 
 def test_run_circuit_folder_compression(tmp_path):
-    """Test folder compression of a tiny circuit."""
-    circuit_path = _copy_circuit(tmp_path)
+    """Helper compresses circuit_path.parent; use a tiny synthetic tree (not a real circuit)."""
+    circuit_dir = tmp_path / "synthetic_circuit"
+    circuit_dir.mkdir()
+    circuit_path = circuit_dir / "circuit_config.json"
+    circuit_path.write_text("{}")
+    (circuit_dir / "payload.txt").write_text("compress me")
 
     result = run_circuit_folder_compression(
         circuit_path=circuit_path,
@@ -79,8 +85,28 @@ def test_run_connectivity_matrix_extraction(tmp_path):
     assert edge_pop in config
 
 
-def test_run_basic_connectivity_plots(tmp_path):
+def test_run_basic_connectivity_plots(tmp_path, monkeypatch):
     """Test basic connectivity plot generation from a connectivity matrix."""
+    # Same small-canvas patches as test_basic_connectivity_plots (4/16 of production).
+    scale = 4 / 16
+    monkeypatch.setattr(basic_connectivity_plots, "FULL_WIDTH", 4)
+    monkeypatch.setattr(
+        basic_connectivity_plots,
+        "CIRCULAR_FIGSIZE",
+        (
+            basic_connectivity_plots.CIRCULAR_FIGSIZE[0] * scale,
+            basic_connectivity_plots.CIRCULAR_FIGSIZE[1] * scale,
+        ),
+    )
+    monkeypatch.setattr(
+        basic_connectivity_plots,
+        "PROPERTY_TABLE_FIGSIZE",
+        (
+            max(basic_connectivity_plots.PROPERTY_TABLE_FIGSIZE[0] * scale, 1.0),
+            max(basic_connectivity_plots.PROPERTY_TABLE_FIGSIZE[1] * scale, 1.0),
+        ),
+    )
+
     # Set up a circuit_path (only used for naming, not for reading circuit data)
     circuit_dir = tmp_path / CIRCUIT_NAME
     circuit_dir.mkdir()
@@ -140,6 +166,36 @@ def test_get_circuit_size_small_circuit():
     assert num_syn > 0
     assert num_conn > 0
     assert num_conn <= num_syn  # connections <= synapses
+
+
+def test_get_circuit_size_connection_count_matches_materialized_connections():
+    """The streamed connection count equals the number of materialized connections."""
+    circuit_path = str(CIRCUIT_DIR / "N_10__top_nodes_dim6" / "circuit_config.json")
+    c = Circuit(name="test_small", path=circuit_path)
+    c_sonata = c.sonata_circuit
+    npop_names = Circuit.get_node_population_names(c_sonata, incl_virtual=False, incl_point=False)
+    edge_pops = [
+        e
+        for e in Circuit.get_edge_population_names(c_sonata, incl_virtual=False)
+        if c_sonata.edges[e].source.name in npop_names
+        and c_sonata.edges[e].target.name in npop_names
+    ]
+    expected = sum(
+        len(
+            list(
+                c_sonata.edges[e].iter_connections(
+                    target={"population": c_sonata.edges[e].target.name}
+                )
+            )
+        )
+        for e in edge_pops
+    )
+
+    _, _, _, num_conn = get_circuit_size(c)
+
+    assert expected > 0
+    assert num_conn == expected
+    assert isinstance(num_conn, int)
 
 
 def test_get_circuit_size_pair_circuit():
@@ -361,6 +417,24 @@ def test_get_circuit_properties_pair_circuit():
     assert has_point_neurons is False
     assert has_electrical_cell_models is True
     assert has_spines is False
+
+
+def test_get_circuit_properties_nest_point_circuit():
+    """SONATA-extension NEST populations count as point neurons and chemical synapses."""
+    node_pop = MagicMock(size=3, type="nest_point", property_names=[])
+    edge_pop = MagicMock(size=5, type="nest_chemical", property_names=[])
+    circuit = MagicMock()
+    nodes, edges = circuit.sonata_circuit.nodes, circuit.sonata_circuit.edges
+    nodes.population_names = ["nodes"]
+    nodes.__getitem__.side_effect = lambda _: node_pop
+    edges.population_names = ["edges"]
+    edges.__getitem__.side_effect = lambda _: edge_pop
+
+    has_morphologies, has_point_neurons, _, _ = get_circuit_properties(circuit)
+
+    assert has_morphologies is False
+    assert has_point_neurons is True
+    assert "nest_chemical" in TYPES_OF_CHEMICAL_SYNS
 
 
 def test_get_circuit_properties_single_neuron_circuit():

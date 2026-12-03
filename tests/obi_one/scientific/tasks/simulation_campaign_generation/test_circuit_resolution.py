@@ -16,7 +16,7 @@ import pytest
 from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.scientific.blocks.morphology_locations.random import RandomMorphologyLocations
 from obi_one.scientific.blocks.recordings.extracellular import (
-    ExtracellularElectrodeArrayRecordingBlock,
+    SummedExtracellularElectrodeArrayRecordingBlock,
 )
 from obi_one.scientific.blocks.stimuli.stimulus import ConstantCurrentClampSomaticStimulus
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
@@ -24,6 +24,12 @@ from obi_one.scientific.from_id.extracellular_recording_array_from_id import (
     SimulatableExtracellularRecordingArrayFromID,
 )
 from obi_one.scientific.library.circuit import Circuit
+from obi_one.scientific.tasks.generate_simulations.config.brian2.brian2_circuit import (
+    Brian2CircuitSimulationSingleConfig,
+)
+from obi_one.scientific.tasks.generate_simulations.config.nest.nest_circuit import (
+    NestCircuitSimulationSingleConfig,
+)
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
     CircuitSimulationSingleConfig,
 )
@@ -35,6 +41,7 @@ from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest impo
     FakeDBClient,
     RecordedCall,
     build_config,
+    copy_point_circuit,
     generate,
 )
 
@@ -215,7 +222,7 @@ class TestRecordingArrayCircuit:
             CircuitSimulationSingleConfig,
             circuit=CircuitFromID(id_str=CIRCUIT_ID),
             blocks={
-                "LFP": ExtracellularElectrodeArrayRecordingBlock(
+                "LFP": SummedExtracellularElectrodeArrayRecordingBlock(
                     electrode_array=SimulatableExtracellularRecordingArrayFromID(id_str=ARRAY_ID)
                 )
             },
@@ -259,3 +266,53 @@ class TestCircuitResolutionErrors:
 
         with pytest.raises(OBIONEError, match="Failed to resolve circuit!"):
             generate(config, tmp_path)
+
+
+class TestTargetSimulator:
+    """A circuit declaring another simulator is refused before anything is generated.
+
+    The job is dispatched on the simulation config's ``target_simulator``, so it would otherwise
+    reach a runner that cannot simulate the circuit.
+    """
+
+    @pytest.mark.parametrize(
+        "config_class", [Brian2CircuitSimulationSingleConfig, CircuitSimulationSingleConfig]
+    )
+    def test_a_nest_circuit_is_refused(self, config_class, tmp_path):
+        circuit = copy_point_circuit(tmp_path / "nest", target_simulator="NEST", nest=True)
+        config = build_config(config_class, circuit=circuit)
+
+        with pytest.raises(ConfigValidationError, match="targets the NEST simulator"):
+            generate(config, tmp_path / "output")
+
+        assert not (tmp_path / "output" / "0" / "simulation_config.json").exists()
+
+    @pytest.mark.parametrize(
+        ("config_class", "simulator"),
+        [(CircuitSimulationSingleConfig, "NEURON"), (NestCircuitSimulationSingleConfig, "NEST")],
+    )
+    def test_a_brian2_circuit_is_refused(self, config_class, simulator, point_circuit):
+        config = config_class.empty_config()
+
+        with pytest.raises(ConfigValidationError, match=f"simulates with {simulator}"):
+            config.validate_circuit(point_circuit)
+
+    def test_nest_refuses_a_nest_typed_circuit_declared_for_neuron(self, tmp_path):
+        circuit = copy_point_circuit(tmp_path / "nest", target_simulator="NEURON", nest=True)
+
+        with pytest.raises(ConfigValidationError, match="targets the NEURON simulator"):
+            NestCircuitSimulationSingleConfig.empty_config().validate_circuit(circuit)
+
+    @pytest.mark.parametrize("circuit_simulator", ["NEURON", "CORENEURON", None])
+    def test_neuron_accepts_a_neuron_coreneuron_or_undeclared_circuit(self, circuit_simulator):
+        config = CircuitSimulationSingleConfig.empty_config()
+        sonata = {} if circuit_simulator is None else {"target_simulator": circuit_simulator}
+        circuit = SimpleNamespace(name="c", sonata_circuit=SimpleNamespace(config=sonata))
+
+        config.validate_circuit(circuit)
+
+    def test_brian2_accepts_an_undeclared_circuit(self, tmp_path):
+        circuit = copy_point_circuit(tmp_path / "undeclared", target_simulator=None)
+        config = build_config(Brian2CircuitSimulationSingleConfig, circuit=circuit)
+
+        generate(config, tmp_path / "output")

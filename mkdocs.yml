@@ -17,9 +17,12 @@ nav:
   - Single Cell Simulations: scs.md
   - Small Circuit Simulations: scircuit.md
   - Brian2 Point Neuron Simulations: brian2.md
+  - NEST Point Neuron Simulations: nest.md
   - Ion Channel Model Fitting: ion-channel-fitting.md
   - Circuit Simplification: circuit-simplification.md
   - ME-model Build: memodel-build.md
+  - EM Cell Mesh Conversion: em-cell-mesh-conversion.md
+  - Neuronal Manipulation Properties: neuronal-manipulation-properties.md
 
 # Plugins
 plugins:

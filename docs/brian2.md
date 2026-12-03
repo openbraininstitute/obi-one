@@ -5,14 +5,11 @@ tags:
 
 # Brian2 Point Neuron Simulations
 
-Brian2 simulations in OBI-ONE run point neuron networks from a SONATA circuit, targeting the
-[Brian2](https://brian2.readthedocs.io/) simulator instead of NEURON. They are configured with
-`Brian2CircuitSimulationScanConfig` (or `Brian2CircuitSimulationSingleConfig` for a single
-coordinate), which emits a `simulation_config.json` with `target_simulator: "Brian2"`.
+Brian2 simulations in OBI-ONE run point neuron networks from a SONATA circuit, targeting the [Brian2](https://brian2.readthedocs.io/) simulator instead of NEURON. They are configured with `Brian2CircuitSimulationScanConfig` (or `Brian2CircuitSimulationSingleConfig` for a single coordinate), which emits a `simulation_config.json` with `target_simulator: "Brian2"`.
 
-The generated config is executed by
-`obi_one/scientific/library/simulation/brian2/simulate_brian2.py`, which translates the SONATA
-config into a Brian2 network.
+Campaign/config generation does not need the Brian2 Python package. Running a simulation does: install the optional extra with `make install-brian2` or `pip install 'obi-one[brian2]'`. Launch-system jobs use `launch_scripts/launch_brian2_simulation/dependencies/brian2.txt`.
+
+The generated config is executed by `obi_one/scientific/library/simulation/brian2/simulate_brian2.py`, which translates the SONATA config into a Brian2 network.
 
 ## Overview
 
@@ -109,9 +106,7 @@ A recording without a neuron set records every neuron in the circuit, so on a wh
 
 All three become SONATA `connection_overrides`, applied part-way through the run at the timestamps the
 block references. Brian2 honours a connection override's `weight` and `synapse_delay_override`,
-and raises on `spont_minis`, `synapse_configure`, `modoverride` and the neuromodulation fields —
-so the mechanism-specific manipulations (`SynapticMgManipulation`,
-`ScaleAcetylcholineUSESynapticManipulation`) are not offered.
+and raises on `spont_minis`, `synapse_configure`, `modoverride` and the neuromodulation fields, which no manipulation block emits.
 
 `weight` is a factor on each synapse's weight as the circuit defines it, not on its current value,
 so overrides never compound: a Connect (weight 1) after a Disconnect (weight 0) restores the
@@ -141,6 +136,8 @@ the 20-neuron `sugar` set is the natural target.
 
 A Brian2 configuration also refuses, before generating anything, a circuit that does not have
 exactly one point node population, since the runner cannot build a network from it.
+
+Like every simulation configuration, it also refuses a circuit whose `target_simulator` names another simulator, such as a NEST circuit: the job is dispatched on the simulation config's `target_simulator`, so it would reach a runner that cannot simulate the circuit. A circuit that declares no `target_simulator` is accepted, and NEURON and CoreNEURON count as the same simulator.
 
 ## Progress
 

@@ -130,7 +130,7 @@ When registering a new **`TaskType`**:
 
 ## Testing
 
-- **pytest** with `pytest-cov`, `pytest-freezer` (time), `pytest-httpx` (HTTP mocking)
+- **pytest** with `pytest-cov`, `pytest-xdist` (`-n auto`), `pytest-freezer` (time), `pytest-httpx` (HTTP mocking)
 - Test paths: `tests/` and `examples/`
 - Tests mirror source structure: `tests/core/`, `tests/scientific/`, `tests/app/`, `tests/tasks/`
 - Tests use class-based organization (`class TestFoo:` with `def test_*` methods)
@@ -157,8 +157,8 @@ Read [`docs/gui-definition-spec/gui-definition.md`](docs/gui-definition-spec/gui
 
 - Package manager: **uv** (>=0.9.22)
 - entitysdk is always kept at latest version (`make compile-deps` enforces this)
-- Key scientific deps: bluepysnap, brainbuilder, neurom, bluepyefe, connectome-utilities, caveclient
-- Optional scientific extras include `bluecellulab` (BlueCelluLab simulation / MEModel validation), `emodel` (bluepyemodel + bluecellulab), `simplification` (sonata-simplify; brings bluecellulab transitively), `meshing`, `connectivity`, and `bluerecording`. The `service` extra also pulls `connectivity` and `emodel`.
+- Key scientific deps: bluepysnap, neurom, bluepyefe, connectome-utilities, caveclient
+- Optional scientific extras include `bluecellulab` (BlueCelluLab simulation / MEModel validation), `brian2` (Brian2 SONATA simulation runner), `circuit-extraction` (brainbuilder subcircuit extraction), `emodel` (bluepyemodel + bluecellulab), `simplification` (sonata-simplify; brings bluecellulab transitively), `meshing`, `connectivity`, and `bluerecording`. The `service` extra also pulls `emodel`.
 
 ## CI/CD
 

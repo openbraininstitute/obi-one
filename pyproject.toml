@@ -33,26 +33,21 @@ dependencies = [
     # `make compile-deps` updates the uv lock file and ensures entitysdk is at the latest version.
     # WARNING: `make upgrade-deps` upgrades all dependencies (including optional) and may introduce breaking changes.
     # Add an upper bound version only if automatic upgrades must be prevented.
-    "entitysdk>=0.19.33",
+    "entitysdk>=0.22",
     "pydantic>=2.10.6",
     # -- SCIENTIFIC
-    "aiofiles",
     "bluepyefe>=2.3.59",
     "bluepysnap>=3.0.10",
-    "brainbuilder>=0.20.9",
-    "brian2",
     "caveclient>=7.11.0",
     "connectome-utilities>=0.4.18",
     "connectome-manipulator>=1.0.4",
     "morph_spines>=1.1.0",
     "morph-tool",
     "neurom",
-    "libsonata>=0.2.0",
+    "libsonata>=0.2.4",  # NEST circuits since 0.2.3
     "obi-auth>=1.0.0",
     "psutil>=6.1.0",
-    "pylmesh",
-    "python-multipart>=0.0.26",
-    "obp-accounting-sdk>=0.6.8",
+    "pylmesh>=0.1.3",
     "numpy",
     "scipy",
 ]
@@ -60,11 +55,18 @@ dependencies = [
 [project.optional-dependencies]
 # BLUECELLULAB - optional, needed for BlueCelluLab simulation, MEModel calibration/validation,
 # and circuit HOC initialization checks
-bluecellulab = ["bluecellulab>=2.6.104"]
+bluecellulab = ["bluecellulab>=2.6.113"]
+
+# BRIAN2 - optional, needed to run Brian2 SONATA simulations
+# (simulate_brian2 / circuit_simulation_brian2_machine). Config generation does not need it.
+brian2 = ["brian2"]
+
+# CIRCUIT EXTRACTION - optional, needed for brainbuilder subcircuit extraction
+circuit-extraction = ["brainbuilder>=0.20.9"]
 
 # EMODEL - optional, needed for emodel optimisation workflows (extraction, optimisation, validation).
 # Includes bluecellulab for MEModel calibration and validation after fitting.
-emodel = ["bluepyemodel>=1.0.50", "bluecellulab>=2.6.104"]
+emodel = ["bluepyemodel>=1.0.50", "bluecellulab>=2.6.113"]
 
 # CONNECTIVITY - optional, needed for analysis & plot generation
 connectivity = ["connectome-analysis>=1.0.1", "networkx>=3.4.2"]
@@ -74,7 +76,11 @@ meshing = ["ultraliser>=2.1.9"]
 
 # SIMPLIFICATION - optional, private dependency needed to run circuit simplification.
 # sonata-simplify already depends on bluecellulab.
-simplification = ["sonata-simplify[simulation,reduction]>=0.2.6"]
+simplification = ["sonata-simplify[simulation,reduction]>=0.3.0"]
+
+# NEST - optional, needed to convert/run NEST point-neuron SONATA-extension simulations.
+# libsonata and h5py are already core dependencies; only NEST and NESTML are task-scoped here.
+nest = ["nest-simulator>=3.8", "nestml>=8.0.0"]
 
 # NOTEBOOKS - optional, needed to run the notebooks locally
 notebooks = [
@@ -86,14 +92,13 @@ notebooks = [
 ]
 
 # SERVICE - optional, needed to run obi-one as a service.
-# Includes connectivity and emodel (needed by the production image and service tests).
 # The Docker image and `make install-service` install this extra only (plus default/dev groups).
 service = [
-    "obi-one[connectivity,emodel]",
+    "obi-one[emodel]",
     "cachetools>=5.5.2",
     "fastapi",
     "httpx>=0.28.1",
-    "obp-accounting-sdk>=0.6.8",
+    "obp-accounting-sdk>=0.7.0",
     "pydantic-core",
     "pydantic-settings>=2.8.1",
     "pyjwt>=2.10.1",
@@ -104,8 +109,8 @@ service = [
 ]
 
 # ALL - convenience alias to install all optional dependencies.
-# connectivity and emodel are listed explicitly (also pulled by service) so all stays complete if they leave service later.
-all = ["obi-one[bluecellulab,connectivity,emodel,meshing,notebooks,service]"]
+# emodel is listed explicitly (also pulled by service) so all stays complete if it leaves service later.
+all = ["obi-one[bluecellulab,brian2,circuit-extraction,connectivity,emodel,meshing,nest,notebooks,service]"]
 
 # BLUERECORDING - optional, needed for extracellular recording array tasks.
 # neurodamus 4.2.8 frees the memory of the cells built in each batch.
@@ -119,6 +124,7 @@ dev = [
     "pytest-cov",
     "pytest-freezer>=0.4.9",
     "pytest-httpx>=0.35.0",
+    "pytest-xdist",
     "respx>=0.22.0",
     "ruff",
     "ty>=0.0.35",
@@ -248,6 +254,10 @@ max-branches = 12
 max-statements = 50
 max-public-methods = 60
 
+[tool.ty.analysis]
+# PyNEST builds its API at runtime
+replace-imports-with-any = ["nest"]
+
 [tool.ty.src]
 include = ["app", "obi_one", "launch_scripts"]
 # Legacy modules kept for reference; excluded from ty type checking.
@@ -263,6 +273,8 @@ addopts = [
     "--import-mode=importlib",
     "-vv",
     "-ra",
+    "-n",
+    "auto",
     "--durations=10",
     "--durations-min=1.0",
     "-m not integration",

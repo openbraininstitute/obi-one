@@ -1,8 +1,10 @@
 """How recording blocks become the ``reports`` section of the generated SONATA config."""
 
+import typing
 from typing import get_args
 
 import pytest
+from pydantic import ValidationError
 
 from obi_one.core.exception import OBIONEError
 from obi_one.core.tuple import NamedTuple
@@ -20,6 +22,7 @@ from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit 
 from obi_one.scientific.unions_and_references.recordings import (
     Brian2RecordingUnion,
     IonChannelModelRecordingUnion,
+    NestRecordingUnion,
     RecordingUnion,
 )
 from obi_one.scientific.unions_and_references.simulations import (
@@ -95,6 +98,24 @@ class TestUnionCoverage:
             "SimulationDtSomaVoltageRecording",
             "SimulationDtTimeWindowSomaVoltageRecording",
         }
+
+    def test_nest_offers_the_soma_recordings_with_a_timestep_of_their_own(self):
+        """NEST samples a report every whole number of steps, so a Timestep of its own works.
+
+        The simulation-timestep variants share their titles, so offering them too would list two
+        entries the form cannot tell apart; a Timestep of 0.025 ms records every step.
+        """
+        assert union_member_names(NestRecordingUnion) == {
+            "SomaVoltageRecording",
+            "TimeWindowSomaVoltageRecording",
+        }
+
+    def test_the_variants_a_simulator_offers_have_distinct_titles(self):
+        """The form tells the offered recordings apart by their titles."""
+        for union in (NestRecordingUnion, Brian2RecordingUnion):
+            members = typing.get_args(typing.get_args(union)[0])
+            titles = [member.title for member in members]
+            assert len(titles) == len(set(titles))
 
 
 class TestSomaVoltageRecording:
@@ -182,6 +203,19 @@ class TestTimeWindowSomaVoltageRecording:
         result = generate(config, tmp_path)
 
         assert result.reports["Window"]["end_time"] == pytest.approx(10.0)
+
+    def test_sweeping_one_bound_is_accepted(self):
+        recording = TimeWindowSomaVoltageRecording(start_time=[0.0, 10.0], end_time=100.0)
+
+        assert recording.start_time == [0.0, 10.0]
+
+    def test_a_swept_bound_reaching_the_other_is_refused(self):
+        with pytest.raises(ValidationError, match=r"\(100.0 to 100.0 ms\)"):
+            TimeWindowSomaVoltageRecording(start_time=[0.0, 100.0], end_time=100.0)
+
+    def test_a_backwards_window_is_a_validation_error(self):
+        with pytest.raises(ValidationError, match="End time must be later than start time"):
+            TimeWindowSomaVoltageRecording(start_time=60.0, end_time=20.0)
 
 
 class TestReportsSection:
