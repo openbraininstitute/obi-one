@@ -94,6 +94,8 @@ CONTINUOUS_STIMULI = {
 SPIKE_STIMULI = [
     "PoissonSpikeStimulus",
     "FullySynchronousSpikeStimulus",
+    "FrequencyRepeatingSynchronousSpikeStimulus",
+    "IntervalRepeatingSynchronousSpikeStimulus",
     "SinusoidalPoissonSpikeStimulus",
     "InterSpikeIntervalDistributionSpikeStimulus",
     "SpikeTimeDistributionSpikeStimulus",

@@ -159,6 +159,8 @@ class TestOfferedBlocks:
             "SimulationDtSinusoidalCurrentClampSomaticStimulus",
             "PoissonSpikeStimulus",
             "FullySynchronousSpikeStimulus",
+            "FrequencyRepeatingSynchronousSpikeStimulus",
+            "IntervalRepeatingSynchronousSpikeStimulus",
             "SinusoidalPoissonSpikeStimulus",
             "InterSpikeIntervalDistributionSpikeStimulus",
             "SpikeTimeDistributionSpikeStimulus",
