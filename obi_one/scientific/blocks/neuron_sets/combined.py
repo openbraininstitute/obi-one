@@ -9,6 +9,9 @@ from pydantic import Field
 from obi_one.core.block_reference import BlockReference
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.scientific.blocks.neuron_sets.base import NeuronSet, NeuronSetPopulationType
+from obi_one.scientific.blocks.neuron_sets.constants import (
+    COMBINED_NEURON_SET_TITLE,
+)
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.entity_property_types import (
     CircuitUsability,
@@ -208,7 +211,7 @@ class CombinedBaseNeuronSet(NeuronSet, abc.ABC):
 class CombinedNeuronSet(CombinedBaseNeuronSet):
     """Combine neuron sets of any type."""
 
-    title: ClassVar[str] = "Combined (Any)"
+    title: ClassVar[str] = COMBINED_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use neuron sets of any type combined with set operations."
         " Operations will be applied from top to bottom."
@@ -256,7 +259,7 @@ class CombinedNeuronSet(CombinedBaseNeuronSet):
 class BiophysicalCombinedNeuronSet(CombinedBaseNeuronSet):
     """Combine biophysical neuron sets."""
 
-    title: ClassVar[str] = "Combined (biophysical)"
+    title: ClassVar[str] = COMBINED_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use biophysical neuron sets combined with set operations."
         " Operations will be applied from top to bottom."
@@ -306,7 +309,7 @@ class BiophysicalCombinedNeuronSet(CombinedBaseNeuronSet):
 class VirtualCombinedNeuronSet(CombinedBaseNeuronSet):
     """Combine virtual neuron sets."""
 
-    title: ClassVar[str] = "Combined (virtual)"
+    title: ClassVar[str] = COMBINED_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use virtual neuron sets combined with set operations."
         " Operations will be applied from top to bottom."
@@ -354,7 +357,7 @@ class VirtualCombinedNeuronSet(CombinedBaseNeuronSet):
 class NonVirtualCombinedNeuronSet(CombinedBaseNeuronSet):
     """Combine non-virtual neuron sets."""
 
-    title: ClassVar[str] = "Combined (non-virtual)"
+    title: ClassVar[str] = COMBINED_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use non-virtual neuron sets combined with set operations."
         " Operations will be applied from top to bottom."
@@ -404,7 +407,7 @@ class NonVirtualCombinedNeuronSet(CombinedBaseNeuronSet):
 class PointCombinedNeuronSet(CombinedBaseNeuronSet):
     """Combine point neuron sets."""
 
-    title: ClassVar[str] = "Combined (point)"
+    title: ClassVar[str] = COMBINED_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use point neuron sets combined with set operations."
         " Operations will be applied from top to bottom."

@@ -10,6 +10,7 @@ import bluepysnap as snap
 
 from obi_one.core.block import Block
 from obi_one.core.exception import ConfigValidationError
+from obi_one.core.schema import SchemaKey
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.circuit_constants import (
     TYPES_OF_BIOPHYS_NODES,
@@ -31,6 +32,15 @@ class NeuronSetPopulationType(StrEnum):
     ANY = "any"
 
 
+POPULATION_TYPE_BLOCK_GROUPS = {
+    NeuronSetPopulationType.BIOPHYSICAL: "Biophysical neurons by...",
+    NeuronSetPopulationType.POINT: "Point neurons by...",
+    NeuronSetPopulationType.VIRTUAL: "Virtual neurons by...",
+    NeuronSetPopulationType.NONVIRTUAL: "Biophysical and point neurons by...",
+    NeuronSetPopulationType.ANY: "Neurons of any type by...",
+}
+
+
 class SonataPopulationType(StrEnum):
     BIOPHYSICAL = "biophysical"
     POINT = "point"
@@ -47,6 +57,15 @@ class NeuronSet(Block, abc.ABC):
     """
 
     _neuron_set_population_type: ClassVar[NeuronSetPopulationType]
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        """Group the neuron set by its population type when the UI offers it."""
+        super().__init_subclass__(**kwargs)
+        population_type = getattr(cls, "_neuron_set_population_type", None)
+        if population_type is not None:
+            cls.model_config["json_schema_extra"][SchemaKey.BLOCK_TYPE_GROUP] = (  # ty:ignore[invalid-key]
+                POPULATION_TYPE_BLOCK_GROUPS[population_type]
+            )
 
     def get_neuron_set_population_type(self) -> NeuronSetPopulationType:
         return self._neuron_set_population_type

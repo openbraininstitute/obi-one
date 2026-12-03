@@ -5,6 +5,10 @@ from pydantic import Field
 
 from obi_one.core.fill_none_references import BlockDefault
 from obi_one.core.schema import SchemaKey, UIElement
+from obi_one.scientific.blocks.neuron_sets.constants import (
+    NEURON_SET_ADD_NEW_DESCRIPTION,
+    NEURON_SET_ADD_NEW_TITLE,
+)
 from obi_one.scientific.blocks.neuron_sets.specific import AllVirtualNeurons
 from obi_one.scientific.from_id.circuit_from_id import (
     MEModelWithSynapsesCircuitFromID,
@@ -102,6 +106,8 @@ class MEModelWithSynapsesCircuitSimulationScanConfig(CircuitSimulationScanConfig
             SchemaKey.UI_ELEMENT: UIElement.BLOCK_DICTIONARY,
             SchemaKey.REFERENCE_TYPES: ALL_NEURON_SETS_REFERENCE_TYPES,
             SchemaKey.SINGULAR_NAME: "Neuron Set",
+            SchemaKey.ADD_NEW_TITLE: NEURON_SET_ADD_NEW_TITLE,
+            SchemaKey.ADD_NEW_DESCRIPTION: NEURON_SET_ADD_NEW_DESCRIPTION,
             SchemaKey.GROUP: BlockGroup.TARGETING_BLOCK_GROUP,
             SchemaKey.GROUP_ORDER: 0,
         },

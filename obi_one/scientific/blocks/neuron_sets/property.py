@@ -8,10 +8,7 @@ from pydantic import Field, model_validator
 from obi_one.core.base import OBIBaseModel
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.scientific.blocks.neuron_sets.constants import (
-    BIOPHYSICAL_NEURON_SET_TITLE_SUFFIX,
-    POINT_NEURON_SET_TITLE_SUFFIX,
-    PROPERTY_NEURON_SET_TITLE_PREFIX,
-    VIRTUAL_NEURON_SET_TITLE_SUFFIX,
+    PROPERTY_NEURON_SET_TITLE,
 )
 from obi_one.scientific.blocks.neuron_sets.population import (
     BiophysicalPopulationNeuronSetMixin,
@@ -158,9 +155,7 @@ class BiophysicalPopulationPropertyNeuronSet(
     Resolved in one selected biophysical node population.
     """
 
-    title: ClassVar[str] = (
-        f"{PROPERTY_NEURON_SET_TITLE_PREFIX}{BIOPHYSICAL_NEURON_SET_TITLE_SUFFIX}"
-    )
+    title: ClassVar[str] = PROPERTY_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use neurons based on properties, resolved in a single biophysical population."
     )
@@ -175,7 +170,7 @@ class VirtualPopulationPropertyNeuronSet(
     Resolved in one selected virtual node population.
     """
 
-    title: ClassVar[str] = f"{PROPERTY_NEURON_SET_TITLE_PREFIX}{VIRTUAL_NEURON_SET_TITLE_SUFFIX}"
+    title: ClassVar[str] = PROPERTY_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use neurons based on properties, resolved in a single virtual population."
     )
@@ -190,7 +185,7 @@ class PointPopulationPropertyNeuronSet(
     Resolved in one selected point neuron population.
     """
 
-    title: ClassVar[str] = f"{PROPERTY_NEURON_SET_TITLE_PREFIX}{POINT_NEURON_SET_TITLE_SUFFIX}"
+    title: ClassVar[str] = PROPERTY_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use neurons based on properties, resolved in a single point neuron population."
     )
