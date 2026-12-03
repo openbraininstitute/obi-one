@@ -164,6 +164,7 @@ def compile_mechanisms(
     mechanisms_dirs: list[Path],
     simulation_backend: SimulationBackend,
     cache_dir: Path | None = None,
+    coreneuron: bool = True,
 ) -> MechanismBuild:
 
     match simulation_backend:
@@ -177,6 +178,7 @@ def compile_mechanisms(
                 output_dir=output_dir,
                 mechanisms_dirs=mechanisms_dirs,
                 cache_dir=cache_dir,
+                coreneuron=coreneuron,
             )
         case _:
             msg = f"Unsupported simulation backend {simulation_backend}."
@@ -215,7 +217,8 @@ def _compile_neurodamus_mechanisms(
     output_dir: Path,
     mechanisms_dirs: list[Path],
     cache_dir: Path | None = None,
-) -> NeurodamusMechanismBuild:
+    coreneuron: bool = True,
+) -> MechanismBuild:
     path = f"/opt/obi/:{os.environ['PATH']}"
     if shutil.which("neurodamus-compile-mods", path=path) is None:
         msg = (
@@ -231,9 +234,10 @@ def _compile_neurodamus_mechanisms(
             *(arg for d in mechanisms_dirs for arg in ("--input-dir", str(d.absolute()))),
             "--output-dir",
             str(output_dir),
+            # neurodamus >= 4.3.0 lets --input-dir mods override these on a name clash.
             "--with-internal-mods",
             "--simulator",
-            "coreneuron",
+            "coreneuron" if coreneuron else "neuron",
             "--output-type",
             "json",
             "--cache-dir",
@@ -254,6 +258,9 @@ def _compile_neurodamus_mechanisms(
             f"outside the output directory {output_dir}."
         )
         raise RuntimeError(msg)
+
+    if not coreneuron:
+        return NeuronMechanismBuild(libnrnmech_path=libnrnmech_path)
 
     return NeurodamusMechanismBuild(
         libnrnmech_path=libnrnmech_path,
