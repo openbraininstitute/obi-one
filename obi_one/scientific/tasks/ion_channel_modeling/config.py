@@ -154,7 +154,7 @@ class BlockGroup(StrEnum):
 class HodgkinHuxleyIonChannelModel(Block):
     """The channel model to fit: one equation per gating variable, plus their exponents."""
 
-    title: ClassVar[str] = "Depolarization-activated ion channel model (Hodgkin-Huxley, e.g. Kv)"
+    title: ClassVar[str] = "Hodgkin-Huxley ion channel model"
 
     m_power: Annotated[int, Field(ge=1, le=4)] | list[Annotated[int, Field(ge=1, le=4)]] = Field(
         title=r"$m$ exponent in channel equation",
@@ -279,9 +279,7 @@ class HyperpolarizationActivatedIonChannelModel(Block):
     cation current, with its reversal potential set rather than read from an ion.
     """
 
-    title: ClassVar[str] = (
-        "Hyperpolarization-activated ion channel model (Hodgkin-Huxley, e.g. HCN)"
-    )
+    title: ClassVar[str] = "Hyperpolarization-activated (HCN) ion channel model"
 
     m_power: Annotated[int, Field(ge=1, le=4)] | list[Annotated[int, Field(ge=1, le=4)]] = Field(
         title=r"$m$ exponent in channel equation",
@@ -420,9 +418,9 @@ class IonChannelFittingScanConfig(InfoScanConfig):
         description=(
             "The channel model to fit: an equation per gating variable, and the exponents of "
             r"the gates in the channel equation $g = \bar{g} \cdot m^p \cdot h^q$. "
-            "Both are Hodgkin-Huxley models. Depolarization-activated for channels opened by "
-            "depolarization, like Kv channels; hyperpolarization-activated for channels opened "
-            "by hyperpolarization, like HCN channels, that have no inactivation gate $h$. "
+            "Hodgkin-Huxley for channels opened by depolarization, like Kv channels; "
+            "hyperpolarization-activated for channels opened by hyperpolarization, like HCN "
+            "channels, that have no inactivation gate $h$. "
             "The model must match the channel of the recordings."
         ),
         json_schema_extra={
