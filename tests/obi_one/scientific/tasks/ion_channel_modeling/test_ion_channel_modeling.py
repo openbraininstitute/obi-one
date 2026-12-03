@@ -464,6 +464,7 @@ def test_the_fit_uses_the_resolved_properties(tmp_path, monkeypatch):
         mechanisms_dirs=[tmp_path / "mechanisms"],
         simulation_backend=ion_channel_modeling.SimulationBackend.neurodamus,
         cache_dir=None,
+        coreneuron=False,
     )
     assert plot.call_args.args == (tmp_path, tmp_path / "libnrnmech.so")
     assert plot.call_args.kwargs["mech_suffix"] == "kv62_fast"
