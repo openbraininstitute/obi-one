@@ -5,7 +5,7 @@ tags:
 
 # Circuit Simplification
 
-Circuit simplification produces a reduced, simulatable SONATA circuit from a biophysically detailed parent circuit using the [sonata-simplify](https://github.com/openbraininstitute/sonata-simplify) pipeline (optional extra: `pip install 'obi-one[simplification]'`, which pulls `sonata-simplify>=0.2.6`; bluecellulab comes in as a sonata-simplify dependency). The selected algorithm registers one derived `Circuit` entity, linked to the parent by a `circuit_simplification` derivation.
+Circuit simplification produces a reduced, simulatable SONATA circuit from a biophysically detailed parent circuit using the [sonata-simplify](https://github.com/openbraininstitute/sonata-simplify) pipeline (optional extra: `pip install 'obi-one[simplification]'`, which pulls `sonata-simplify>=0.3.0`; bluecellulab comes in as a sonata-simplify dependency). The selected algorithm registers one derived `Circuit` entity, linked to the parent by a `circuit_simplification` derivation.
 
 ## Key Components
 
@@ -21,7 +21,7 @@ The `CircuitSimplificationScanConfig` class (located in `obi_one/scientific/task
 
 The available algorithm blocks map to a base algorithm in sonata-simplify plus an optional exporter (`ALGORITHM_EXPORT_MAP` in `obi_one/scientific/tasks/circuit_simplification/algorithms/metadata.py`):
 
-- `single_compartment` — reduces each biophysical cell to a single compartment with Rössert synaptic correction filters; output stays NEURON-compatible. Options: `filter_poles` (1-4, scannable; 1 and 2 use dedicated ProbFilt mods, 3-4 the zero-padded 5-pole mods), `filter_method` (`timedomain` or the faster passive `impedance` approximation) and `strict_filters` (default on, so failed filter fits fail the task instead of falling back to pass-through filters).
+- `single_compartment` — reduces each biophysical cell to a single compartment with Rössert synaptic correction filters; output stays NEURON-compatible. Options: `filter_poles` (1-4, scannable; 1 and 2 use dedicated ProbFilt mods, 3-4 the zero-padded 5-pole mods), `filter_method` (`timedomain` or the faster passive `impedance` approximation) and `strict_filters` (default on, so failed filter fits fail the task instead of falling back to pass-through filters). The task does not compile mechanisms: sonata-simplify compiles the circuit's own, together with BlueCelluLab's bundled MOD files. Circuits rarely ship `TTXDynamicsSwitch`, and without it the filter probes cannot block sodium channels with TTX.
 - `lif_nest`, `adex_nest`, `adex_brian2`, `izhikevich_nest`, `glif_nest`, `gif_nest` — convert cells to point-neuron models and export the circuit to the SONATA-extension NEST format (`nest_format="sonata-extension"`, populations of type `nest_point` and `nest_chemical`) or to Brian2 SONATA format.
 - `neuron_reduce` — impedance-based morphology reduction to reduced multi-compartment ME-models (Amsalem et al. 2020); NEURON output.
 - `neat_reduction` (experimental) — NEAT compartment reduction preserving transfer impedance at selected fit locations; NEURON output.
