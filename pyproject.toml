@@ -72,7 +72,7 @@ emodel = ["bluepyemodel>=1.0.50", "bluecellulab>=2.6.113"]
 connectivity = ["connectome-analysis>=1.0.1", "networkx>=3.4.2"]
 
 # MESHING - optional, private dependency needed for skeletonization and mesh LOD generation
-meshing = ["ultraliser>=2.1.9"]
+meshing = ["ultraliser>=3.0.6"]
 
 # SIMPLIFICATION - optional, private dependency needed to run circuit simplification.
 # sonata-simplify already depends on bluecellulab.
