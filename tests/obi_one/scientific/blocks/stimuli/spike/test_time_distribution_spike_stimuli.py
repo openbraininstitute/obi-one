@@ -11,6 +11,7 @@ from obi_one.scientific.blocks.neuron_sets.deprecated import IDNeuronSet
 from obi_one.scientific.blocks.stimuli.spike.time_distribution import (
     SpikeTimeDistributionSpikeStimulus,
 )
+from obi_one.scientific.blocks.timestamps.regular import RegularTimestamps
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
 from obi_one.scientific.unions_and_references.distributions import AllDistributionsReference
 from obi_one.scientific.unions_and_references.neuron_sets import VirtualNeuronSetReference
@@ -291,6 +292,25 @@ class TestSpikeTimeDistributionSpikeStimulus:
         assert isinstance(distribution, FloatUniformDistribution)
         assert distribution.low == 0.0  # ruff: ignore[float-equality-comparison]
         assert distribution.high == 25.0  # ruff: ignore[float-equality-comparison]
+
+    @pytest.mark.parametrize("resample_each_repetition", [False, True])
+    def test_timestamp_offset_is_applied_once(self, monkeypatch, resample_each_repetition):
+        """Spikes land at timestamp + offset + relative spike time, for every repetition."""
+        stimulus = _make_time_distribution_stimulus(
+            duration=25.0, resample_each_repetition=resample_each_repetition
+        )
+        stimulus.timestamp_offset = 10.0
+        _patch_distribution_ref(monkeypatch, stimulus, FloatConstantDistribution(value=5.0))
+        _patch_timestamps_ref(
+            monkeypatch,
+            stimulus,
+            RegularTimestamps(start_time=100.0, interval=50.0, number_of_repetitions=2),
+        )
+        _patch_number_of_spikes(monkeypatch, 1)
+
+        spikes_by_gid = stimulus.generate_spikes_by_gid([0])
+
+        assert sorted(spikes_by_gid[0]) == [115.0, 165.0]
 
 
 class TestSpikeTimeStimulusIndexingConvention:

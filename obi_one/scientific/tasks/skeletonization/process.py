@@ -2,6 +2,7 @@ import logging
 from inspect import signature
 from pathlib import Path
 
+import h5py
 import morphio
 
 from obi_one.core.exception import OBIONEError
@@ -41,8 +42,6 @@ def _run_process_executable(parameters: ProcessParameters, output_dir: Path) -> 
             - mesh_path: Path to the input neuron mesh.
             - segment_spines: Whether to remove spines from the skeleton and segment them.
             - neuron_voxel_size: Voxel size for neuron processing.
-            - spines_voxel_size: Voxel size for spine processing.
-            - write_raw_spines: Whether to include raw segmented spines in the output.
             - repair_slicing_artifacts: Whether to repair slicing artifacts in the mesh.
         output_dir: Directory where skeletonization outputs will be written.
     """
@@ -62,10 +61,16 @@ def _run_process_executable(parameters: ProcessParameters, output_dir: Path) -> 
         output_path=str(output_dir),
         segment_spines=parameters.segment_spines,
         neuron_voxel_size=parameters.neuron_voxel_size,
-        spines_voxel_size=parameters.spines_voxel_size,
-        write_raw_spines=parameters.write_raw_spines,
         **options,
     )
+
+
+def _has_spines(h5_path: Path) -> bool:
+    """Ultraliser writes `spines` and an `edges/<name>` row per spine only if it found spines."""
+    with h5py.File(h5_path, "r") as h5:
+        if "spines" not in h5 or "edges" not in h5:
+            return False
+        return any(len(table.get("spine_id", ())) > 0 for table in h5["edges"].values())
 
 
 def _create_process_outputs(
@@ -74,8 +79,8 @@ def _create_process_outputs(
     """Collect, post-process, and organize skeletonization output files.
 
     This function:
-        1. Locates the combined morphology H5 file and renames it by appending
-           the `_with_spines` suffix.
+        1. Keeps the combined morphology H5 file as `<stem>_with_spines.h5` if spines were
+           segmented and found, and deletes it otherwise.
         2. Locates the generated SWC morphology file.
         3. Produces complementary H5 and ASC morphology files derived from the SWC file.
         4. Returns a structured `SkeletonizationOutputs` object containing all outputs.
@@ -91,8 +96,7 @@ def _create_process_outputs(
             - H5 morphology file (derived from SWC)
             - SWC morphology file
             - ASC morphology file
-            - Combined H5 morphology file (with reconstructed spines,
-                and optional raw segmented spines), if spines were segmented
+            - Combined H5 morphology file with spines, if spines were segmented and found
 
     Raises:
         OBIONEError
@@ -100,12 +104,9 @@ def _create_process_outputs(
     """
     stem_name = mesh_path.stem  # e.g. foo/bar.h5 -> bar
 
-    spiny_morph_path = output_dir / f"{stem_name}.h5"
-
+    spiny_morph_path = output_dir / f"{stem_name}{SPINY_MORPH_PATH_SUFFIX}.h5"
     if segment_spines and not spiny_morph_path.exists():
-        msg = (
-            f"No combined morphology h5 file {spiny_morph_path.name} found in the output location."
-        )
+        msg = f"No combined morphology h5 file for {stem_name} found in the output location."
         raise OBIONEError(msg)
 
     swc_path = output_dir / f"{stem_name}-morphology.swc"
@@ -120,12 +121,14 @@ def _create_process_outputs(
         msg = f"No HDF5 morphology file {h5_path.name} found in the output location"
         raise OBIONEError(msg)
 
-    # Rename the combined morphology by adding "_with_spines" suffix
+    # Keep the combined morphology only if it holds spines, as morph-spines can't load it otherwise
     combined_morph_path = None
-    if segment_spines:
-        combined_morph_path = spiny_morph_path.rename(
-            spiny_morph_path.with_name(f"{stem_name}{SPINY_MORPH_PATH_SUFFIX}.h5")
-        )
+    if segment_spines and _has_spines(spiny_morph_path):
+        combined_morph_path = spiny_morph_path
+    else:
+        if segment_spines:
+            L.warning("No spines were found: the morphology is registered without spines.")
+        spiny_morph_path.unlink(missing_ok=True)
 
     # Produce complimentary ASC morphologies from the original SWC
     morpho = morphio.mut.Morphology(str(h5_path))

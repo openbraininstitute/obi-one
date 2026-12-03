@@ -29,6 +29,9 @@ from obi_one.scientific.library.info_scan_config.config import InfoScanConfig
 
 NEURON_NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
 
+# The ion channels opened by hyperpolarization, by name: EntityCore has no ion channel family.
+HYPERPOLARIZATION_ACTIVATED_CHANNELS = frozenset({"HCN1", "HCN2", "HCN3", "HCN4"})
+
 
 def neuron_safe_name(name: str) -> str:
     """A channel name as a NEURON SUFFIX: Kv6.2 gives Kv6_2."""
@@ -417,7 +420,8 @@ class IonChannelFittingScanConfig(InfoScanConfig):
             r"the gates in the channel equation $g = \bar{g} \cdot m^p \cdot h^q$. "
             "Hodgkin-Huxley for channels opened by depolarization, like Kv channels; "
             "hyperpolarization-activated for channels opened by hyperpolarization, like HCN "
-            "channels, that have no inactivation gate $h$."
+            "channels, that have no inactivation gate $h$. "
+            "The model must match the channel of the recordings."
         ),
         json_schema_extra={
             SchemaKey.UI_ELEMENT: UIElement.BLOCK_UNION,
@@ -436,20 +440,31 @@ class IonChannelFittingScanConfig(InfoScanConfig):
         return entities
 
     def check_model_type(self, recordings: list) -> None:
-        """HCN recordings fitted as a depolarization-activated, inactivating channel would give
-        a model that runs, but is wrong.
+        """Each model goes with its own kind of channel, and recordings of both can't be mixed.
+
+        HCN recordings fitted as a depolarization-activated, inactivating channel would give a
+        model that runs, but is wrong. The other way round, the model of an HCN channel would be
+        fitted to recordings that are not of one.
         """
-        hcn_channels = sorted(
+        channels = sorted(
             {
-                recording.ion_channel.name
+                getattr(recording.ion_channel, "name", None) or "no ion channel"
                 for recording in recordings
-                if recording.ion_channel.name.upper().startswith("HCN")
             }
         )
-        if hcn_channels and isinstance(self.model_type, HodgkinHuxleyIonChannelModel):
+        hcn = [name for name in channels if name in HYPERPOLARIZATION_ACTIVATED_CHANNELS]
+        others = [name for name in channels if name not in HYPERPOLARIZATION_ACTIVATED_CHANNELS]
+        if hcn and isinstance(self.model_type, HodgkinHuxleyIonChannelModel):
             msg = (
-                f"The recordings are of {', '.join(hcn_channels)}, opened by hyperpolarization, "
+                f"The recordings are of {', '.join(hcn)}, opened by hyperpolarization, "
                 f"so fit them with the {HyperpolarizationActivatedIonChannelModel.title}."
+            )
+            raise ConfigValidationError(msg)
+        if others and isinstance(self.model_type, HyperpolarizationActivatedIonChannelModel):
+            msg = (
+                f"The {HyperpolarizationActivatedIonChannelModel.title} fits "
+                f"{', '.join(sorted(HYPERPOLARIZATION_ACTIVATED_CHANNELS))} channels, "
+                f"but the recordings are of {', '.join(others)}."
             )
             raise ConfigValidationError(msg)
 
