@@ -450,7 +450,7 @@ def test_create_process_outputs_success(tmp_path, segment_spines):
 
     with h5py.File(out / "morph_with_spines.h5", "w") as h5:
         h5.create_group("spines")
-        h5.create_group("edges")
+        h5.create_dataset("edges/morph/spine_id", data=[0, 1])
 
     morph = morphio.mut.Morphology(morphio.Morphology(swc_contents, "swc"))
     swc_path = out / "morph-morphology.swc"
@@ -813,16 +813,29 @@ def test_create_single_entity_with_config(
     assert len(asset_uploads) >= 1
 
 
-@pytest.mark.parametrize("groups", [(), ("spines",)])
-def test_create_process_outputs_without_spines_found(tmp_path, groups):
+@pytest.mark.parametrize(
+    ("spines_group", "spine_rows"),
+    [
+        (False, None),  # no groups
+        (True, None),  # no edges
+        (False, 2),  # no spines
+        (True, "no table"),  # empty edges group
+        (True, 0),  # edges table without rows
+    ],
+)
+def test_create_process_outputs_without_spines_found(tmp_path, spines_group, spine_rows):
     morph = morphio.mut.Morphology()
     morph.soma.points = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
     morph.soma.diameters = [1, 1, 1]
     morph.write(tmp_path / "morph-morphology.h5")
     (tmp_path / "morph-morphology.swc").touch()
     with h5py.File(tmp_path / "morph_with_spines.h5", "w") as h5:
-        for group in groups:
-            h5.create_group(group)
+        if spines_group:
+            h5.create_group("spines")
+        if spine_rows == "no table":
+            h5.create_group("edges")
+        elif spine_rows is not None:
+            h5.create_dataset("edges/morph/spine_id", data=list(range(spine_rows)))
 
     result = _create_process_outputs(
         mesh_path=tmp_path / "morph.obj", output_dir=tmp_path, segment_spines=True

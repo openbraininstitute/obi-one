@@ -66,9 +66,11 @@ def _run_process_executable(parameters: ProcessParameters, output_dir: Path) -> 
 
 
 def _has_spines(h5_path: Path) -> bool:
-    """Ultraliser writes the groups only if it found spines, and morph-spines needs both."""
+    """Ultraliser writes `spines` and an `edges/<name>` row per spine only if it found spines."""
     with h5py.File(h5_path, "r") as h5:
-        return "spines" in h5 and "edges" in h5
+        if "spines" not in h5 or "edges" not in h5:
+            return False
+        return any(len(table.get("spine_id", ())) > 0 for table in h5["edges"].values())
 
 
 def _create_process_outputs(
