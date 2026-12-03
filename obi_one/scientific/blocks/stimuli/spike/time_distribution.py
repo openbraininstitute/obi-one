@@ -103,7 +103,7 @@ class SpikeTimeDistributionSpikeStimulus(SpikeStimulus):
         else:
             distribution = self.distribution.block
 
-        timestamps = self._offset_timestamps()
+        offset_timestamps = self._offset_timestamps()
         random_seed = getattr(distribution, "random_seed", None)
         rng = np.random.default_rng(random_seed) if random_seed is not None else None
 
@@ -111,7 +111,7 @@ class SpikeTimeDistributionSpikeStimulus(SpikeStimulus):
 
         for gid in source_gids:
             if self.resample_each_repetition:
-                for timestamp in timestamps:
+                for offset_timestamp in offset_timestamps:
                     number_of_spikes = self._sample_number_of_spikes(
                         self.mean_firing_rate,  # ty:ignore[invalid-argument-type]
                         self.duration,  # ty:ignore[invalid-argument-type]
@@ -123,8 +123,7 @@ class SpikeTimeDistributionSpikeStimulus(SpikeStimulus):
                         duration=self.duration,  # ty:ignore[invalid-argument-type]
                         rng=rng,
                     )
-                    spike_offset = timestamp + self.timestamp_offset  # ty:ignore[unsupported-operator]
-                    spikes_by_gid[gid].extend(spike_offset + t for t in relative_spikes)
+                    spikes_by_gid[gid].extend(offset_timestamp + t for t in relative_spikes)
             else:
                 number_of_spikes = self._sample_number_of_spikes(
                     self.mean_firing_rate,  # ty:ignore[invalid-argument-type]
@@ -137,8 +136,7 @@ class SpikeTimeDistributionSpikeStimulus(SpikeStimulus):
                     duration=self.duration,  # ty:ignore[invalid-argument-type]
                     rng=rng,
                 )
-                for timestamp in timestamps:
-                    spike_offset = timestamp + self.timestamp_offset  # ty:ignore[unsupported-operator]
-                    spikes_by_gid[gid].extend(spike_offset + t for t in relative_spikes)
+                for offset_timestamp in offset_timestamps:
+                    spikes_by_gid[gid].extend(offset_timestamp + t for t in relative_spikes)
 
         return spikes_by_gid
