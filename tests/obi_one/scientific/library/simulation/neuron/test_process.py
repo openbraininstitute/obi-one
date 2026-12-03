@@ -411,7 +411,7 @@ def test_compile_neurodamus_mechanisms_without_coreneuron(mock_run_and_log, tmp_
     assert isinstance(mechanism_build, NeuronMechanismBuild)
     assert mechanism_build.libnrnmech_path == libnrnmech_path
     call_cmd = mock_run_and_log.call_args[0][0]
-    assert "--with-internal-mods" not in call_cmd
+    assert "--with-internal-mods" in call_cmd
     assert call_cmd[call_cmd.index("--simulator") + 1] == "neuron"
 
 

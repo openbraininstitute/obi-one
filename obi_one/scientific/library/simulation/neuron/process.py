@@ -234,8 +234,8 @@ def _compile_neurodamus_mechanisms(
             *(arg for d in mechanisms_dirs for arg in ("--input-dir", str(d.absolute()))),
             "--output-dir",
             str(output_dir),
-            # Single-cell workflows need neither the circuit-level internal mods nor CoreNEURON.
-            *(("--with-internal-mods",) if coreneuron else ()),
+            # neurodamus >= 4.3.0 lets --input-dir mods override these on a name clash.
+            "--with-internal-mods",
             "--simulator",
             "coreneuron" if coreneuron else "neuron",
             "--output-type",
