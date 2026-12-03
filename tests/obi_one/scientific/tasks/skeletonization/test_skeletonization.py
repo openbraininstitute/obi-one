@@ -3,6 +3,7 @@
 import json
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import Mock, create_autospec, patch
 from uuid import uuid4
 
@@ -51,7 +52,10 @@ from obi_one.scientific.tasks.skeletonization.schemas import (
     ProcessParameters,
     SkeletonizationOutputs,
 )
-from obi_one.scientific.tasks.skeletonization.task import SkeletonizationTask
+from obi_one.scientific.tasks.skeletonization.task import (
+    SkeletonizationTask,
+    morphology_description,
+)
 
 API_URL = "http://my-url"
 PAGINATION = {"page": 1, "page_size": 1, "total_items": 1}
@@ -165,7 +169,6 @@ def em_dataset_with_slicing():
 def metadata_no_protocol(subject, brain_region, em_dataset_no_slicing):
     return Metadata(
         cell_morphology_name="test-morph",
-        cell_morphology_description="desc",
         cell_morphology_protocol_name="Ultraliser skeletonization",
         cell_morphology_protocol_description="proto desc",
         subject=subject,
@@ -178,7 +181,6 @@ def metadata_no_protocol(subject, brain_region, em_dataset_no_slicing):
 def metadata_with_protocol(subject, brain_region, em_dataset_with_slicing):
     return Metadata(
         cell_morphology_name="test-morph",
-        cell_morphology_description="desc",
         cell_morphology_protocol_name="Ultraliser skeletonization",
         cell_morphology_protocol_description="proto desc",
         subject=subject,
@@ -306,13 +308,7 @@ def test_configs_without_new_options_keep_previous_behaviour(skeletonization_sin
     assert config.initialize.repair_slicing_artifacts is False
 
 
-@pytest.mark.parametrize(
-    ("remove_spines_from_skeleton", "description"),
-    [
-        (True, "Reconstructed morphology and extracted spines of neuron 123"),
-        (False, "Reconstructed morphology of neuron 123"),
-    ],
-)
+@pytest.mark.parametrize("remove_spines_from_skeleton", [True, False])
 def test_create_inputs_passes_options(
     tmp_path,
     skeletonization_single_config,
@@ -320,7 +316,6 @@ def test_create_inputs_passes_options(
     brain_region,
     em_dataset_with_slicing,
     remove_spines_from_skeleton,
-    description,
 ):
     initialize = skeletonization_single_config.initialize.model_copy(
         update={
@@ -340,7 +335,7 @@ def test_create_inputs_passes_options(
 
     assert inputs.parameters.segment_spines is remove_spines_from_skeleton
     assert inputs.parameters.repair_slicing_artifacts is True
-    assert inputs.metadata.cell_morphology_description == description
+    assert inputs.metadata.dense_reconstruction_cell_id == 123
 
 
 def test_execute_without_activity_registers_nothing(skeletonization_single_config):
@@ -414,7 +409,7 @@ def test_create_process_outputs_raises_when_no_h5(tmp_path):
 def test_create_process_outputs_raises_when_no_swc(tmp_path):
     mesh_path = tmp_path / "morph.obj"
 
-    h5_file = tmp_path / "morph.h5"
+    h5_file = tmp_path / "morph_with_spines.h5"
     h5_file.touch()
 
     with (
@@ -432,9 +427,8 @@ def test_create_process_outputs_raises_when_no_morphology_h5(tmp_path):
         )
 
 
-@pytest.mark.parametrize("combined_name", ["morph_with_spines.h5", "morph.h5"])
 @pytest.mark.parametrize("segment_spines", [True, False])
-def test_create_process_outputs_success(tmp_path, segment_spines, combined_name):
+def test_create_process_outputs_success(tmp_path, segment_spines):
     out = tmp_path / "outputs"
     out.mkdir()
     swc_contents = """
@@ -454,8 +448,9 @@ def test_create_process_outputs_success(tmp_path, segment_spines, combined_name)
 
     mesh_path = tmp_path / "morph.obj"
 
-    with h5py.File(out / combined_name, "w") as h5:
+    with h5py.File(out / "morph_with_spines.h5", "w") as h5:
         h5.create_group("spines")
+        h5.create_group("edges")
 
     morph = morphio.mut.Morphology(morphio.Morphology(swc_contents, "swc"))
     swc_path = out / "morph-morphology.swc"
@@ -477,7 +472,6 @@ def test_create_process_outputs_success(tmp_path, segment_spines, combined_name)
     )
     assert result.asc_morphology_file.exists()
     assert combined_path.exists() == segment_spines
-    assert not (out / "morph.h5").exists()
 
 
 def test_register_output_resource_creates_protocol_when_missing(
@@ -545,7 +539,7 @@ def test_register_output_resource_creates_protocol_when_missing(
         )
 
     outputs = make_outputs(tmp_path)
-    result = register_output_resource(entitysdk_client, metadata_with_protocol, outputs)
+    result = register_output_resource(entitysdk_client, metadata_with_protocol, outputs, "desc")
 
     assert result.id == morphology_id
     assert result.created_by is not None
@@ -611,7 +605,7 @@ def test_register_output_resource_reuses_existing_protocol(
         )
 
     outputs = make_outputs(tmp_path, with_spines=with_spines)
-    result = register_output_resource(entitysdk_client, metadata_with_protocol, outputs)
+    result = register_output_resource(entitysdk_client, metadata_with_protocol, outputs, "desc")
 
     assert result.id == morphology_id
     assert result.name == metadata_with_protocol.cell_morphology_name
@@ -819,13 +813,16 @@ def test_create_single_entity_with_config(
     assert len(asset_uploads) >= 1
 
 
-def test_create_process_outputs_without_spines_found(tmp_path):
+@pytest.mark.parametrize("groups", [(), ("spines",)])
+def test_create_process_outputs_without_spines_found(tmp_path, groups):
     morph = morphio.mut.Morphology()
     morph.soma.points = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
     morph.soma.diameters = [1, 1, 1]
     morph.write(tmp_path / "morph-morphology.h5")
     (tmp_path / "morph-morphology.swc").touch()
-    h5py.File(tmp_path / "morph_with_spines.h5", "w").close()
+    with h5py.File(tmp_path / "morph_with_spines.h5", "w") as h5:
+        for group in groups:
+            h5.create_group(group)
 
     result = _create_process_outputs(
         mesh_path=tmp_path / "morph.obj", output_dir=tmp_path, segment_spines=True
@@ -835,23 +832,37 @@ def test_create_process_outputs_without_spines_found(tmp_path):
     assert not (tmp_path / "morph_with_spines.h5").exists()
 
 
-def test_execute_describes_morphology_without_spines_found(skeletonization_single_config):
+@pytest.mark.parametrize(
+    ("segment_spines", "combined_file", "description"),
+    [
+        (True, Path("c.h5"), "Reconstructed morphology and extracted spines of neuron 123"),
+        (True, None, "Reconstructed morphology of neuron 123. No spines were found."),
+        (False, None, "Reconstructed morphology of neuron 123"),
+    ],
+)
+def test_execute_describes_morphology(
+    skeletonization_single_config, segment_spines, combined_file, description
+):
     module = "obi_one.scientific.tasks.skeletonization.task"
     inputs = Mock()
-    inputs.parameters.segment_spines = True
+    inputs.parameters.segment_spines = segment_spines
     inputs.metadata.dense_reconstruction_cell_id = 123
     with (
         patch.object(SkeletonizationTask, "_create_inputs", return_value=inputs),
         patch(f"{module}.run_process") as run_process,
-        patch(f"{module}.register_output_resource"),
+        patch(f"{module}.register_output_resource") as register,
         patch.object(SkeletonizationTask, "_get_execution_activity"),
         patch.object(SkeletonizationTask, "_update_execution_activity"),
     ):
-        run_process.return_value.h5_combined_morphology_file = None
+        run_process.return_value.h5_combined_morphology_file = combined_file
         SkeletonizationTask(config=skeletonization_single_config).execute(
             db_client=Mock(), execution_activity_id="activity"
         )
 
-    assert inputs.metadata.cell_morphology_description == (
-        "Reconstructed morphology of neuron 123. No spines were found."
+    assert register.call_args.kwargs["description"] == description
+
+
+def test_morphology_description_without_cell_id():
+    assert morphology_description(None, segment_spines=False, has_spines=False) == (
+        "Reconstructed morphology of a neuron"
     )

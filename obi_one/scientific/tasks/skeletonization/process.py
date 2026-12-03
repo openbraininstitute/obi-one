@@ -66,8 +66,9 @@ def _run_process_executable(parameters: ProcessParameters, output_dir: Path) -> 
 
 
 def _has_spines(h5_path: Path) -> bool:
+    """Ultraliser writes the groups only if it found spines, and morph-spines needs both."""
     with h5py.File(h5_path, "r") as h5:
-        return "spines" in h5
+        return "spines" in h5 and "edges" in h5
 
 
 def _create_process_outputs(
@@ -101,11 +102,7 @@ def _create_process_outputs(
     """
     stem_name = mesh_path.stem  # e.g. foo/bar.h5 -> bar
 
-    # Ultraliser 3.0.5+ writes "<stem>_with_spines.h5", releases before 3 "<stem>.h5"
     spiny_morph_path = output_dir / f"{stem_name}{SPINY_MORPH_PATH_SUFFIX}.h5"
-    if not spiny_morph_path.exists():
-        spiny_morph_path = output_dir / f"{stem_name}.h5"
-
     if segment_spines and not spiny_morph_path.exists():
         msg = f"No combined morphology h5 file for {stem_name} found in the output location."
         raise OBIONEError(msg)
@@ -125,9 +122,7 @@ def _create_process_outputs(
     # Keep the combined morphology only if it holds spines, as morph-spines can't load it otherwise
     combined_morph_path = None
     if segment_spines and _has_spines(spiny_morph_path):
-        combined_morph_path = spiny_morph_path.rename(
-            spiny_morph_path.with_name(f"{stem_name}{SPINY_MORPH_PATH_SUFFIX}.h5")
-        )
+        combined_morph_path = spiny_morph_path
     else:
         if segment_spines:
             L.warning("No spines were found: the morphology is registered without spines.")
