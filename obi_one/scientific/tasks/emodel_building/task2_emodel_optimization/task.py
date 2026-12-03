@@ -170,6 +170,8 @@ def create_entitycore_access_point(
 
     Must be called from inside the staged working directory: the access point resolves
     ``recipes_path``, ``final.json`` and the compiled mechanisms relative to the cwd.
+    ``emodel_dir`` is pinned to the cwd because, given an ``iteration_tag`` (e.g. the
+    iteration of a backfilled EModel), BluePyEModel would look in ``./run/<iteration>``.
     """
     from bluepyemodel.access_point.local import (  # ruff: ignore[import-outside-top-level]
         LocalAccessPoint,
@@ -196,6 +198,7 @@ def create_entitycore_access_point(
         species=species,
         brain_region=brain_region,
         iteration_tag=iteration_tag,
+        emodel_dir=str(Path.cwd()),
         recipes_path=recipes_path,
     )
 
@@ -326,15 +329,16 @@ def run_optimization_pipeline(
         access_point = create_entitycore_access_point(**access_point_kwargs)
 
         mapper = map
-        seeds = [config.optimization_settings.seed]
-        for seed in seeds:
-            setup_and_run_optimisation(
-                access_point,
-                seed=seed,
-                mapper=mapper,
-                terminator=None,
-            )
-            store_best_model(access_point=access_point, seed=seed)
+        # A single config optimises one seed (scans sweep the seed across configs).
+        seed = cast("int", config.optimization_settings.seed)
+        seeds = [seed]
+        setup_and_run_optimisation(
+            access_point,
+            seed=seed,
+            mapper=mapper,
+            terminator=None,
+        )
+        store_best_model(access_point=access_point, seed=seed)
 
         # Convert pkl checkpoints to HDF5 for storage and registration.
         # BluePyOpt always writes .pkl; we convert after each seed so that
@@ -353,13 +357,13 @@ def run_optimization_pipeline(
             access_point=access_point,
             access_point_kwargs=access_point_kwargs,
             coord_root=coord_root,
-            seed=cast("int", seeds[0]),
+            seed=seed,
         )
 
         emodel_building_utils.run_plot_models(
             access_point=access_point,
             mapper=mapper,
-            seeds=seeds,  # ty:ignore[invalid-argument-type]
+            seeds=seeds,
             figures_dir=Path("./figures") / emodel,
             only_validated=False,
         )
@@ -377,16 +381,14 @@ def run_optimization_pipeline(
     # final.json is written by store_best_model above; parse once here and reuse
     # for registration. Validation figures land outside ``figures/`` so they are
     # not swept into the EModel optimisation-figure ValidationResults.
-    em_metrics = registration.parse_final_json(
-        coord_root / "final.json", emodel, seed=cast("int", seeds[0])
-    )
+    em_metrics = registration.parse_final_json(coord_root / "final.json", emodel, seed=seed)
     calibration_dict: dict | None = None
     validation_dict: dict | None = None
     validation_status = ValidationStatus.created
     try:
         cv_results = calibration_validation.compute_calibration_and_validation(
             coord_root,
-            locate_hoc(coord_root, cast("int", seeds[0])),
+            locate_hoc(coord_root, seed),
             morphology_path,
             cell_name=emodel,
             holding_current=em_metrics["holding_current"] or 0.0,

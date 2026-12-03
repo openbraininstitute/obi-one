@@ -22,7 +22,6 @@ from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.config i
     EModelOptimizationSingleConfig,
 )
 from obi_one.scientific.tasks.emodel_building.task3_emodel_validation import (
-    registration,
     staging,
     task,
 )
@@ -229,72 +228,6 @@ def test_config_input_entities_and_campaign():
     assert config.campaign_description == "d"
 
 
-def test_registration_uses_activity_visibility_and_updates_it(tmp_path, monkeypatch):
-    update = MagicMock()
-    monkeypatch.setattr(registration.db_sdk, "update_execution_activity_with_generated", update)
-    monkeypatch.setattr(registration, "register_validation_results", lambda **_: ["vr"])
-    client = MagicMock()
-    client.get_entity.return_value = SimpleNamespace(authorized_public=True)
-    client.register_entity.return_value = SimpleNamespace(id="tr")
-    # no emodel_optimization_output asset on the EModel — the verdict sync warns and skips
-    client.select_assets.return_value.one.side_effect = IteratorResultError
-    staged = SimpleNamespace(
-        provenance=SimpleNamespace(
-            emodel=SimpleNamespace(id="e", name="L5PC", type="emodel", assets=[]),
-            config=SimpleNamespace(
-                target_efeatures=SimpleNamespace(task_result=SimpleNamespace(id_str=OPT_TARGETS))
-            ),
-        )
-    )
-    activity_id = str(uuid4())
-
-    outputs = registration.register_output_entities(
-        make_config(),
-        tmp_path,
-        client,
-        staged=staged,
-        summary={"passed": True},
-        figures_dir=tmp_path / "missing",
-        execution_activity_id=activity_id,
-    )
-
-    assert client.register_entity.call_args.args[0].authorized_public is True
-    assert outputs.generated_ids == ["tr", "vr"]
-    assert update.call_args.kwargs["generated_ids"] == ["tr", "vr"]
-
-
-def test_registration_survives_a_failed_verdict_sync(tmp_path, monkeypatch):
-    update = MagicMock()
-    monkeypatch.setattr(registration.db_sdk, "update_execution_activity_with_generated", update)
-    monkeypatch.setattr(registration, "register_validation_results", lambda **_: ["vr"])
-    monkeypatch.setattr(
-        registration, "sync_emodel_output_verdict", MagicMock(side_effect=RuntimeError("403"))
-    )
-    client = MagicMock()
-    client.register_entity.return_value = SimpleNamespace(id="tr")
-    staged = SimpleNamespace(
-        provenance=SimpleNamespace(
-            emodel=SimpleNamespace(id="e", name="L5PC", type="emodel", assets=[]),
-            config=SimpleNamespace(
-                target_efeatures=SimpleNamespace(task_result=SimpleNamespace(id_str=OPT_TARGETS))
-            ),
-        )
-    )
-
-    outputs = registration.register_output_entities(
-        make_config(),
-        tmp_path,
-        client,
-        staged=staged,
-        summary={"passed": True},
-        figures_dir=tmp_path / "missing",
-        execution_activity_id=str(uuid4()),
-    )
-
-    assert outputs.generated_ids == ["tr", "vr"]
-    assert update.call_args.kwargs["generated_ids"] == ["tr", "vr"]
-
-
 def test_aggregate_rejects_empty_scores():
     with pytest.raises(ValueError, match="empty"):
         validation_scoring.aggregate([], "max_score")
@@ -355,3 +288,17 @@ def test_register_validation_results_when_overall_exists(monkeypatch):
         client=MagicMock(), summary=summary, validated_entity_id="e", authorized_public=False
     )
     assert ids == []
+
+
+def test_write_validation_results_rejects_a_result_registered_meanwhile(monkeypatch):
+    """A result that appeared after the lookup is not silently skipped."""
+    monkeypatch.setattr(validation_scoring, "register_validation_result", lambda **_: None)
+    spec = validation_scoring.ValidationResultSpec(name="n", passed=True, details_text="{}")
+    with pytest.raises(RuntimeError, match="registered by another run"):
+        validation_scoring.write_validation_results(
+            client=MagicMock(),
+            specs=[spec],
+            existing={},
+            validated_entity_id="e",
+            authorized_public=False,
+        )

@@ -104,6 +104,9 @@ def _campaign_config_json(task_config: TaskConfig, db_client: entitysdk.client.C
     if scan_json is None:
         msg = f"Campaign TaskConfig {campaign.id} has no task_config asset either."
         raise ValueError(msg)
+    # obi-one's campaigns store the ScanGenerationTask dump, with the scan config under
+    # "form" (core/scan_generation.py); campaign TaskConfigs registered outside obi-one,
+    # e.g. those backfilled for existing EModels, store the scan config itself. Both stay.
     scan_config = scan_json.get("form", scan_json)
     return {**scan_config, "type": EModelOptimizationSingleConfig.__name__}
 

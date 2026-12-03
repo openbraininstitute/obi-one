@@ -32,6 +32,9 @@ DEFAULT_CELSIUS = 34.0
 DEFAULT_V_INIT = -80.0
 # bluecellulab's run_validations defaults to 7 nested processes; keep that as the cap.
 VALIDATION_MAX_PROCESSES = 7
+# bluecellulab reports a skipped check (so far only ais_spiking_test in
+# bluecellulab/validation/validation.py, on a cell without an axon) as passed, with details
+# starting with this text; it has no "skipped" flag.
 SKIPPED_DETAILS_PREFIX = "Validation skipped"
 
 

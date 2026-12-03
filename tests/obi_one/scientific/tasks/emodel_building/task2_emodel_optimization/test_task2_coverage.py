@@ -48,6 +48,7 @@ from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.registra
 )
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.task import (
     EModelOptimizationTask,
+    create_entitycore_access_point,
 )
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.utils import (
     optimization_artifact_input_from_config,
@@ -927,6 +928,29 @@ def test_morphology_preflight_ignores_unknown_section_types():
     morphology = SimpleNamespace(sections=(SimpleNamespace(type="unknown"),), soma=None)
 
     assert morphology_preflight._available_physical_sections(morphology, AxonModifier.none) == ()
+
+
+def test_access_point_stays_in_the_working_directory_with_an_iteration(tmp_path, monkeypatch):
+    """Backfilled EModels carry an iteration; BluePyEModel must not move to ./run/<iteration>."""
+    created = []
+    monkeypatch.setattr(
+        "bluepyemodel.access_point.local.LocalAccessPoint.__init__",
+        lambda _self, **kwargs: created.append(kwargs),
+    )
+    monkeypatch.chdir(tmp_path)
+
+    create_entitycore_access_point(
+        normalized_models={},
+        emodel="EM__thalamoreticular__dNAD_ltb__0",
+        etype=None,
+        mtype=None,
+        species=None,
+        brain_region=None,
+        iteration_tag="thalamoreticular",
+    )
+
+    assert created[0]["emodel_dir"] == str(tmp_path)
+    assert created[0]["iteration_tag"] == "thalamoreticular"
 
 
 def test_execute_covers_local_access_point_hooks_and_registration_path(tmp_path, monkeypatch):

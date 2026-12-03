@@ -216,52 +216,50 @@ def score_model_isolated(
         ).result()
 
 
-def _register_or_update(
-    *,
-    client: entitysdk.Client,
-    update_existing: bool,
-    name: str,
-    passed: bool,
-    validated_entity_id: ID,
-    authorized_public: bool,
-    details_text: str,
-    figure_files: list[Path] | None = None,
-) -> str | None:
-    """Register a result, or update the one of the same name; return its ID.
+@dataclass(frozen=True)
+class ValidationResultSpec:
+    """Name, verdict and assets of one ValidationResult to register or update."""
 
-    Without ``update_existing`` an existing result of the same name is kept and
-    ``None`` is returned (entitysdk's create-or-skip).
+    name: str
+    passed: bool
+    details_text: str
+    figure_files: list[Path] | None = None
+
+
+def validation_result_specs(
+    summary: dict,
+    *,
+    name_suffix: str = "",
+    figure_files: list[Path] | None = None,
+    run_info: dict | None = None,
+) -> list[ValidationResultSpec]:
+    """Describe the overall result and one result per validation protocol.
+
+    ``run_info`` (e.g. the run's date, activity and campaign) is added to every
+    result's details under ``run``.
     """
-    if update_existing:
-        matches = client.search_entity(
-            entity_type=ValidationResult,
-            query={"name": name, "validated_entity_id": validated_entity_id},
-        ).all()
-        if len(matches) > 1:
-            msg = (
-                f"{len(matches)} ValidationResults named {name!r} exist for "
-                f"{validated_entity_id}; cannot choose the one to update."
-            )
-            raise ValueError(msg)
-        if matches:
-            updated = update_validation_result(
-                client=client,
-                validation_result_id=matches[0].id,
-                passed=passed,
-                figure_files=figure_files,
-                details_text=details_text,
-            )
-            return str(updated.id)
-    registered = register_validation_result(
-        client=client,
-        name=name,
-        passed=passed,
-        validated_entity_id=validated_entity_id,
-        authorized_public=authorized_public,
-        figure_files=figure_files,
-        details_text=details_text,
+    run = {"run": run_info} if run_info else {}
+    specs = [
+        ValidationResultSpec(
+            name=f"{OVERALL_RESULT_NAME}{name_suffix}",
+            passed=bool(summary["passed"]),
+            details_text=json.dumps({**run, **summary}, indent=2),
+            figure_files=figure_files,
+        )
+    ]
+    specs.extend(
+        ValidationResultSpec(
+            name=f"{PROTOCOL_RESULT_PREFIX}: {protocol}{name_suffix}",
+            passed=bool(entry["passed"]),
+            details_text=json.dumps(
+                {**run, "protocol": protocol, "settings": summary["settings"], **entry},
+                indent=2,
+            ),
+        )
+        for protocol, entry in summary["protocols"].items()
+        if entry["validation"]
     )
-    return None if registered is None else str(registered.id)
+    return specs
 
 
 def register_validation_results(
@@ -272,39 +270,88 @@ def register_validation_results(
     authorized_public: bool,
     name_suffix: str = "",
     figure_files: list[Path] | None = None,
-    update_existing: bool = False,
 ) -> list[str]:
     """Register overall and per-validation-protocol results; return their IDs.
 
-    A result whose name already exists on the entity is kept (entitysdk skips it),
-    or, with ``update_existing``, updated in place: same ID, new verdict, details
-    and (for the overall result) figures.
+    A result whose name already exists on the entity is kept (entitysdk skips it).
     """
-    common = {
-        "client": client,
-        "update_existing": update_existing,
-        "validated_entity_id": validated_entity_id,
-        "authorized_public": authorized_public,
-    }
-    overall = _register_or_update(
-        **common,
-        name=f"{OVERALL_RESULT_NAME}{name_suffix}",
-        passed=bool(summary["passed"]),
-        figure_files=figure_files,
-        details_text=json.dumps(summary, indent=2),
-    )
-    generated = [overall] if overall is not None else []
-    for protocol, entry in summary["protocols"].items():
-        if not entry["validation"]:
-            continue
-        result = _register_or_update(
-            **common,
-            name=f"{PROTOCOL_RESULT_PREFIX}: {protocol}{name_suffix}",
-            passed=bool(entry["passed"]),
-            details_text=json.dumps(
-                {"protocol": protocol, "settings": summary["settings"], **entry}, indent=2
-            ),
+    generated = []
+    for spec in validation_result_specs(
+        summary, name_suffix=name_suffix, figure_files=figure_files
+    ):
+        registered = register_validation_result(
+            client=client,
+            name=spec.name,
+            passed=spec.passed,
+            validated_entity_id=validated_entity_id,
+            authorized_public=authorized_public,
+            figure_files=spec.figure_files,
+            details_text=spec.details_text,
         )
-        if result is not None:
-            generated.append(result)
+        if registered is not None:
+            generated.append(str(registered.id))
+    return generated
+
+
+def existing_validation_results(
+    client: entitysdk.Client,
+    specs: list[ValidationResultSpec],
+    validated_entity_id: ID,
+) -> dict[str, list[ValidationResult]]:
+    """Return the visible ValidationResults of the entity named like ``specs``, by name."""
+    return {
+        spec.name: client.search_entity(
+            entity_type=ValidationResult,
+            query={"name": spec.name, "validated_entity_id": validated_entity_id},
+        ).all()
+        for spec in specs
+    }
+
+
+def write_validation_results(
+    *,
+    client: entitysdk.Client,
+    specs: list[ValidationResultSpec],
+    existing: dict[str, list[ValidationResult]],
+    validated_entity_id: ID,
+    authorized_public: bool,
+) -> list[str]:
+    """Update the results in ``existing`` in place and register the others; return their IDs.
+
+    The caller has checked that it may update every result in ``existing``.
+    """
+    generated = []
+    for spec in specs:
+        matches = existing.get(spec.name, [])
+        if len(matches) > 1:
+            msg = (
+                f"{len(matches)} ValidationResults named {spec.name!r} exist for "
+                f"{validated_entity_id}; cannot choose the one to update."
+            )
+            raise ValueError(msg)
+        if matches:
+            result = update_validation_result(
+                client=client,
+                validation_result_id=matches[0].id,
+                passed=spec.passed,
+                figure_files=spec.figure_files,
+                details_text=spec.details_text,
+            )
+        else:
+            result = register_validation_result(
+                client=client,
+                name=spec.name,
+                passed=spec.passed,
+                validated_entity_id=validated_entity_id,
+                authorized_public=authorized_public,
+                figure_files=spec.figure_files,
+                details_text=spec.details_text,
+            )
+            if result is None:
+                msg = (
+                    f"ValidationResult {spec.name!r} of {validated_entity_id} was registered "
+                    "by another run while this one was writing its results."
+                )
+                raise RuntimeError(msg)
+        generated.append(str(result.id))
     return generated
