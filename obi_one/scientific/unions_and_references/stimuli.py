@@ -43,27 +43,37 @@ from obi_one.scientific.blocks.stimuli.stimulus import (
     SubthresholdCurrentClampSomaticStimulus,
 )
 
-_ABSOLUTE_INJECTION_STIMULI = (
+_ABSOLUTE_CURRENT_STIMULI = (
     ConstantCurrentClampSomaticStimulus
-    | HyperpolarizingCurrentClampSomaticStimulus
     | LinearCurrentClampSomaticStimulus
     | MultiPulseCurrentClampSomaticStimulus
     | NormallyDistributedCurrentClampSomaticStimulus
     | SinusoidalCurrentClampSomaticStimulus
     | OrnsteinUhlenbeckCurrentSomaticStimulus
-    | OrnsteinUhlenbeckConductanceSomaticStimulus
 )
 
-_RELATIVE_INJECTION_STIMULI = (
+_RELATIVE_CURRENT_STIMULI = (
     RelativeNormallyDistributedCurrentClampSomaticStimulus
     | RelativeConstantCurrentClampSomaticStimulus
     | RelativeLinearCurrentClampSomaticStimulus
     | SubthresholdCurrentClampSomaticStimulus
     | RelativeOrnsteinUhlenbeckCurrentSomaticStimulus
-    | RelativeOrnsteinUhlenbeckConductanceSomaticStimulus
 )
 
-_INJECTION_STIMULI = _RELATIVE_INJECTION_STIMULI | _ABSOLUTE_INJECTION_STIMULI
+_ABSOLUTE_INJECTION_STIMULI = (
+    _ABSOLUTE_CURRENT_STIMULI
+    | HyperpolarizingCurrentClampSomaticStimulus
+    | OrnsteinUhlenbeckConductanceSomaticStimulus
+)
+
+# Ordered by StimulusGroup, which is the order the UI lists the groups in.
+_INJECTION_STIMULI = (
+    _ABSOLUTE_CURRENT_STIMULI
+    | _RELATIVE_CURRENT_STIMULI
+    | HyperpolarizingCurrentClampSomaticStimulus
+    | OrnsteinUhlenbeckConductanceSomaticStimulus
+    | RelativeOrnsteinUhlenbeckConductanceSomaticStimulus
+)
 
 _SPIKE_STIMULI = (
     PoissonSpikeStimulus

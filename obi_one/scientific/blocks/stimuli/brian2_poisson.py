@@ -38,10 +38,8 @@ from obi_one.scientific.unions_and_references.timestamps import TimestampsRefere
 
 
 class Brian2DirectPoissonStimulus(Block):
-    """Independent Poisson drive injected directly into the soma.
-
-    Each target neuron receives its own spike train, and every spike steps that
-    neuron's membrane potential by the weight.
+    """Independent Poisson drive injected directly into the soma: each target neuron receives its \
+    own spike train, and every spike steps its membrane potential by the weight.
     """
 
     title: ClassVar[str] = "Direct Poisson input"

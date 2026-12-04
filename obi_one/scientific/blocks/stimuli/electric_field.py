@@ -30,10 +30,8 @@ _RAMP_QAULIFIER_DESCRIPTION = (
 
 
 class SpatiallyUniformElectricFieldStimulus(ContinuousStimulus):
-    """A spatially uniform electric field of fixed magnitude and direction.
-
-    The stimulus is applied to all compartments of the selected Neuron Set.
-    Neurons must be in a biophysical population.
+    """A spatially uniform electric field of fixed magnitude and direction, applied to all \
+    compartments of the selected neuron set, which must be in a biophysical population.
     """
 
     json_schema_extra_additions: ClassVar[dict] = {
@@ -155,13 +153,10 @@ class SpatiallyUniformElectricFieldStimulus(ContinuousStimulus):
 
 
 class TemporallyCosineSpatiallyUniformElectricFieldStimulus(SpatiallyUniformElectricFieldStimulus):
-    """A spatially uniform electric field of fixed direction and time-varying magnitude.
-
-    The stimulus is applied to all compartments of the selected Neuron Set.
-    Neurons must be in a biophysical population.
-    Stimulus magnitude varies cosinusoidally between zero and a maximum magnitude.
-    The direction and maximum magnitude of the field are determined by the E_x, E_y, and E_z
-    parameters.
+    """A spatially uniform electric field of fixed direction whose magnitude varies \
+    cosinusoidally between zero and a maximum, applied to all compartments of the selected \
+    neuron set, which must be in a biophysical population. E_x, E_y and E_z set the direction \
+    and the maximum magnitude.
     """
 
     title: ClassVar[str] = "Temporally cosine spatially uniform electric field"

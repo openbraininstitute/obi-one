@@ -10,6 +10,10 @@ from obi_one.core.block import Block
 from obi_one.core.info import Info
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.single import SingleConfigMixin
+from obi_one.scientific.blocks.neuron_sets.constants import (
+    NEURON_SET_ADD_NEW_DESCRIPTION,
+    NEURON_SET_ADD_NEW_TITLE,
+)
 from obi_one.scientific.blocks.neuron_sets.specific import AllBiophysicalNeurons
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
 from obi_one.scientific.library.entity_property_types import MappedPropertiesGroup
@@ -172,6 +176,8 @@ class CircuitSimplificationScanConfig(InfoScanConfig):
             SchemaKey.UI_ELEMENT: UIElement.BLOCK_DICTIONARY,
             SchemaKey.REFERENCE_TYPES: ATOMIC_BIOPHYSICAL_NEURON_SETS_REFERENCE_TYPES,
             SchemaKey.SINGULAR_NAME: "Neuron Set",
+            SchemaKey.ADD_NEW_TITLE: NEURON_SET_ADD_NEW_TITLE,
+            SchemaKey.ADD_NEW_DESCRIPTION: NEURON_SET_ADD_NEW_DESCRIPTION,
             SchemaKey.GROUP: BlockGroup.CIRCUIT_COMPONENTS,
             SchemaKey.GROUP_ORDER: 0,
         },

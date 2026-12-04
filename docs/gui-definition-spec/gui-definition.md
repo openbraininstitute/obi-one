@@ -189,6 +189,10 @@ And the following optional property:
 
 See the [Example scan config schema](components/scan_config/scan_config.jsonc)
 
+## Grouping block types
+
+Block classes offered by a `block_dictionary` or `block_union` can name a `block_type_group`, a heading they are listed under in the UI. See [block_dictionary](components/block_dictionary/block_dictionary.md#grouping-the-block-types).
+
 ## Hidden elements
 
 Setting `ui_hidden = true` can be used to [hide](components/ui_hidden/ui_hidden.md) any UI element.

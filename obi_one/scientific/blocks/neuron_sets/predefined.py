@@ -9,11 +9,7 @@ from obi_one.core.exception import ConfigValidationError
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.scientific.blocks.neuron_sets.base import NeuronSet, NeuronSetPopulationType
 from obi_one.scientific.blocks.neuron_sets.constants import (
-    BIOPHYSICAL_NEURON_SET_TITLE_SUFFIX,
-    MULTI_POPULATION_NEURON_SET_TITLE_SUFFIX,
-    POINT_NEURON_SET_TITLE_SUFFIX,
-    PREDEFINED_NEURON_SET_TITLE_PREFIX,
-    VIRTUAL_NEURON_SET_TITLE_SUFFIX,
+    PREDEFINED_NEURON_SET_TITLE,
 )
 from obi_one.scientific.blocks.neuron_sets.population import (
     MAX_SAMPLE_PERCENTAGE,
@@ -121,19 +117,13 @@ class PredefinedBaseNeuronSet(NeuronSet, abc.ABC):
 
 
 class MultiPopulationPredefinedNeuronSet(PredefinedBaseNeuronSet):
-    """Use an existing node set already defined in the circuit's node sets file.
+    """Use a node set from the circuit's node sets file, which may span several populations."""
 
-    The node set may span multiple populations, as defined in the circuit's
-    node set definition.
+    # The name ``PredefinedNeuronSet`` belongs to the deprecated block of that name (see
+    # ``neuron_sets.deprecated``), kept so that configs written before the population-typed
+    # taxonomy still deserialize.
 
-    Note: the name ``PredefinedNeuronSet`` now belongs to the deprecated block of that name
-    (see ``neuron_sets.deprecated``), which is kept so that configs written before the
-    population-typed taxonomy still deserialize.
-    """
-
-    title: ClassVar[str] = (
-        f"{PREDEFINED_NEURON_SET_TITLE_PREFIX}{MULTI_POPULATION_NEURON_SET_TITLE_SUFFIX}"
-    )
+    title: ClassVar[str] = PREDEFINED_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use neurons from a predefined node set from the SONATA circuit."
         " May span multiple node populations."
@@ -334,14 +324,9 @@ class BiophysicalPopulationPredefinedNeuronSet(
     BiophysicalPopulationNeuronSetMixin,
     PredefinedPopulationBaseNeuronSet,
 ):
-    """Use an existing node set already defined in the circuit's node sets file.
+    """Use a node set from the circuit's node sets file, in one biophysical population."""
 
-    The node set is resolved in one selected biophysical node population.
-    """
-
-    title: ClassVar[str] = (
-        f"{PREDEFINED_NEURON_SET_TITLE_PREFIX}{BIOPHYSICAL_NEURON_SET_TITLE_SUFFIX}"
-    )
+    title: ClassVar[str] = PREDEFINED_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use neurons from a predefined node set from the SONATA circuit,"
         " resolved in a single biophysical population."
@@ -352,12 +337,9 @@ class VirtualPopulationPredefinedNeuronSet(
     VirtualPopulationNeuronSetMixin,
     PredefinedPopulationBaseNeuronSet,
 ):
-    """Use an existing node set already defined in the circuit's node sets file.
+    """Use a node set from the circuit's node sets file, in one virtual population."""
 
-    The node set is resolved in one selected virtual node population.
-    """
-
-    title: ClassVar[str] = f"{PREDEFINED_NEURON_SET_TITLE_PREFIX}{VIRTUAL_NEURON_SET_TITLE_SUFFIX}"
+    title: ClassVar[str] = PREDEFINED_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use neurons from a predefined node set from the SONATA circuit,"
         " resolved in a single virtual population."
@@ -367,12 +349,9 @@ class VirtualPopulationPredefinedNeuronSet(
 class PointPopulationPredefinedNeuronSet(
     PointPopulationNeuronSetMixin, PredefinedPopulationBaseNeuronSet
 ):
-    """Use an existing node set already defined in the circuit's node sets file.
+    """Use a node set from the circuit's node sets file, in one point neuron population."""
 
-    The node set is resolved in one selected point neuron population.
-    """
-
-    title: ClassVar[str] = f"{PREDEFINED_NEURON_SET_TITLE_PREFIX}{POINT_NEURON_SET_TITLE_SUFFIX}"
+    title: ClassVar[str] = PREDEFINED_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use neurons from a predefined node set from the SONATA circuit,"
         " resolved in a single point neuron population."

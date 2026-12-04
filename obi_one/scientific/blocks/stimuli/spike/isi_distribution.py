@@ -23,7 +23,7 @@ from obi_one.scientific.unions_and_references.distributions import AllDistributi
 class InterSpikeIntervalDistributionSpikeStimulus(SpikeStimulus):
     """Spike replay generated from an inter-spike interval distribution."""
 
-    title: ClassVar[str] = "Inter-spike interval distribution spike replay (efferent)"
+    title: ClassVar[str] = "Spikes from inter-spike interval distribution"
 
     duration: (
         Annotated[NonNegativeFloat, Field(le=MAX_SIMULATION_LENGTH_MILLISECONDS)]

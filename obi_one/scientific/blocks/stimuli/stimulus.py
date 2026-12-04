@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from enum import StrEnum
 from typing import Annotated, Any, ClassVar, cast
 
 from pydantic import (
@@ -50,6 +51,17 @@ _TIMESTAMPS_OFFSET_FIELD = Field(
         SchemaKey.UNITS: Units.MILLISECONDS,
     },
 )
+
+
+class StimulusGroup(StrEnum):
+    """Headings the stimulus types are listed under when one is added."""
+
+    ABSOLUTE_CURRENT_CLAMP = "Current clamp (absolute)"
+    THRESHOLD_CURRENT_CLAMP = "Current clamp (% of threshold current)"
+    HOLDING_CURRENT_CLAMP = "Current clamp (holding current)"
+    ABSOLUTE_CONDUCTANCE_CLAMP = "Conductance clamp (absolute)"
+    INPUT_CONDUCTANCE_CLAMP = "Conductance clamp (% of input conductance)"
+    SPIKE_REPLAY = "Spike replay"
 
 
 class BaseStimulus(Block, ABC):
@@ -210,6 +222,10 @@ class ContinuousStimulus(
 class ConstantCurrentClampSomaticStimulus(ContinuousStimulus):
     """A constant current injection at a fixed absolute amplitude."""
 
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.ABSOLUTE_CURRENT_CLAMP,
+    }
+
     title: ClassVar[str] = "Constant current clamp (absolute)"
 
     _module: str = "linear"
@@ -240,6 +256,10 @@ class ConstantCurrentClampSomaticStimulus(ContinuousStimulus):
 
 class RelativeConstantCurrentClampSomaticStimulus(ContinuousStimulus):
     """A constant current injection at a percentage of each cell's threshold current."""
+
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.THRESHOLD_CURRENT_CLAMP,
+    }
 
     title: ClassVar[str] = "Constant current clamp (relative)"
 
@@ -272,6 +292,10 @@ class RelativeConstantCurrentClampSomaticStimulus(ContinuousStimulus):
 
 class LinearCurrentClampSomaticStimulus(ContinuousStimulus):
     """A current injection which changes linearly in absolute ampltude over time."""
+
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.ABSOLUTE_CURRENT_CLAMP,
+    }
 
     title: ClassVar[str] = "Linear current clamp (absolute)"
 
@@ -314,9 +338,13 @@ class LinearCurrentClampSomaticStimulus(ContinuousStimulus):
 
 
 class RelativeLinearCurrentClampSomaticStimulus(ContinuousStimulus):
-    """A current injection which changes linearly as a percentage of each cell's threshold current
-    over time.
+    """A current injection which changes linearly over time as a percentage of each cell's \
+    threshold current.
     """
+
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.THRESHOLD_CURRENT_CLAMP,
+    }
 
     title: ClassVar[str] = "Linear current clamp (relative)"
 
@@ -361,6 +389,10 @@ class RelativeLinearCurrentClampSomaticStimulus(ContinuousStimulus):
 class NormallyDistributedCurrentClampSomaticStimulus(ContinuousStimulus):
     """Normally distributed current injection with a mean absolute amplitude."""
 
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.ABSOLUTE_CURRENT_CLAMP,
+    }
+
     title: ClassVar[str] = "Normally distributed current clamp (absolute)"
 
     _module: str = "noise"
@@ -401,9 +433,13 @@ class NormallyDistributedCurrentClampSomaticStimulus(ContinuousStimulus):
 
 
 class RelativeNormallyDistributedCurrentClampSomaticStimulus(ContinuousStimulus):
-    """Normally distributed current injection around a mean percentage of each cell's threshold
-    current.
+    """Normally distributed current injection around a mean percentage of each cell's \
+    threshold current.
     """
+
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.THRESHOLD_CURRENT_CLAMP,
+    }
 
     title: ClassVar[str] = "Normally distributed current clamp (relative)"
 
@@ -446,9 +482,13 @@ class RelativeNormallyDistributedCurrentClampSomaticStimulus(ContinuousStimulus)
 
 
 class MultiPulseCurrentClampSomaticStimulus(ContinuousStimulus):
-    """A series of current pulses injected at a fixed frequency, with each pulse having a fixed
-    absolute amplitude and temporal width.
+    """A series of current pulses injected at a fixed frequency, each with a fixed absolute \
+    amplitude and temporal width.
     """
+
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.ABSOLUTE_CURRENT_CLAMP,
+    }
 
     title: ClassVar[str] = "Multi pulse current clamp (absolute)"
 
@@ -511,6 +551,10 @@ class MultiPulseCurrentClampSomaticStimulus(ContinuousStimulus):
 # the signal is sampled at the simulation timestep rather than at a Timestep of its own.
 class SimulationDtSinusoidalCurrentClampSomaticStimulus(ContinuousStimulus):
     """A sinusoidal current injection with a fixed frequency and maximum absolute amplitude."""
+
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.ABSOLUTE_CURRENT_CLAMP,
+    }
 
     title: ClassVar[str] = "Sinusoidal current clamp (absolute)"
 
@@ -605,6 +649,10 @@ class SinusoidalCurrentClampSomaticStimulus(SimulationDtSinusoidalCurrentClampSo
 class SubthresholdCurrentClampSomaticStimulus(ContinuousStimulus):
     """A subthreshold current injection at a percentage below each cell's threshold current."""
 
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.THRESHOLD_CURRENT_CLAMP,
+    }
+
     title: ClassVar[str] = "Subthreshold current clamp (relative)"
 
     _module: str = "subthreshold"
@@ -637,10 +685,13 @@ class SubthresholdCurrentClampSomaticStimulus(ContinuousStimulus):
 
 
 class HyperpolarizingCurrentClampSomaticStimulus(ContinuousStimulus):
-    """A hyperpolarizing current injection which brings a cell to base membrance voltage.
-
-    The holding current is pre-defined for each cell.
+    """A hyperpolarizing current injection that brings each cell to its base membrane voltage, \
+    using the holding current pre-defined for each cell.
     """
+
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.HOLDING_CURRENT_CLAMP,
+    }
 
     title: ClassVar[str] = "Hyperpolarizing current clamp"
 
@@ -660,9 +711,8 @@ class HyperpolarizingCurrentClampSomaticStimulus(ContinuousStimulus):
 
 
 class SEClampSomaticStimulus(ContinuousStimulusWithoutTimestamps):
-    """A voltage clamp injection with three levels at different voltages.
-
-    Warning: Maximum one SEClamp stimulus per location.
+    """A voltage clamp injection with three levels at different voltages, at most one SEClamp \
+    stimulus per location.
     """
 
     title: ClassVar[str] = "Single electrode voltage clamp 3 levels somatic stimulus"
@@ -748,9 +798,8 @@ class SEClampSomaticStimulus(ContinuousStimulusWithoutTimestamps):
 
 
 class MultiLevelSEClampSomaticStimulus(ContinuousStimulusWithoutTimestamps):
-    """A voltage clamp injection with multiple levels at different voltages.
-
-    Warning: Maximum one SEClamp stimulus per location.
+    """A voltage clamp injection with multiple levels at different voltages, at most one SEClamp \
+    stimulus per location.
     """
 
     title: ClassVar[str] = "Single electrode voltage clamp multiple levels somatic stimulus"

@@ -5,11 +5,7 @@ from typing import ClassVar
 from obi_one.core.schema import SchemaKey
 from obi_one.scientific.blocks.neuron_sets.base import NeuronSet, NeuronSetPopulationType
 from obi_one.scientific.blocks.neuron_sets.constants import (
-    ALL_NEURON_SET_TITLE_PREFIX,
-    ALL_POPULATION_TYPES_NEURON_SET_TITLE_SUFFIX,
-    BIOPHYSICAL_NEURON_SET_TITLE_SUFFIX,
-    POINT_NEURON_SET_TITLE_SUFFIX,
-    VIRTUAL_NEURON_SET_TITLE_SUFFIX,
+    ALL_NEURON_SET_TITLE,
 )
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.entity_property_types import (
@@ -82,9 +78,7 @@ class AllNeuronsBase(NeuronSet, abc.ABC):
 class AllPopulationNeurons(AllNeuronsBase):
     """All neurons across all populations."""
 
-    title: ClassVar[str] = (
-        f"{ALL_NEURON_SET_TITLE_PREFIX}{ALL_POPULATION_TYPES_NEURON_SET_TITLE_SUFFIX}"
-    )
+    title: ClassVar[str] = ALL_NEURON_SET_TITLE
     description: ClassVar[str] = "All neurons from all node populations."
 
     _neuron_set_population_type: ClassVar[NeuronSetPopulationType] = NeuronSetPopulationType.ANY
@@ -102,7 +96,7 @@ class AllPopulationNeurons(AllNeuronsBase):
 class AllBiophysicalNeurons(AllNeuronsBase):
     """All biophysical neurons across all biophysical populations."""
 
-    title: ClassVar[str] = f"{ALL_NEURON_SET_TITLE_PREFIX}{BIOPHYSICAL_NEURON_SET_TITLE_SUFFIX}"
+    title: ClassVar[str] = ALL_NEURON_SET_TITLE
     description: ClassVar[str] = "All neurons from all biophysical node populations."
 
     _neuron_set_population_type: ClassVar[NeuronSetPopulationType] = (
@@ -130,7 +124,7 @@ class AllBiophysicalNeurons(AllNeuronsBase):
 class AllPointNeurons(AllNeuronsBase):
     """All point neurons across all point neuron populations."""
 
-    title: ClassVar[str] = f"{ALL_NEURON_SET_TITLE_PREFIX}{POINT_NEURON_SET_TITLE_SUFFIX}"
+    title: ClassVar[str] = ALL_NEURON_SET_TITLE
     description: ClassVar[str] = "All neurons from all point neuron populations."
 
     _neuron_set_population_type: ClassVar[NeuronSetPopulationType] = NeuronSetPopulationType.POINT
@@ -156,7 +150,7 @@ class AllPointNeurons(AllNeuronsBase):
 class AllVirtualNeurons(AllNeuronsBase):
     """All virtual neurons across all virtual populations."""
 
-    title: ClassVar[str] = f"{ALL_NEURON_SET_TITLE_PREFIX}{VIRTUAL_NEURON_SET_TITLE_SUFFIX}"
+    title: ClassVar[str] = ALL_NEURON_SET_TITLE
     description: ClassVar[str] = "All neurons from all virtual node populations."
 
     _neuron_set_population_type: ClassVar[NeuronSetPopulationType] = NeuronSetPopulationType.VIRTUAL
