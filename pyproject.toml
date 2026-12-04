@@ -76,7 +76,7 @@ meshing = ["ultraliser>=3.0.6"]
 
 # SIMPLIFICATION - optional, private dependency needed to run circuit simplification.
 # sonata-simplify already depends on bluecellulab.
-simplification = ["sonata-simplify[simulation,reduction]>=0.3.1"]
+simplification = ["sonata-simplify[simulation,reduction]>=0.3.2"]
 
 # NEST - optional, needed to convert/run NEST point-neuron SONATA-extension simulations.
 # libsonata and h5py are already core dependencies; only NEST and NESTML are task-scoped here.
