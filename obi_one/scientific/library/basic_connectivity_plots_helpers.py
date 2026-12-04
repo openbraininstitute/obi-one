@@ -641,8 +641,13 @@ def plot_connection_probability_pathway(
 
 
 def plot_connection_probability_stats(
-    full_width: int, global_conn_probs: dict[str, np.ndarray]
+    full_width: int, global_conn_probs: dict[str, np.ndarray | None]
 ) -> plt.Figure:
+    """Plot overall and within-100 um connection probabilities, with a legend and cartoons.
+
+    The within-distance panel is left empty when ``global_conn_probs["within"]`` is None,
+    e.g. for nodes without positions.
+    """
     fig, axs = plt.subplots(
         1,
         5,
@@ -650,11 +655,16 @@ def plot_connection_probability_stats(
         gridspec_kw={"width_ratios": [1, 0.2, 1, 0.2, 0.6]},
     )
     axs[0].set_title("Connection probabilities overall", y=1.1, fontsize=14)
-    axs[2].set_title("Connection probabilities within 100um", y=1.1, fontsize=14)
 
     # Global connection probabilities
-    axs[0], bars, labels = plot_global_connection_probability(axs[0], global_conn_probs["full"])
-    axs[2], bars, labels = plot_global_connection_probability(axs[2], global_conn_probs["within"])
+    axs[0], bars, labels = plot_global_connection_probability(axs[0], global_conn_probs["full"])  # ty:ignore[invalid-argument-type]
+    if global_conn_probs["within"] is None:
+        axs[2].set_visible(False)
+    else:
+        axs[2].set_title("Connection probabilities within 100um", y=1.1, fontsize=14)
+        axs[2], bars, labels = plot_global_connection_probability(
+            axs[2], global_conn_probs["within"]
+        )
 
     # Cartoons and labels
     ax = axs[4]
