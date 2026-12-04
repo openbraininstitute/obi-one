@@ -2310,7 +2310,7 @@ wheels = [
 
 [[package]]
 name = "neurodamus"
-version = "4.3.0"
+version = "4.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docopt-ng" },
@@ -2320,9 +2320,9 @@ dependencies = [
     { name = "psutil" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/da/68/9250471d5d00c731342571f97e6265d67787ede37762529d9d30733db175/neurodamus-4.3.0.tar.gz", hash = "sha256:895624388a7e0b13b69338e41495aa295aa728b65b55b91624460e4136a9e87b", size = 205639, upload-time = "2026-11-20T14:05:26.926Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/44/ee/c66b0779da6e234e18cecc3e75d1975de92203967a7368e0232ed4917edd/neurodamus-4.4.0.tar.gz", hash = "sha256:e69a671a531b2eff6071dabd5c7adddb12906992ea88be588cbc1ff35d97b1c0", size = 207690, upload-time = "2026-12-04T11:03:56.895Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2c/70/bec1a109ec5ae6481956e5076499fa1fb5444405ec6431e02c1608859a6d/neurodamus-4.3.0-py3-none-any.whl", hash = "sha256:1143a3d1576cec74069dbb80466fc97c8d64c2101c92bba82678ea566230bb28", size = 241254, upload-time = "2026-11-20T14:05:25.477Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/c7/4a81604cfaeae28d319768559171104eae67ef94e2228c5696812b973782/neurodamus-4.4.0-py3-none-any.whl", hash = "sha256:80a080abe14ab1705f0d4c4d1446fd39b2250eb7fa4994a6c8a48efee709e20e", size = 243223, upload-time = "2026-12-04T11:03:55.651Z" },
 ]
 
 [[package]]
@@ -2618,7 +2618,7 @@ requires-dist = [
     { name = "nest-simulator", marker = "extra == 'nest'", specifier = ">=3.8" },
     { name = "nestml", marker = "extra == 'nest'", specifier = ">=8.0.0" },
     { name = "networkx", marker = "extra == 'connectivity'", specifier = ">=3.4.2" },
-    { name = "neurodamus", marker = "extra == 'bluerecording'", specifier = ">=4.3.0" },
+    { name = "neurodamus", marker = "extra == 'bluerecording'", specifier = ">=4.4.0" },
     { name = "neurom" },
     { name = "notebook", marker = "extra == 'notebooks'" },
     { name = "numpy" },
