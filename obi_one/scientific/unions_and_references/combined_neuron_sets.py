@@ -65,7 +65,11 @@ Annotated public unions
 NEURONSimulationNeuronSetUnion = _AllNeuronSetUnion
 CircuitExtractionNeuronSetUnion = _NonVirtualNeuronSetUnion
 NEURONMEModelWithSynapsesNeuronSetUnion = _VirtualNeuronSetUnion
-Brian2SimulationNeuronSetUnion = _PointNeuronSetUnion
+# A Brian2 simulation replays spikes from its virtual populations, so it also offers virtual sets.
+Brian2SimulationNeuronSetUnion = Annotated[
+    _POINT_NEURON_SETS | _VIRTUAL_NEURON_SETS,
+    Discriminator("type"),
+]
 LearningEngineNeuronSetUnion = _PointNeuronSetUnion
 # A NEST simulation replays spikes from its virtual populations, so it also offers virtual sets,
 # and the neurons of every population: the default presynaptic set of a synaptic manipulation.
@@ -168,6 +172,10 @@ NEST_NEURON_SETS_REFERENCE_UNION = (
     | AllPopulationNeuronSetReference
 )
 
+BRIAN2_NEURON_SETS_REFERENCE_UNION = (
+    POINT_NEURON_SETS_REFERENCE_UNION | VIRTUAL_NEURON_SETS_REFERENCE_UNION
+)
+
 NON_VIRTUAL_NEURON_SETS_REFERENCE_UNION = (
     BIOPHYSICAL_NEURON_SETS_REFERENCE_UNION
     | POINT_NEURON_SETS_REFERENCE_UNION
@@ -205,6 +213,10 @@ VIRTUAL_NEURON_SETS_REFERENCE_TYPES = BlockReference.get_class_names(
 )
 
 NEST_NEURON_SETS_REFERENCE_TYPES = BlockReference.get_class_names(NEST_NEURON_SETS_REFERENCE_UNION)
+
+BRIAN2_NEURON_SETS_REFERENCE_TYPES = BlockReference.get_class_names(
+    BRIAN2_NEURON_SETS_REFERENCE_UNION
+)
 
 NON_VIRTUAL_NEURON_SETS_REFERENCE_TYPES = BlockReference.get_class_names(
     NON_VIRTUAL_NEURON_SETS_REFERENCE_UNION
