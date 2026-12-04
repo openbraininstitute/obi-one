@@ -28,6 +28,11 @@ from obi_one.scientific.unions_and_references.timestamps import (
     TimestampsUnion,
 )
 
+# The node population types of a Brian2 circuit (``sonata_brian2`` page of the SONATA extension).
+# ``simulate_brian2`` names them too; it is not imported here, as it needs the Brian2 package.
+BRIAN2_POINT_TYPE = "brian2_point"
+BRIAN2_NODE_TYPES = frozenset({BRIAN2_POINT_TYPE, "virtual"})
+
 # Brian2's StateMonitor holds every recorded sample as a float64.
 BRIAN2_RECORDED_SAMPLE_BYTES = 8
 
@@ -99,17 +104,27 @@ class Brian2SimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
     def validate_circuit(self, circuit: Circuit) -> None:
         """Refuse a circuit the Brian2 runner cannot build a network from.
 
-        ``simulate_brian2`` asserts a single node population, so a circuit with none or several
-        would only fail once the simulation ran.
+        ``simulate_brian2`` creates ``brian2_point`` populations and replays spikes from
+        ``virtual`` ones, and refuses any other population type once the simulation runs.
         """
         super().validate_circuit(circuit)
-        populations = Circuit.get_node_population_names(
-            circuit.sonata_circuit, incl_virtual=False, incl_biophysical=False
-        )
-        if len(populations) != 1:
+        nodes = circuit.sonata_circuit.nodes
+        types = {population: nodes[population].type for population in nodes.population_names}
+        unsupported = {
+            population: population_type
+            for population, population_type in types.items()
+            if population_type not in BRIAN2_NODE_TYPES
+        }
+        if unsupported:
             msg = (
-                f"A Brian2 simulation needs exactly one point node population; "
-                f"circuit '{circuit.name}' has {len(populations)}: {populations}."
+                "A Brian2 simulation needs 'brian2_point' and 'virtual' node populations only; "
+                f"circuit '{circuit.name}' also has {unsupported}."
+            )
+            raise ConfigValidationError(msg)
+        if BRIAN2_POINT_TYPE not in types.values():
+            msg = (
+                f"A Brian2 simulation needs a 'brian2_point' population; circuit '{circuit.name}' "
+                "has none."
             )
             raise ConfigValidationError(msg)
 
