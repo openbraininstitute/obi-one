@@ -933,7 +933,11 @@ class TestExporterKwargs:
 
 
 class TestMechanismCompilation:
-    """sonata-simplify compiles the mechanisms itself, with BlueCelluLab's bundled ones."""
+    """sonata-simplify compiles the mechanisms itself, with BlueCelluLab's bundled ones.
+
+    The bundled files are ConductanceSource, InhPoissonStim, MembraneCurrentSource,
+    TTXDynamicsSwitch and vecevent: https://github.com/openbraininstitute/BlueCelluLab/tree/2.6.112/bluecellulab/data/mod
+    """
 
     def test_task_does_not_compile(
         self,
