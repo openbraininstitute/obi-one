@@ -979,16 +979,16 @@ wheels = [
 
 [[package]]
 name = "entitysdk"
-version = "0.22.1"
+version = "0.22.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx2" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/be/3c/1746c729af0ca97a7a5ad45cb5959755fdd96e6ea33f4c2c188096efebc2/entitysdk-0.22.1.tar.gz", hash = "sha256:f5036fd0608091f1a0d65e09547abe1705733fefd9018e80a374135c017074d1", size = 91124, upload-time = "2026-11-30T12:19:42.946Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/15/1d/7f0c8f3334b3b5589695086228c34523284f53025eefe208a395b2786b33/entitysdk-0.22.2.tar.gz", hash = "sha256:896bf0ac69327eb0db66a53608b87c29a4ebc284610c24761a312d698672f5d6", size = 92520, upload-time = "2026-12-04T16:46:30.61Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/76/3f/974a67699053144c7a68a6ca042c69a446d3868545dc28d720a4d6f185e3/entitysdk-0.22.1-py3-none-any.whl", hash = "sha256:d142be5616bc03f72988bd087b6ccc287bf1f9a97b773f0c7caae1c6d19b82c0", size = 127199, upload-time = "2026-11-30T12:19:41.474Z" },
+    { url = "https://files.pythonhosted.org/packages/07/b1/88718b35f23f00fa5f0d1f21f115d812644393611620bc27897ca53743b6/entitysdk-0.22.2-py3-none-any.whl", hash = "sha256:13167705a5c1da4482b2ef45bfbe36688ff54523ca1e82fe445a0ba62f870049", size = 128599, upload-time = "2026-12-04T16:46:29.374Z" },
 ]
 
 [[package]]
@@ -2606,7 +2606,7 @@ requires-dist = [
     { name = "connectome-analysis", marker = "extra == 'connectivity'", specifier = ">=1.0.1" },
     { name = "connectome-manipulator", specifier = ">=1.0.4" },
     { name = "connectome-utilities", specifier = ">=0.4.18" },
-    { name = "entitysdk", specifier = ">=0.22" },
+    { name = "entitysdk", specifier = ">=0.22.2" },
     { name = "fastapi", marker = "extra == 'service'" },
     { name = "httpx", marker = "extra == 'service'", specifier = ">=0.28.1" },
     { name = "ipykernel", marker = "extra == 'notebooks'" },
