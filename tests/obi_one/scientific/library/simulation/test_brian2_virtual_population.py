@@ -5,6 +5,7 @@ from pathlib import Path
 
 import bluepysnap
 import brian2.units
+import h5py
 import libsonata
 import numpy as np
 import numpy.testing as npt
@@ -182,3 +183,114 @@ def test_a_connection_override_from_the_virtual_population_cuts_its_replay(
     (replay,) = net.replay_synapses
     npt.assert_allclose(replay.synapses.w / brian2.units.mV, 0.0)
     assert not any(len(train) for train in _spike_trains(net).values())
+
+
+def _clamp(node_set: str) -> dict:
+    """A 1 kA clamp from 1 ms, which makes a neuron fire within 1 ms (`R_membrane` is 1 ohm)."""
+    return {
+        "clamp": {
+            "input_type": "current_clamp",
+            "module": "linear",
+            "amp_start": 1e12,
+            "delay": 1.0,
+            "duration": 10.0,
+            "node_set": node_set,
+        }
+    }
+
+
+@pytest.mark.parametrize(("node_set", "spiking"), [("All", True), (VIRTUAL, False)])
+def test_current_clamp_reaches_the_point_population_only(
+    tmp_path, circuit_config, node_set, spiking
+):
+    """`All` clamps every point neuron; a node set of the virtual population clamps none."""
+    path = _simulation_config(tmp_path, circuit_config, inputs=_clamp(node_set))
+
+    trains = _spike_trains(test_module.run_sonata_brian2_trial(path))
+
+    assert [len(trains[node_id]) > 0 for node_id in (0, 1)] == [spiking, spiking]
+
+
+def test_replay_of_a_population_the_circuit_lacks(tmp_path, circuit_config):
+    spikes = test_module._write_spikes(
+        tmp_path / "spikes.h5", {"retina": (np.array([1.0]), np.array([0]))}
+    )
+    inputs = {
+        "replay": {
+            "input_type": "spikes",
+            "module": "synapse_replay",
+            "delay": 0.0,
+            "duration": 10.0,
+            "spike_file": str(spikes),
+            "node_set": POINT,
+        }
+    }
+    path = _simulation_config(tmp_path, circuit_config, inputs=inputs)
+
+    with pytest.raises(RuntimeError, match="`retina` is not a node population"):
+        test_module.run_sonata_brian2_trial(path)
+
+
+def test_a_connection_override_without_a_replay(tmp_path, circuit_config):
+    """The projection has no synapses to change, and the recurrent edge keeps its weight."""
+    overrides = [{"name": "Cut", "source": VIRTUAL, "target": POINT, "weight": 0.0}]
+    path = _simulation_config(tmp_path, circuit_config, connection_overrides=overrides)
+
+    net = test_module.run_sonata_brian2_trial(path)
+
+    (recurrent,) = net.synapses
+    npt.assert_allclose(recurrent.synapses.w / brian2.units.mV, [10.0])
+
+
+def _soma_report(cells: str) -> dict:
+    return {
+        "cells": cells,
+        "sections": "soma",
+        "type": "compartment",
+        "variable_name": "v",
+        "unit": "mV",
+        "dt": DT_MS,
+        "start_time": 0.0,
+        "end_time": 5.0,
+    }
+
+
+def test_a_report_of_the_virtual_population_is_refused(tmp_path, circuit_config):
+    reports = {"cortex": _soma_report(POINT), "thalamus": _soma_report(VIRTUAL)}
+    path = _simulation_config(tmp_path, circuit_config, reports=reports)
+
+    with pytest.raises(
+        RuntimeError, match=rf"`thalamus` records the virtual population\(s\) \['{VIRTUAL}'\]"
+    ):
+        test_module.run_sonata_brian2_trial(path)
+
+
+def test_edges_into_a_virtual_population_are_refused(tmp_path, circuit_config):
+    name = f"{POINT}__{VIRTUAL}__brian2_synapse"
+    edges = circuit_config.parent / "feedback.h5"
+    with h5py.File(edges, "w") as h5:
+        population = h5.create_group(f"/edges/{name}")
+        population.create_dataset("source_node_id", data=[0], dtype=np.uint64)
+        population.create_dataset("target_node_id", data=[0], dtype=np.uint64)
+        population["source_node_id"].attrs["node_population"] = POINT
+        population["target_node_id"].attrs["node_population"] = VIRTUAL
+        population.create_dataset("edge_type_id", data=[-1])
+        population.create_dataset(
+            "0/model_template", data=["json:synapse"], dtype=h5py.string_dtype()
+        )
+    libsonata.EdgePopulation.write_indices(
+        str(edges), name, source_node_count=2, target_node_count=2
+    )
+    config = json.loads(circuit_config.read_text(encoding="utf-8"))
+    config["networks"]["edges"].append(
+        {
+            "edges_file": "$BASE_DIR/feedback.h5",
+            "populations": {
+                name: {"type": "brian2_synapse", "point_neuron_models_dir": "$BASE_DIR"}
+            },
+        }
+    )
+    circuit_config.write_text(json.dumps(config), encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match=f"ends on `{VIRTUAL}`, which is not a `brian2_point`"):
+        test_module.run_sonata_brian2_trial(_simulation_config(tmp_path, circuit_config))

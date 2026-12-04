@@ -653,7 +653,13 @@ def _get_non_current_inputs(
 def _soma_reports(
     simulation: bluepysnap.Simulation,
 ) -> dict[str, libsonata.SimulationConfig.Report]:
-    """The enabled soma reports of `simulation`, which are the only reports supported."""
+    """The enabled soma reports of `simulation`, which are the only reports supported.
+
+    They record `brian2_point` populations: a report selecting virtual nodes is refused.
+    """
+    circuit = simulation.circuit
+    point = _point_populations(circuit)
+    virtual = [name for name in circuit.nodes.population_names if name not in point]
     reports = {}
     for name, report in simulation.reports.items():
         if not isinstance(report, bluepysnap.frame_report.SomaReport):
@@ -672,6 +678,12 @@ def _soma_reports(
         if not config.enabled:
             L.warning("Skipping report: `%s` since not enabled", name)
             continue
+        node_set = config.cells or simulation.to_libsonata.node_set
+        if node_set and (
+            recorded := [p for p in virtual if _node_ids(simulation, node_set, p).size]
+        ):
+            msg = f"Report `{name}` records the virtual population(s) {recorded}"
+            raise RuntimeError(msg)
         reports[name] = config
     return reports
 

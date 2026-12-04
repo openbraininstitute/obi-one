@@ -26,7 +26,7 @@ The runner reads circuits in the format of the SONATA extension's [Brian2 page](
 
 - A neuron template's `dynamics_params` are set per node, from the nodes file's `/0/dynamics_params/<name>`: a simplified circuit's adaptive exponential neurons take their capacitance, leak, reversal, threshold, reset and adaptation this way, while `namespace` holds the constants every node shares.
 - A synapse template's `dynamics_params` (or `dynamics`, its earlier name) are set per edge, from `/0/dynamics_params/<name>` or, failing that, `/0/<name>`. Listing `delay` there reads each edge's delay from `/0/delay`; otherwise every synapse has the template's `delay`.
-- Spikes are written per population, and so is a soma voltage report: one population group for each `brian2_point` population it records.
+- Spikes are written per population, and so is a soma voltage report: one population group for each `brian2_point` population it records. A report on virtual nodes is refused.
 
 A Brian2 configuration refuses, before generating anything, a circuit with another population type, or with no `brian2_point` population, since the runner cannot build a network from it.
 
