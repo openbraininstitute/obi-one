@@ -151,7 +151,8 @@ Fast checks that reject immediately with HTTP 422:
 - MOD files: `.mod` extension, `NEURON` block present
 - Node files: valid HDF5, `nodes` group
 - Node sets: valid JSON, SONATA expression syntax
-- Cross-checks: HOC mechanisms available (built-in + provided MODs + parent), unused HOC detected, new MODs must not have `NET_RECEIVE`
+- Cross-checks: HOC mechanisms available (built-in + provided MODs + parent), every `model_template` in uploaded nodes has a HOC file (uploaded or in the parent), unused HOC detected, new MODs must not have `NET_RECEIVE`
+- When HOC or MOD files are uploaded, the cross-checks read the parent circuit's mechanisms, HOC files and model templates. If the parent cannot be read, the request fails with a 500 instead of running the cross-checks without the parent.
 
 ### Layer 2 (Async, in validation task)
 Full circuit validation after merge:
@@ -166,11 +167,13 @@ Full circuit validation after merge:
 
 | File | Purpose |
 |------|---------|
-| `app/endpoints/circuit_customization.py` | Upload endpoint, Layer 1 validation, staging, job submission |
+| `app/endpoints/circuit_customization.py` | Upload endpoint, staging, job submission |
+| `obi_one/utils/circuit_customization/validation.py` | Layer 1 validation and parent checks, shared by the endpoint and the SDK |
 | `app/endpoints/circuit_registration.py` | Registration endpoint (parallel flow), generate-assets trigger |
 | `obi_one/scientific/tasks/circuit_validation/task.py` | Async validation logic (Layer 2) |
 | `obi_one/scientific/validations/emodels.py` | Shared HOC/MOD validation functions |
 | `obi_one/utils/circuit_customization/staging.py` | Merge parent + overrides into staged directory |
+| `obi_one/db_sdk/registration/circuit/customize.py` | SDK customization for overrides above the 2 GB upload limit |
 | `launch_scripts/launch_circuit_validation/main.py` | Entry point for the validation Docker job |
 | `launch_scripts/launch_circuit_validation/dependencies/bluecellulab.txt` | ``obi-one[bluecellulab]`` (job install on the neurodamus image; image itself is built from ``neurodamus_image.txt``) |
 | `tests/integration/test_circuit_customization.py` | Integration tests |
@@ -215,4 +218,7 @@ This affects every endpoint that receives files as multipart form data, namely `
 The limit is enforced before the request reaches the application, so the endpoints cannot return a descriptive error for it.
 Circuits or override files with a single file above 2 GB cannot be registered or customized through these endpoints.
 For registration, the SDK path is not affected: `register_circuit` uploads directly through entitysdk, and `obi_one.db_sdk.registration.circuit.remote.register_circuit_with_remote_validation` does the same but runs validation and asset generation as remote jobs, like the endpoint (see `circuit-deferred-validation.md`).
-For customization there is no workaround yet.
+For customization, `obi_one.db_sdk.registration.circuit.customize.customize_circuit_with_remote_validation` runs the same Layer 1 checks and the staging in the calling process, for example a platform notebook or the sandbox.
+It then registers the merged circuit as `draft` through `register_circuit_with_remote_validation`, so the files go directly to entitycore and the full validation and asset generation still run remotely.
+Create the entitysdk client with `local_store=LocalAssetStore(prefix="/data")` there, so that the parent's files are symlinked from the mounted storage; otherwise the whole parent is downloaded.
+The merged circuit, including the unchanged parent files, is uploaded in full, as with the endpoint.
