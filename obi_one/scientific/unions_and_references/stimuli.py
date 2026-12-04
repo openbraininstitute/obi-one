@@ -21,6 +21,10 @@ from obi_one.scientific.blocks.stimuli.spike.isi_distribution import (
     InterSpikeIntervalDistributionSpikeStimulus,
 )
 from obi_one.scientific.blocks.stimuli.spike.poisson import PoissonSpikeStimulus
+from obi_one.scientific.blocks.stimuli.spike.repeating_synchronous import (
+    FrequencyRepeatingSynchronousSpikeStimulus,
+    IntervalRepeatingSynchronousSpikeStimulus,
+)
 from obi_one.scientific.blocks.stimuli.spike.sinusoidal_poisson import (
     SinusoidalPoissonSpikeStimulus,
 )
@@ -68,6 +72,8 @@ _INJECTION_STIMULI = _RELATIVE_INJECTION_STIMULI | _ABSOLUTE_INJECTION_STIMULI
 _SPIKE_STIMULI = (
     PoissonSpikeStimulus
     | FullySynchronousSpikeStimulus
+    | FrequencyRepeatingSynchronousSpikeStimulus
+    | IntervalRepeatingSynchronousSpikeStimulus
     | SinusoidalPoissonSpikeStimulus
     | InterSpikeIntervalDistributionSpikeStimulus
     | SpikeTimeDistributionSpikeStimulus
