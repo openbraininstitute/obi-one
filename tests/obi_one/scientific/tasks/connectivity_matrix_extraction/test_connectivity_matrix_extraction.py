@@ -172,3 +172,25 @@ def test_connectivity_matrix_extraction_suppresses_tqdm(tmp_path, monkeypatch):
     run_tasks_for_generated_scan(grid_scan)
 
     assert captured_kwargs.get("show_progress") is False
+
+
+def test_connectivity_matrix_extraction_requires_a_node_attribute(tmp_path):
+    """Without node attributes conntility writes no node table, so the matrix is unreadable."""
+    circuit = Circuit(
+        name="N_10__top_nodes_dim6",
+        path=str(CIRCUIT_DIR / "N_10__top_nodes_dim6" / "circuit_config.json"),
+    )
+    extraction_init = ConnectivityMatrixExtractionScanConfig.Initialize(
+        circuit=circuit,
+        edge_population="S1nonbarrel_neurons__S1nonbarrel_neurons__chemical",
+        node_attributes=(),
+    )
+    grid_scan = GridScanGenerationTask(
+        form=ConnectivityMatrixExtractionScanConfig(initialize=extraction_init),
+        output_root=tmp_path / "grid_scan",
+        coordinate_directory_option="VALUE",
+    )
+    grid_scan.execute()
+
+    with pytest.raises(ValueError, match="At least one node attribute is needed"):
+        run_tasks_for_generated_scan(grid_scan)

@@ -669,6 +669,11 @@ def run_connectivity_matrix_extraction(
         for prop in ("synapse_class", "layer", "mtype", "etype", "x", "y", "z")
         if prop in available_node_properties
     )
+    # A matrix without node attributes has no table of its neurons, which readers require.
+    # Point populations may have none of the above (e.g. NEST exports), but every non-virtual
+    # population has a model_template.
+    if not node_attributes:
+        node_attributes = ("model_template",)
 
     matrix_init = ConnectivityMatrixExtractionScanConfig.Initialize(
         circuit=circuit,
@@ -722,6 +727,10 @@ def run_basic_connectivity_plots(
     from obi_one.scientific.tasks.basic_connectivity_plots.config import (  # ruff: ignore[import-outside-top-level]
         BasicConnectivityPlotsScanConfig,
     )
+    from obi_one.scientific.tasks.basic_connectivity_plots.task import (  # ruff: ignore[import-outside-top-level]
+        POSITIONS_2D,
+        has_columns,
+    )
 
     if not matrix_config.exists():
         msg = f"Connectivity matrix config file '{matrix_config}' not found!"
@@ -749,6 +758,9 @@ def run_basic_connectivity_plots(
         )
     else:
         plot_types = ("nodes", "connectivity_global", "connectivity_pathway")
+    if not has_columns(cmat, POSITIONS_2D):
+        # Nodes without positions (e.g. some point-neuron circuits) have no x-y network plot.
+        plot_types = tuple(pt for pt in plot_types if pt != "network_in_2D")
     plots_init = BasicConnectivityPlotsScanConfig.Initialize(
         matrix_path=matrix_path,
         plot_formats=("png",),
