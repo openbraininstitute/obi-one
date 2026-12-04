@@ -77,6 +77,15 @@ def aggregate(scores: list[float], validation_function: str) -> float:
     raise ValueError(msg)
 
 
+def not_validated_summary(reason: str) -> dict:
+    """Summary of an e-feature validation that did not run: failed, with the reason.
+
+    Registered like a real summary, so the EModel shows that it was not validated
+    instead of passing on its analysis figures alone.
+    """
+    return {"passed": False, "not_run": reason, "settings": {}, "protocols": {}}
+
+
 def summarise_model(model: Any, settings: ResolvedValidationSettings) -> dict:
     """Build the per-protocol and overall validation summary of a scored BPEM EModel."""
     from bluepyemodel.tools.utils import (  # ruff: ignore[import-outside-top-level]

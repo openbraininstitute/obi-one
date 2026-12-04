@@ -475,8 +475,13 @@ def _install_registration_helpers(monkeypatch, calls):
         calls["memodel"] = kwargs
         return SimpleNamespace(id="memodel-id")
 
+    def register_validation_results(**kwargs):
+        calls["emodel_validation"] = kwargs
+        return ["efeature-vr"]
+
     monkeypatch.setattr(registration, "register_emodel", register_emodel)
     monkeypatch.setattr(registration, "register_memodel", register_memodel)
+    monkeypatch.setattr(registration, "register_validation_results", register_validation_results)
 
 
 def _registration_fixture(tmp_path, *, complete=True):
@@ -592,7 +597,7 @@ def test_register_output_entities_registers_all_outputs_and_updates_activity(tmp
         entity_id=UUID("00000000-0000-0000-0000-0000000000aa"),
         entity_type=pytest.importorskip("entitysdk.models").TaskActivity,
         attrs_or_entity={
-            "generated_ids": ["task-result-id", "emodel-id", "memodel-id"],
+            "generated_ids": ["task-result-id", "emodel-id", "memodel-id", "efeature-vr"],
         },
     )
     assert outputs.task_result_id == "task-result-id"
@@ -649,6 +654,7 @@ def test_register_output_entities_registers_calibration_and_validation(tmp_path,
         "task-result-id",
         "emodel-id",
         "memodel-id",
+        "efeature-vr",
         "cal-1",
         "vr-memodel-id",
     ]
@@ -683,6 +689,25 @@ def test_register_output_entities_figure_results_are_not_verdicts(
     reg_results.assert_called_once()
     assert reg_results.call_args.kwargs["validated_entity_id"] == "emodel-id"
     assert reg_results.call_args.kwargs["summary"]["passed"] is emodel_passed
+
+
+def test_register_output_entities_without_e_feature_validation_registers_a_failure(
+    tmp_path, monkeypatch
+):
+    """Without a validation the EModel must not pass on its analysis figures alone."""
+    calls = {}
+    _install_registration_helpers(monkeypatch, calls)
+    config, db_client, _, _, _, _ = _registration_fixture(tmp_path)
+
+    outputs = registration.register_output_entities(
+        config, tmp_path, db_client, pipeline_results=_pipeline_results()
+    )
+
+    summary = calls["emodel_validation"]["summary"]
+    assert summary["passed"] is False
+    assert summary["protocols"] == {}
+    assert "did not run" in summary["not_run"]
+    assert "efeature-vr" in outputs.generated_ids
 
 
 def test_register_output_entities_raises_when_checkpoint_missing(tmp_path, monkeypatch):
