@@ -114,7 +114,7 @@ all = ["obi-one[bluecellulab,brian2,circuit-extraction,connectivity,emodel,meshi
 
 # BLUERECORDING - optional, needed for extracellular recording array tasks.
 # neurodamus 4.2.8 frees the memory of the cells built in each batch.
-bluerecording = ["bluerecording>=0.7.0", "neurodamus>=4.4.0"]
+bluerecording = ["bluerecording>=0.7.0", "neurodamus>=4.4.1"]
 
 [dependency-groups]
 dev = [

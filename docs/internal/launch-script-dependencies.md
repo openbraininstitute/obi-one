@@ -62,9 +62,9 @@ Some executor images ship a build that is not published on any index, such as th
 # Provided by the python_3_12_openmpi5_neuron9_neurodamus launch-system image.
 # Maintained with that image; not edited by task developers.
 neuron==9.1.0.dev0+g1a6d545679d19d5223e3f0158186f41a315e5f6f
-neurodamus==4.4.0
+neurodamus==4.4.1
 h5py==3.16.0
-libsonata==0.2.4
+libsonata==0.3.0
 mpi4py==4.1.2
 ```
 

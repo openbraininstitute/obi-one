@@ -1788,17 +1788,17 @@ wheels = [
 
 [[package]]
 name = "libsonata"
-version = "0.2.4"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/94/60/512a8dc61ba1f3937be17aec5f482568d6a3aef6a88f500240851e8f1731/libsonata-0.2.4.tar.gz", hash = "sha256:31dc927a11bb36fc74b58862c7fea16a7ccac577573f03c5bc4b8a522631eadc", size = 2457028, upload-time = "2026-11-20T09:19:38.321Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d6/e9/3ba1931153a56bd9174315fd531232d68ff06de2f9efc045aea84faf96df/libsonata-0.3.0.tar.gz", hash = "sha256:6dfa6cd4492171af300b8b53f064147954eb69648bd7f4774b14119b29b8a15c", size = 2457323, upload-time = "2026-12-04T13:52:52.385Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fc/15/365d5a5602ccecd79f36ebba2f2228d5c1c2a6ac2c8c2dcff4164a420e94/libsonata-0.2.4-cp312-cp312-macosx_10_15_x86_64.whl", hash = "sha256:c8aba4c5ffddec0f92edc043a633287b6eec3fe1e6e939b66a86f447b21add21", size = 2135357, upload-time = "2026-11-20T09:19:11.896Z" },
-    { url = "https://files.pythonhosted.org/packages/e3/59/7dd89c2973bb6874163d13b15fd78eb86371e8e55f79c51a3769b2a5ee9c/libsonata-0.2.4-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:9c2d776c4bb2be36b78a52fd37a1ee904577e6e7fcec60e729d4abe0bf6429a6", size = 1826223, upload-time = "2026-11-20T09:19:13.392Z" },
-    { url = "https://files.pythonhosted.org/packages/d8/84/5932f16dba24e96a9de682dbde209b20a794687e3bd7e161aa226d086f8e/libsonata-0.2.4-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:7ba54a37d227b36f6cc6073204a9aba73225ffdafe5ecc3095dbc39085c74773", size = 2376721, upload-time = "2026-11-20T09:19:15.056Z" },
-    { url = "https://files.pythonhosted.org/packages/2b/fd/2e5914c9b8ca61f65176cde63033b3f02d755c02dfdc08e32d492173ddfb/libsonata-0.2.4-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:d9062677615f1dfc67df6b6503f42c497e5400ffb64f09d52653e4e98825ce4b", size = 2629074, upload-time = "2026-11-20T09:19:16.867Z" },
+    { url = "https://files.pythonhosted.org/packages/20/d2/e364ad0d3750d499f9bb1f4acb1a18ce2059ae0d8887c24915fc0c8e7e38/libsonata-0.3.0-cp312-cp312-macosx_10_15_x86_64.whl", hash = "sha256:ca59f3bbd3f9bf5b6c3f9122ca175591c26a1d60888ac12ed5c3e754f2d4538c", size = 2135517, upload-time = "2026-12-04T13:52:27.191Z" },
+    { url = "https://files.pythonhosted.org/packages/61/22/d2bb32cb22f23944311131f19f190bd447fb5a00970c14323b68264b58b2/libsonata-0.3.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:455de71617777f59b72159459aa0feb08e0725e55ecf1fd40a0bceae756bd7a9", size = 1826263, upload-time = "2026-12-04T13:52:28.99Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/f7/ce7f82eba61f94b0897c1e9403e6a271c4d97e9cc0aed53fd8821772a8ef/libsonata-0.3.0-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:e9b83a3ff8cd1c12bda01b3773012f853405164ecac5342917ab305ca11fcb8c", size = 2377385, upload-time = "2026-12-04T13:52:30.558Z" },
+    { url = "https://files.pythonhosted.org/packages/53/3f/15399d9257717ef8d759b6ea31326c44c1557ef7541e1cb974e1ff92def6/libsonata-0.3.0-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:69269c9a9b5249acbb7e8c07bdeadaaa325dd8bef0eef0bd97104486f48dc205", size = 2629211, upload-time = "2026-12-04T13:52:32.495Z" },
 ]
 
 [[package]]
@@ -2310,7 +2310,7 @@ wheels = [
 
 [[package]]
 name = "neurodamus"
-version = "4.4.0"
+version = "4.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docopt-ng" },
@@ -2320,9 +2320,9 @@ dependencies = [
     { name = "psutil" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/44/ee/c66b0779da6e234e18cecc3e75d1975de92203967a7368e0232ed4917edd/neurodamus-4.4.0.tar.gz", hash = "sha256:e69a671a531b2eff6071dabd5c7adddb12906992ea88be588cbc1ff35d97b1c0", size = 207690, upload-time = "2026-12-04T11:03:56.895Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/96/e099600ae0f4e248eb2e5b91242e0f5dd771e2a93a5c028643a49722c7fb/neurodamus-4.4.1.tar.gz", hash = "sha256:85fc911876fb91da1407c424e1e8e04032cca4b3e354b85d73d59dae16f27167", size = 207694, upload-time = "2026-12-04T14:02:37.788Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6b/c7/4a81604cfaeae28d319768559171104eae67ef94e2228c5696812b973782/neurodamus-4.4.0-py3-none-any.whl", hash = "sha256:80a080abe14ab1705f0d4c4d1446fd39b2250eb7fa4994a6c8a48efee709e20e", size = 243223, upload-time = "2026-12-04T11:03:55.651Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/49/2f76ed74b821e1fcc1c5b75d24358e09efc3ca6ae4bbc31c00d11d9865d3/neurodamus-4.4.1-py3-none-any.whl", hash = "sha256:96ad3fba99d4295d9404af74794141f1454e7ebf6202469e4ce19a280fd62ed6", size = 243222, upload-time = "2026-12-04T14:02:36.518Z" },
 ]
 
 [[package]]
@@ -2618,7 +2618,7 @@ requires-dist = [
     { name = "nest-simulator", marker = "extra == 'nest'", specifier = ">=3.8" },
     { name = "nestml", marker = "extra == 'nest'", specifier = ">=8.0.0" },
     { name = "networkx", marker = "extra == 'connectivity'", specifier = ">=3.4.2" },
-    { name = "neurodamus", marker = "extra == 'bluerecording'", specifier = ">=4.4.0" },
+    { name = "neurodamus", marker = "extra == 'bluerecording'", specifier = ">=4.4.1" },
     { name = "neurom" },
     { name = "notebook", marker = "extra == 'notebooks'" },
     { name = "numpy" },
