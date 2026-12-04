@@ -17,7 +17,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import entitysdk
 from entitysdk.models import EModel, TaskActivity, TaskConfig, TaskResult, ValidationResult
@@ -89,16 +89,18 @@ def as_utc(when: datetime) -> datetime:
     return when.replace(tzinfo=UTC) if when.tzinfo is None else when.astimezone(UTC)
 
 
-def copy_suffix(run_time: datetime) -> str:
+def copy_suffix(run_time: datetime, run_id: str | None = None) -> str:
     """Suffix of a run's private copies: a UTC date and time, e.g. ``" (02Dec2026_1435UTC)"``.
 
     ``run_time`` is the start time of the execution activity (set when the job is
-    submitted) or, for a run without one, the time of registration.
+    submitted) or, for a run without one, the time of registration. ``run_id`` is added
+    when another run already took the name, e.g. ``" (02Dec2026_1435UTC, a1b2c3d4)"``.
 
     The run's settings are in each result's details, not in the name.
     """
     when = as_utc(run_time)
-    return f" ({when.day:02d}{MONTHS[when.month - 1]}{when.year}_{when:%H%M}UTC)"
+    stamp = f"{when.day:02d}{MONTHS[when.month - 1]}{when.year}_{when:%H%M}UTC"
+    return f" ({stamp}, {run_id})" if run_id else f" ({stamp})"
 
 
 def current_user_id(client: entitysdk.Client) -> UUID:
@@ -261,15 +263,21 @@ def plan_results(
         (r for matches in existing.values() for r in matches), **ownership
     )
     if not in_place:
-        suffix = copy_suffix(run_time)
-        specs = validation_result_specs(
-            summary, name_suffix=suffix, figure_files=figures, run_info=details
-        )
-        existing = existing_validation_results(db_client, specs, emodel.id)
-        if not _all_owned((r for matches in existing.values() for r in matches), **ownership):
+        # Copies are always new and never updated: when another run (e.g. another
+        # coordinate of the same scan) took the name, this run's ID is added.
+        activity_id = details.get("execution_activity_id")
+        run_id = str(activity_id)[:8] if activity_id else uuid4().hex[:8]
+        for suffix in (copy_suffix(run_time), copy_suffix(run_time, run_id)):
+            specs = validation_result_specs(
+                summary, name_suffix=suffix, figure_files=figures, run_info=details
+            )
+            existing = existing_validation_results(db_client, specs, emodel.id)
+            if not any(existing.values()):
+                break
+        else:
             msg = (
                 f"ValidationResults named with {suffix.strip()} already exist on EModel "
-                f"{emodel.id} and belong to someone else; run the validation again."
+                f"{emodel.id}; run the validation again."
             )
             raise ValueError(msg)
         L.info(

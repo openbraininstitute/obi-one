@@ -412,7 +412,9 @@ def test_copy_suffix_is_the_utc_date_and_time():
         == COPY
     )
     # a naive time is taken to be UTC
-    assert registration.copy_suffix(datetime(2026, 1, 9, 8, 5))  # ruff: ignore[call-datetime-without-tzinfo] == " (09Jan2026_0805UTC)"
+    naive = datetime(2026, 1, 9, 8, 5)  # ruff: ignore[call-datetime-without-tzinfo]
+    assert registration.copy_suffix(naive) == " (09Jan2026_0805UTC)"
+    assert registration.copy_suffix(RUN_TIME, "a1b2c3d4") == " (02Dec2026_1435UTC, a1b2c3d4)"
 
 
 def test_current_user_id_reads_the_token_subject():
@@ -699,22 +701,28 @@ def test_emodel_of_others_gets_private_copies(tmp_path, monkeypatch, emodel):
     run.sync.assert_not_called()
 
 
-def test_own_copies_of_the_same_minute_are_updated(tmp_path, monkeypatch):
-    client = validation_client(existing={name: {} for name in COPY_NAMES})
+@pytest.mark.parametrize("owner", [{}, {"owner": COLLEAGUE}], ids=["own", "colleague"])
+def test_a_copy_name_taken_in_the_same_minute_gets_the_run_id(tmp_path, monkeypatch, owner):
+    """Copies are never updated: another run's copies of the same minute are kept."""
+    client = validation_client(existing=dict.fromkeys(COPY_NAMES, owner))
     emodel = owned_entity("emodel-id", public=True)
 
     run = run_registration(tmp_path, monkeypatch, client, emodel=emodel)
 
-    assert run.registered == []
-    assert [u["validation_result_id"] for u in run.updated] == [f"old {n}" for n in COPY_NAMES]
+    assert run.updated == []
+    with_id = f" (02Dec2026_1435UTC, {ACTIVITY_ID[:8]})"
+    assert [r["name"] for r in run.registered] == [f"{n}{with_id}" for n in TASK2_NAMES]
 
 
-def test_copies_of_another_user_in_the_same_minute_stop_the_run(tmp_path, monkeypatch):
-    client = validation_client(existing={name: {"owner": COLLEAGUE} for name in COPY_NAMES})
+def test_a_copy_name_taken_twice_stops_the_run(tmp_path, monkeypatch):
+    with_id = f" (02Dec2026_1435UTC, {ACTIVITY_ID[:8]})"
+    taken = [*COPY_NAMES, *(f"{n}{with_id}" for n in TASK2_NAMES)]
+    client = validation_client(existing={name: {} for name in taken})
     emodel = owned_entity("emodel-id", public=True)
 
-    with pytest.raises(ValueError, match="belong to someone else"):
+    with pytest.raises(ValueError, match="already exist"):
         run_registration(tmp_path, monkeypatch, client, emodel=emodel)
+    client.register_entity.assert_not_called()
 
 
 def test_without_an_activity_the_copies_use_the_current_time(tmp_path, monkeypatch):
