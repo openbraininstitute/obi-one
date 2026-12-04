@@ -75,6 +75,20 @@ class ConnectivityMatrixExtractionTask(Task):
         with config_file.open("w", encoding="utf-8") as f:
             json.dump(config_dict, f, indent=2)
 
+    def node_properties(self) -> tuple[str, ...]:
+        """The node attributes to store as the matrix's node table: the configured or default ones.
+
+        Raises:
+            ValueError: If none are configured. conntility then writes no node table, and the
+                matrix cannot be read back.
+        """
+        if self.config.initialize.node_attributes is None:
+            return self.DEFAULT_ATTRIBUTES
+        if not self.config.initialize.node_attributes:
+            msg = "At least one node attribute is needed: the matrix stores them as its node table."
+            raise ValueError(msg)
+        return self.config.initialize.node_attributes  # ty:ignore[invalid-return-type]
+
     def execute(
         self,
         *,
@@ -111,10 +125,7 @@ class ConnectivityMatrixExtractionTask(Task):
         output_file, config_file = self._prepare_output_files(edge_popul)  # ty:ignore[invalid-argument-type]
 
         # Extract connectivity matrix
-        if self.config.initialize.node_attributes is None:
-            node_props = self.DEFAULT_ATTRIBUTES
-        else:
-            node_props = self.config.initialize.node_attributes
+        node_props = self.node_properties()
         load_cfg = {
             "loading": {
                 "properties": node_props,

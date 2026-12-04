@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import matplotlib as mpl
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -228,3 +229,57 @@ def test_circular_overview_single_class_legend(matrix_name, expected_labels, tmp
     assert legend_labels == expected_labels
     # The single-class bug surfaced as a framed-but-empty legend axis.
     assert visible_empty == []
+
+
+def _matrix_without(columns, tmp_path):
+    """Copy of the N_10__top_nodes_dim6 matrix whose node table lacks `columns`."""
+    conn = ConnectivityMatrix.from_h5(
+        str(MATRIX_DIR / "N_10__top_nodes_dim6" / "connectivity_matrix.h5")
+    )
+    conn._vertex_properties = conn._vertex_properties.drop(columns=list(columns))
+    path = tmp_path / "connectivity_matrix.h5"
+    conn.to_h5(str(path))
+    return NamedPath(name="N_10__top_nodes_dim6", path=str(path))
+
+
+def test_basic_connectivity_plots_without_synapse_class_or_positions(tmp_path, monkeypatch):
+    """Point-neuron circuits may lack synapse_class and x/y/z: plot what can be plotted."""
+    _patch_small_plot_figsizes(monkeypatch)
+    matrix_path = _matrix_without(("synapse_class", "x", "y", "z"), tmp_path)
+
+    plot_init = BasicConnectivityPlotsScanConfig.Initialize(
+        matrix_path=matrix_path,
+        plot_formats=("png",),
+        rendering_cmap="custom",
+        rendering_color_file=str(DATA_DIR / "colors_tab10.csv"),
+        dpi=72,
+    )
+    grid_scan = GridScanGenerationTask(
+        form=BasicConnectivityPlotsScanConfig(initialize=plot_init),
+        output_root=tmp_path / "grid_scan",
+        coordinate_directory_option="NONE",
+    )
+    grid_scan.execute()
+    run_tasks_for_generated_scan(grid_scan)
+
+    out_path = Path(grid_scan.single_configs[0].coordinate_output_root)
+    for name in (
+        "network_global_stats.png",
+        "network_pathway_stats.png",
+        "node_stats.png",
+        "property_table.png",
+        "small_adj_and_stats.png",
+        "small_network_in_2D_circular.png",
+    ):
+        assert (out_path / name).exists(), name
+    # The x-y projection needs positions.
+    assert not (out_path / "small_network_in_2D.png").exists()
+
+
+def test_connection_probability_stats_without_within_panel():
+    fig = basic_connectivity_plots.plot_connection_probability_stats(
+        4, {"full": np.array([0.1, 0.05, 0.02, 0.01]), "within": None}
+    )
+    assert fig.axes[0].get_visible()
+    assert not fig.axes[2].get_visible()
+    plt.close(fig)

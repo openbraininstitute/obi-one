@@ -4,8 +4,10 @@ import json
 import shutil
 from unittest.mock import MagicMock, patch
 
+import h5py
 import libsonata
 import pytest
+from conntility import ConnectivityMatrix
 from entitysdk import types
 from PIL import Image
 
@@ -759,3 +761,57 @@ class TestNodeSetResolution:
         resolved = resolve_simulation_node_set_ids(simulation_config, "MySet")
         assert resolved == {"popA": [1, 2, 3]}
         assert count_cells_in_simulation_node_set(simulation_config, "MySet") == 3
+
+
+def _strip_node_fields(circuit_path):
+    """Keep only model_template and model_type, as in point-neuron (e.g. NEST) exports."""
+    nodes_file = circuit_path.parent / "S1nonbarrel_neurons" / "nodes.h5"
+    with h5py.File(nodes_file, "r+") as f:
+        group = f["nodes/S1nonbarrel_neurons/0"]
+        kept = {"model_template", "model_type", "dynamics_params", "@library"}
+        for name in [name for name in group if name not in kept]:
+            del group[name]
+        library = group["@library"]
+        for name in [name for name in library if name not in {"model_template", "model_type"}]:
+            del library[name]
+
+
+def test_run_connectivity_matrix_extraction_without_node_fields(tmp_path):
+    """Without descriptive node fields the matrix still gets a node table: model_template."""
+    circuit_path = _copy_circuit(tmp_path)
+    _strip_node_fields(circuit_path)
+
+    output_dir, _, edge_pop = run_connectivity_matrix_extraction(
+        circuit_path=circuit_path,
+        output_root=tmp_path,
+        edge_population=EDGE_POPULATION,
+    )
+
+    matrix_file = output_dir / edge_pop / "single" / "connectivity_matrix.h5"
+    cmat = ConnectivityMatrix.from_h5(str(matrix_file))
+    assert "model_template" in cmat.vertex_properties
+    assert len(cmat) == 10
+
+
+def test_run_basic_connectivity_plots_without_node_fields(tmp_path, monkeypatch):
+    """A matrix of nodes without positions or synapse class gets every plot but the x-y one."""
+    monkeypatch.setattr(basic_connectivity_plots, "FULL_WIDTH", 4)
+    circuit_path = _copy_circuit(tmp_path)
+    _strip_node_fields(circuit_path)
+    _, matrix_config, edge_pop = run_connectivity_matrix_extraction(
+        circuit_path=circuit_path,
+        output_root=tmp_path / "matrix",
+        edge_population=EDGE_POPULATION,
+    )
+
+    plot_dir, plot_files = run_basic_connectivity_plots(
+        matrix_config=matrix_config,
+        edge_population=edge_pop,
+        output_root=tmp_path / "plots",
+    )
+
+    assert "small_network_in_2D.png" not in plot_files
+    assert "small_network_in_2D_circular.png" in plot_files
+    assert "property_table_extra.png" in plot_files
+    for f in plot_files:
+        assert (plot_dir / f).is_file()
