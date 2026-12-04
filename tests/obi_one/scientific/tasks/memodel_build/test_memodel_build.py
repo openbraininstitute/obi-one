@@ -193,6 +193,7 @@ class TestExecute:
             mechanisms_dirs=[tmp_path / "mechanisms"],
             simulation_backend=task_module.SimulationBackend.neurodamus,
             cache_dir=None,
+            coreneuron=False,
         )
         assert steps.calibrate.call_args.kwargs == {
             "coord_root": tmp_path,
