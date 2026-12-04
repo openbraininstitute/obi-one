@@ -20,7 +20,7 @@ from pathlib import Path
 from uuid import UUID
 
 import entitysdk
-from entitysdk.models import EModel, TaskActivity, TaskConfig, TaskResult
+from entitysdk.models import EModel, TaskActivity, TaskConfig, TaskResult, ValidationResult
 from entitysdk.models.entity import Entity
 from entitysdk.registration.validation_result import FIGURE_EXT_TO_CONTENT_TYPE
 from entitysdk.types import AssetLabel, ContentType, TaskResultType
@@ -37,6 +37,7 @@ from obi_one.scientific.tasks.emodel_building.task3_emodel_validation.staging im
     uses_optimisation_targets,
 )
 from obi_one.scientific.tasks.emodel_building.validation_scoring import (
+    ValidationResultSpec,
     existing_validation_results,
     validation_result_specs,
     write_validation_results,
@@ -89,7 +90,10 @@ def as_utc(when: datetime) -> datetime:
 
 
 def copy_suffix(run_time: datetime) -> str:
-    """Suffix of a run's private copies: its UTC date and time, e.g. ``" (02Dec2026_1435UTC)"``.
+    """Suffix of a run's private copies: a UTC date and time, e.g. ``" (02Dec2026_1435UTC)"``.
+
+    ``run_time`` is the start time of the execution activity (set when the job is
+    submitted) or, for a run without one, the time of registration.
 
     The run's settings are in each result's details, not in the name.
     """
@@ -215,6 +219,75 @@ def _all_owned(entities: Iterable[Entity], *, user_id: UUID, project_id: UUID | 
     return all(owned_by(e, user_id=user_id, project_id=project_id) for e in entities)
 
 
+@dataclass(frozen=True)
+class ResultPlan:
+    """Names of a run's ValidationResults and whether existing ones are updated in place."""
+
+    suffix: str
+    specs: list[ValidationResultSpec]
+    existing: dict[str, list[ValidationResult]]
+    in_place: bool
+
+
+def plan_results(
+    db_client: entitysdk.Client,
+    config: EModelValidationSingleConfig,
+    staged: StagedValidation,
+    summary: dict,
+    *,
+    figures: list[Path],
+    run_time: datetime,
+    details: dict,
+) -> ResultPlan:
+    """Decide the result names: in place on the user's own results, else private copies.
+
+    Everything is checked here, before anything is registered, so a failure leaves no
+    orphan TaskResult.
+    """
+    emodel = staged.provenance.emodel
+    ownership = {
+        "user_id": current_user_id(db_client),
+        "project_id": getattr(db_client.project_context, "project_id", None),
+    }
+    suffix = result_name_suffix(
+        config,
+        uses_optimisation_targets=uses_optimisation_targets(config, staged.provenance.config),
+    )
+    specs = validation_result_specs(
+        summary, name_suffix=suffix, figure_files=figures, run_info=details
+    )
+    existing = existing_validation_results(db_client, specs, emodel.id)
+    in_place = owned_by(emodel, **ownership) and _all_owned(
+        (r for matches in existing.values() for r in matches), **ownership
+    )
+    if not in_place:
+        suffix = copy_suffix(run_time)
+        specs = validation_result_specs(
+            summary, name_suffix=suffix, figure_files=figures, run_info=details
+        )
+        existing = existing_validation_results(db_client, specs, emodel.id)
+        if not _all_owned((r for matches in existing.values() for r in matches), **ownership):
+            msg = (
+                f"ValidationResults named with {suffix.strip()} already exist on EModel "
+                f"{emodel.id} and belong to someone else; run the validation again."
+            )
+            raise ValueError(msg)
+        L.info(
+            "EModel %s or its results are not the user's own; registering private copies "
+            "named with %r.",
+            emodel.id,
+            suffix,
+        )
+    ambiguous = sorted(name for name, matches in existing.items() if len(matches) > 1)
+    if ambiguous:
+        msg = (
+            f"Several ValidationResults named {ambiguous} exist for EModel {emodel.id}; "
+            "cannot choose the one to update."
+        )
+        raise ValueError(msg)
+    return ResultPlan(suffix=suffix, specs=specs, existing=existing, in_place=in_place)
+
+
 def register_output_entities(
     config: EModelValidationSingleConfig,
     coord_root: Path,
@@ -244,41 +317,18 @@ def register_output_entities(
     emodel = staged.provenance.emodel
     figures = figure_files(figures_dir)
     details = run_info(db_client, config, run_time, execution_activity_id)
-    ownership = {
-        "user_id": current_user_id(db_client),
-        "project_id": getattr(db_client.project_context, "project_id", None),
-    }
-
-    suffix = result_name_suffix(
+    plan = plan_results(
+        db_client,
         config,
-        uses_optimisation_targets=uses_optimisation_targets(config, staged.provenance.config),
+        staged,
+        summary,
+        figures=figures,
+        run_time=run_time,
+        details=details,
     )
-    specs = validation_result_specs(
-        summary, name_suffix=suffix, figure_files=figures, run_info=details
-    )
-    existing = existing_validation_results(db_client, specs, emodel.id)
-    in_place = owned_by(emodel, **ownership) and _all_owned(
-        (r for matches in existing.values() for r in matches), **ownership
-    )
-    if not in_place:
-        suffix = copy_suffix(run_time)
+    suffix = plan.suffix
+    if not plan.in_place:
         authorized_public = False
-        specs = validation_result_specs(
-            summary, name_suffix=suffix, figure_files=figures, run_info=details
-        )
-        existing = existing_validation_results(db_client, specs, emodel.id)
-        if not _all_owned((r for matches in existing.values() for r in matches), **ownership):
-            msg = (
-                f"ValidationResults named with {suffix.strip()} already exist on EModel "
-                f"{emodel.id} and belong to someone else; run the validation again."
-            )
-            raise ValueError(msg)
-        L.info(
-            "EModel %s or its results are not the user's own; registering private copies "
-            "named with %r.",
-            emodel.id,
-            suffix,
-        )
 
     task_result = db_client.register_entity(
         TaskResult(
@@ -311,8 +361,8 @@ def register_output_entities(
     generated_ids.extend(
         write_validation_results(
             client=db_client,
-            specs=specs,
-            existing=existing,
+            specs=plan.specs,
+            existing=plan.existing,
             validated_entity_id=emodel.id,
             authorized_public=authorized_public,
         )
@@ -325,7 +375,7 @@ def register_output_entities(
         )
     # The optimisation output holds Task 2's verdict: refresh it only when this run
     # replaced Task 2's results (own EModel, default targets and settings).
-    if in_place and not suffix:
+    if plan.in_place and not suffix:
         try:
             sync_emodel_output_verdict(db_client, emodel, summary, coord_root)
         except Exception:  # ruff: ignore[blind-except]

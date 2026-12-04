@@ -156,7 +156,8 @@ def test_stage_final_entry_synthesized_from_emodel_output(tmp_path, monkeypatch)
     monkeypatch.setattr(staging.db_sdk, "select_json_asset_content", lambda **_: output)
     entry = staging.stage_final_entry(synthesized_provenance(), tmp_path, MagicMock())
     written = json.loads((tmp_path / "final.json").read_text())
-    assert list(written) == ["EM__test__0__7"]
+    # keyed as BluePyEModel stores the scored model, so it is not stored twice
+    assert list(written) == ["EM__test__0__thalamoreticular__7"]
     assert entry["parameters"] == {"g_pas.all": 4e-5}
     assert entry["etype"] == "dNAD_ltb"
     assert entry["mtype"] == "VPM_TC"
@@ -167,6 +168,20 @@ def test_stage_final_entry_synthesized_from_emodel_output(tmp_path, monkeypatch)
     assert entry["features"] == {"Step_150.soma.v.AP_amplitude": 45.0}
     assert entry["validated"] is None
     assert entry["validation_fitness"] == {}
+
+
+def test_final_key_matches_bluepyemodel():
+    assert staging.final_key({"emodel": "L5PC", "seed": 1, "iteration": None}) == "L5PC__1"
+    assert staging.final_key({"emodel": "L5PC", "seed": 1, "iteration": "it"}) == "L5PC__it__1"
+
+
+def test_stage_final_entry_synthesized_requires_a_seed(tmp_path, monkeypatch):
+    output = {"parameter": [{"name": "g_pas.all", "value": 4e-5}]}
+    monkeypatch.setattr(staging.db_sdk, "select_json_asset_content", lambda **_: output)
+    provenance = synthesized_provenance()
+    provenance.emodel.seed = None
+    with pytest.raises(ValueError, match="has no seed"):
+        staging.stage_final_entry(provenance, tmp_path, MagicMock())
 
 
 def test_stage_final_entry_synthesized_requires_parameters(tmp_path, monkeypatch):
@@ -629,6 +644,9 @@ def test_rejects_ambiguous_results(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="cannot choose the one to update"):
         run_registration(tmp_path, monkeypatch, client)
+    # nothing was registered, not even the TaskResult
+    client.register_entity.assert_not_called()
+    client.upload_file.assert_not_called()
 
 
 @pytest.mark.parametrize(

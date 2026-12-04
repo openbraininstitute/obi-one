@@ -210,6 +210,9 @@ def _synthesized_final_entry(
         raise ValueError(msg) from e
 
     emodel_name = provenance.config.initialize.emodel
+    if emodel.seed is None:
+        msg = f"EModel {emodel.id} has no seed to rebuild the final.json entry with."
+        raise ValueError(msg)
     seed = int(emodel.seed)
     parameters = {p["name"]: p["value"] for p in output.get("parameter", [])}
     if not parameters:
@@ -232,7 +235,18 @@ def _synthesized_final_entry(
         "seed": seed,
         "pdfs": [],
     }
-    return f"{emodel_name}__{seed}", entry
+    return final_key(entry), entry
+
+
+def final_key(entry: dict) -> str:
+    """Key of a ``final.json`` entry, as BluePyEModel's ``get_model_name_for_final`` makes it.
+
+    Scoring stores the model back under this key; any other key would leave two entries
+    for the same model, and BluePyEModel would then simulate and plot it twice.
+    """
+    if entry.get("iteration"):
+        return f"{entry['emodel']}__{entry['iteration']}__{entry['seed']}"
+    return f"{entry['emodel']}__{entry['seed']}"
 
 
 def stage_final_entry(
@@ -248,7 +262,7 @@ def stage_final_entry(
     Previous validation results are cleared so the entry is re-scored from scratch.
     """
     if provenance.task_result is None:
-        key, entry = _synthesized_final_entry(provenance, db_client)
+        _, entry = _synthesized_final_entry(provenance, db_client)
     else:
         download_dir = coord_root / "optimisation_summary"
         path = db_sdk.fetch_asset_by_label(
@@ -260,19 +274,20 @@ def stage_final_entry(
         final = json.loads(Path(path).read_text(encoding="utf-8"))
         emodel_name = provenance.config.initialize.emodel
         seed = int(provenance.emodel.seed)
-        key, entry = next(
+        entry = next(
             (
-                (k, v)
-                for k, v in final.items()
+                v
+                for v in final.values()
                 if isinstance(v, dict) and v.get("emodel") == emodel_name and v.get("seed") == seed
             ),
-            (None, None),
+            None,
         )
         if entry is None:
             msg = f"No final.json entry for emodel={emodel_name!r}, seed={seed}."
             raise ValueError(msg)
 
     entry = {**entry, "validation_fitness": {}, "validated": None}
+    key = final_key(entry)
     (coord_root / "final.json").write_text(json.dumps({key: entry}, indent=2), encoding="utf-8")
     L.info("Staged final.json entry %s", key)
     return entry

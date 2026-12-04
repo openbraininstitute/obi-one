@@ -244,7 +244,8 @@ def validation_result_specs(
             name=f"{OVERALL_RESULT_NAME}{name_suffix}",
             passed=bool(summary["passed"]),
             details_text=json.dumps({**run, **summary}, indent=2),
-            figure_files=figure_files,
+            # no figures keeps the existing ones (entitysdk rejects an empty list)
+            figure_files=figure_files or None,
         )
     ]
     specs.extend(

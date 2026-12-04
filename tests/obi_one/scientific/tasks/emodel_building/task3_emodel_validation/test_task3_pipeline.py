@@ -302,3 +302,21 @@ def test_write_validation_results_rejects_a_result_registered_meanwhile(monkeypa
             validated_entity_id="e",
             authorized_public=False,
         )
+
+
+def test_write_validation_results_rejects_several_matches():
+    spec = validation_scoring.ValidationResultSpec(name="n", passed=True, details_text="{}")
+    with pytest.raises(ValueError, match="cannot choose the one to update"):
+        validation_scoring.write_validation_results(
+            client=MagicMock(),
+            specs=[spec],
+            existing={"n": [SimpleNamespace(id="a"), SimpleNamespace(id="b")]},
+            validated_entity_id="e",
+            authorized_public=False,
+        )
+
+
+def test_validation_result_specs_without_figures_keep_the_existing_ones():
+    summary = {"passed": True, "settings": {}, "protocols": {}}
+    (overall,) = validation_scoring.validation_result_specs(summary, figure_files=[])
+    assert overall.figure_files is None
