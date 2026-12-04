@@ -33,6 +33,10 @@ from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.compartment_sets import MaterializedCompartmentSet
 from obi_one.scientific.library.ion_channel_model_circuit import CircuitFromIonChannelModels
 from obi_one.scientific.library.memodel_circuit import MEModelCircuit
+from obi_one.scientific.library.simulation_counts import (
+    count_simulation,
+    replay_spike_files,
+)
 from obi_one.scientific.library.sonata_circuit_helpers import (
     add_neuron_sets_to_sonata_circuit,
     write_circuit_compartment_set_file,
@@ -40,6 +44,9 @@ from obi_one.scientific.library.sonata_circuit_helpers import (
 )
 from obi_one.scientific.tasks.generate_simulations.config.brian2.brian2_circuit import (
     Brian2CircuitSimulationSingleConfig,
+)
+from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
+    CircuitSimulationSingleConfig,
 )
 from obi_one.scientific.tasks.generate_simulations.materialize_locations import (
     materialize_locations_to_compartment_sets,
@@ -71,10 +78,12 @@ class GenerateSimulationTask(Task):
     CONFIG_FILE_NAME: ClassVar[str] = "simulation_config.json"
     NODE_SETS_FILE_NAME: ClassVar[str] = "node_sets.json"
     COMPARTMENT_SETS_FILE_NAME: ClassVar[str] = "compartment_sets.json"
+    SYNAPSES_PER_CELL_FILE_NAME: ClassVar[str] = "synapses_per_cell.npz"
 
     _sonata_config: dict = PrivateAttr(default={})
     _circuit: Circuit | MEModelCircuit | None = PrivateAttr(default=None)
     _entity_cache: bool = PrivateAttr(default=False)
+    _synapses_per_cell_file: Path | None = PrivateAttr(default=None)
     _materialized_compartment_sets: dict[str, MaterializedCompartmentSet] = PrivateAttr(
         default_factory=dict
     )
@@ -130,6 +139,7 @@ class GenerateSimulationTask(Task):
                     / "sonata_circuit"
                     / self._circuit_id
                 )
+                self._synapses_per_cell_file = circuit_dest_dir / self.SYNAPSES_PER_CELL_FILE_NAME
 
             stage_kwargs = {}
             if isinstance(circuit, CircuitFromID) and not self._needs_circuit_morphologies():
@@ -539,8 +549,11 @@ class GenerateSimulationTask(Task):
 
             self._sonata_config["compartment_sets_file"] = self.COMPARTMENT_SETS_FILE_NAME
 
-    def _update_simulation_number_neurons(self, db_client: Client | None) -> None:
+    def _update_simulation_counts(self, db_client: Client | None) -> None:
         if db_client:
+            # The ME model case, without neuron_sets: one neuron.
+            neuron_set_ids: dict[str, list[int]] = {}
+            number_neurons = 1
             if hasattr(self.config, "neuron_sets") and hasattr(self.config.initialize, "node_set"):
                 neuron_set = self.config.initialize.node_set
                 if neuron_set is None:
@@ -550,14 +563,40 @@ class GenerateSimulationTask(Task):
                     raise OBIONEError(msg)
                 neuron_set_ids = neuron_set.block.get_neuron_ids(self._circuit)  # ty:ignore[unresolved-attribute]
                 number_neurons = sum(len(v) for v in neuron_set_ids.values())
-            else:
-                # Essentially the memodel case when no neuron_sets
-                number_neurons = 1
+
+            number_synapses, number_synapses_in_replay, number_spikes_in_replay = 0, 0, 0
+            circuit = getattr(self.config.initialize, "circuit", None)
+            if (
+                isinstance(self.config, CircuitSimulationSingleConfig)
+                and isinstance(circuit, CircuitFromID)
+                and isinstance(self._circuit, Circuit)
+            ):
+                try:
+                    number_synapses, number_synapses_in_replay, number_spikes_in_replay = (
+                        count_simulation(
+                            db_client,
+                            circuit,
+                            self._circuit,
+                            neuron_set_ids,
+                            replay_spike_files(
+                                self._sonata_config, self.config.coordinate_output_root
+                            ),
+                            self._synapses_per_cell_file,
+                        )
+                    )
+                except Exception:  # ruff: ignore[blind-except]
+                    # The counts are optional: the estimator falls back to the neurons.
+                    L.warning("The synapses of circuit %s are not counted", circuit, exc_info=True)
 
             db_client.update_entity(
                 entity_id=self.config.single_entity.id,
                 entity_type=Simulation,
-                attrs_or_entity={"number_neurons": number_neurons},
+                attrs_or_entity={
+                    "number_neurons": number_neurons,
+                    "number_synapses": number_synapses,
+                    "number_synapses_in_replay": number_synapses_in_replay,
+                    "number_spikes_in_replay": number_spikes_in_replay,
+                },
             )
 
     def _extracellular_recordings(self) -> list[ExtracellularElectrodeArrayRecording]:
@@ -712,7 +751,7 @@ class GenerateSimulationTask(Task):
         self.config.validate_sonata_config(self._sonata_config, self._circuit)
         self._resolve_neuron_sets_and_write_simulation_node_sets_file()
         self._write_materialized_compartment_sets_file()
-        self._update_simulation_number_neurons(db_client)
+        self._update_simulation_counts(db_client)
         array_ids = self._recording_array_ids()
         if db_client and array_ids:
             self._link_recording_arrays_to_simulation(db_client, array_ids)

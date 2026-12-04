@@ -31,6 +31,7 @@ from obi_one.scientific.tasks.generate_simulations.task.task import GenerateSimu
 
 from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest import (
     BIOPHYSICAL_POPULATION,
+    NOT_COUNTED,
     VIRTUAL_POPULATION,
     FakeDBClient,
     build_config,
@@ -186,7 +187,7 @@ class TestNeuronCount:
 
         updates = db_client.calls_to("update_entity")
         assert len(updates) == 1
-        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 4}
+        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 4} | NOT_COUNTED
 
     def test_the_default_target_counts_the_whole_population(
         self, circuit_config, tmp_path, db_client
@@ -194,14 +195,14 @@ class TestNeuronCount:
         generate(circuit_config(), tmp_path, db_client=db_client)
 
         updates = db_client.calls_to("update_entity")
-        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 10}
+        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 10} | NOT_COUNTED
 
     def test_an_me_model_always_counts_one_neuron(self, me_model_config, tmp_path, db_client):
         """An ME model config has no neuron_sets dictionary, so the count is fixed at one."""
         generate(me_model_config(), tmp_path, db_client=db_client)
 
         updates = db_client.calls_to("update_entity")
-        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 1}
+        assert updates[0].kwargs["attrs_or_entity"] == {"number_neurons": 1} | NOT_COUNTED
 
     def test_the_update_targets_the_simulation_entity(self, circuit_config, tmp_path, db_client):
         config = circuit_config()
