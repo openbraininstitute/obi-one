@@ -1788,17 +1788,17 @@ wheels = [
 
 [[package]]
 name = "libsonata"
-version = "0.3.0"
+version = "0.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d6/e9/3ba1931153a56bd9174315fd531232d68ff06de2f9efc045aea84faf96df/libsonata-0.3.0.tar.gz", hash = "sha256:6dfa6cd4492171af300b8b53f064147954eb69648bd7f4774b14119b29b8a15c", size = 2457323, upload-time = "2026-12-04T13:52:52.385Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f9/97/0765004727ab55b4977fd5aaadcc716b0d443b73159a6fa733729c0e5d93/libsonata-0.3.1.tar.gz", hash = "sha256:b0f6fda786a8c388ab9c7e59f8217108921de7019cbe0dee5dc6f6c37da332e2", size = 2458336, upload-time = "2026-12-05T16:38:41.833Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/20/d2/e364ad0d3750d499f9bb1f4acb1a18ce2059ae0d8887c24915fc0c8e7e38/libsonata-0.3.0-cp312-cp312-macosx_10_15_x86_64.whl", hash = "sha256:ca59f3bbd3f9bf5b6c3f9122ca175591c26a1d60888ac12ed5c3e754f2d4538c", size = 2135517, upload-time = "2026-12-04T13:52:27.191Z" },
-    { url = "https://files.pythonhosted.org/packages/61/22/d2bb32cb22f23944311131f19f190bd447fb5a00970c14323b68264b58b2/libsonata-0.3.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:455de71617777f59b72159459aa0feb08e0725e55ecf1fd40a0bceae756bd7a9", size = 1826263, upload-time = "2026-12-04T13:52:28.99Z" },
-    { url = "https://files.pythonhosted.org/packages/fd/f7/ce7f82eba61f94b0897c1e9403e6a271c4d97e9cc0aed53fd8821772a8ef/libsonata-0.3.0-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:e9b83a3ff8cd1c12bda01b3773012f853405164ecac5342917ab305ca11fcb8c", size = 2377385, upload-time = "2026-12-04T13:52:30.558Z" },
-    { url = "https://files.pythonhosted.org/packages/53/3f/15399d9257717ef8d759b6ea31326c44c1557ef7541e1cb974e1ff92def6/libsonata-0.3.0-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:69269c9a9b5249acbb7e8c07bdeadaaa325dd8bef0eef0bd97104486f48dc205", size = 2629211, upload-time = "2026-12-04T13:52:32.495Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/1c/f817d108de65b85834d0f978b102b17c4ec3228bddda649f6628c7ac2465/libsonata-0.3.1-cp312-cp312-macosx_10_15_x86_64.whl", hash = "sha256:eb38b77e3fbb3c6a3e8cf72561b3cdaeb90138675b345102d8d6de81f6bdc932", size = 2135595, upload-time = "2026-12-05T16:38:16.053Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/d6/a1c5ff2de4dfa953c32f55815bd50c6dd7144a6550c19c3d9e128d447c4e/libsonata-0.3.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:4720a4ceb47b3d788be180a0375fac202a762bf60eaafb5bcbe0a77c08d3d9c8", size = 1826368, upload-time = "2026-12-05T16:38:17.782Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/dd/1883acb453420b6a3500dbe24b876a3e41341e1ee9cfe8db5428ffe7c12c/libsonata-0.3.1-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:adef603e0de8dda0751833e51eea27e813e777ff4832e83343d33ee2cf950ba1", size = 2376387, upload-time = "2026-12-05T16:38:19.196Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/c9/2b66836e3e5f46a4a366e09632b56e474e8a0df9890fabe616c5196d75c4/libsonata-0.3.1-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:030df98b24820b7937fd54730b6b03bac748d670e3ecb2cfa032f0593f8909dc", size = 2629210, upload-time = "2026-12-05T16:38:20.689Z" },
 ]
 
 [[package]]
@@ -2612,7 +2612,7 @@ requires-dist = [
     { name = "ipykernel", marker = "extra == 'notebooks'" },
     { name = "jupyter", marker = "extra == 'notebooks'" },
     { name = "jupyterlab", marker = "extra == 'notebooks'", specifier = ">=4.4.8" },
-    { name = "libsonata", specifier = ">=0.2.4" },
+    { name = "libsonata", specifier = ">=0.3.1" },
     { name = "morph-spines", specifier = ">=1.1.0" },
     { name = "morph-tool" },
     { name = "nest-simulator", marker = "extra == 'nest'", specifier = ">=3.8" },
