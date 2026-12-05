@@ -34,7 +34,7 @@ dependencies = [
     # WARNING: `make upgrade-deps` upgrades all dependencies (including optional) and may introduce breaking changes.
     # Add an upper bound version only if automatic upgrades must be prevented.
     "entitysdk>=0.22",
-    "pydantic>=2.10.6",
+    "pydantic>=2.12",  # Field(exclude_if=...) in recording_summary
     # -- SCIENTIFIC
     "bluepyefe>=2.3.59",
     "bluepysnap>=3.0.10",

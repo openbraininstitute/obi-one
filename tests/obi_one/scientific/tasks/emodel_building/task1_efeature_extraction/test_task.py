@@ -258,7 +258,7 @@ class TestBuildFilesMetadata:
         files = _build_files_metadata([recording], {"IDRestProtocol": ("IDrest", {})})
         assert files == [
             {
-                "cell_name": "cell",
+                "cell_name": "cell__cell",
                 "filepath": "/data/cell.nwb",
                 "ecodes": {"IDrest": {"ljp": 14.0}},
             }
@@ -304,6 +304,68 @@ class TestBuildFilesMetadata:
             files = _build_files_metadata([recording], {"IDRestProtocol": ("IDrest", {})})
         assert files[0]["ecodes"]["IDrest"] == {"ljp": 14.0, "protocol_name": "IDRest"}
         assert "different timings" in caplog.text
+
+    def test_recordings_with_the_same_file_name_stay_separate_cells(self):
+        recordings = [
+            RecordingInput(
+                path=Path(f"/data/{recording_id}/cell.nwb"),
+                ljp=14.0,
+                summary=RecordingSummary(protocols={"IV": ProtocolSummary(amp=[-0.1])}),
+                recording_id=recording_id,
+            )
+            for recording_id in ("id-1", "id-2")
+        ]
+        files = _build_files_metadata(recordings, {"IVProtocol": ("IV", {})})
+        assert [f["cell_name"] for f in files] == ["cell__id-1", "cell__id-2"]
+
+    def test_config_timing_for_the_differing_key_keeps_the_others(self, caplog):
+        recording = _recording(
+            "a", {"IDrest": ProtocolSummary(amp=[0.1], ton=[700.0], toff=[2700.0, 2750.0])}
+        )
+        with caplog.at_level(logging.WARNING):
+            files = _build_files_metadata(
+                [recording], {"IDRestProtocol": ("IDrest", {"toff": 2700.0})}
+            )
+        assert files[0]["ecodes"]["IDrest"] == {"ton": 700.0, "toff": 2700.0, "ljp": 14.0}
+        assert not caplog.text
+
+    def test_differing_timing_bluepyefe_cannot_detect_fails(self):
+        recording = _recording(
+            "a",
+            {
+                "HyperDePol": ProtocolSummary(
+                    amp=[-0.1], ton=[100.0], tmid=[600.0, 650.0], toff=[900.0]
+                )
+            },
+        )
+        with pytest.raises(
+            ValueError, match=r"a\.nwb HyperDePol needs tmid \(sweeps differ: \{'tmid'"
+        ):
+            _build_files_metadata([recording], {"HyperDePolProtocol": ("HyperDePol", {})})
+
+    def test_config_timing_rescues_a_protocol_bluepyefe_cannot_detect(self):
+        recording = _recording(
+            "a",
+            {
+                "HyperDePol": ProtocolSummary(
+                    amp=[-0.1], ton=[100.0], tmid=[600.0, 650.0], toff=[900.0]
+                )
+            },
+        )
+        files = _build_files_metadata(
+            [recording], {"HyperDePolProtocol": ("HyperDePol", {"tmid": 600.0})}
+        )
+        assert files[0]["ecodes"]["HyperDePol"] == {
+            "ton": 100.0,
+            "tmid": 600.0,
+            "toff": 900.0,
+            "ljp": 14.0,
+        }
+
+    def test_undetected_ramp_onset_fails(self):
+        recording = _recording("a", {"Ramp": ProtocolSummary(amp=[0.5])})
+        with pytest.raises(ValueError, match=r"a\.nwb Ramp needs ton \(not detected\)"):
+            _build_files_metadata([recording], {"RampProtocol": ("Ramp", {})})
 
     def test_protocols_missing_from_a_file_are_left_out(self):
         recording = _recording("a", {"IDrest": ProtocolSummary(amp=[0.1])})
@@ -401,20 +463,18 @@ class TestBuildTargetsConfiguration:
         assert kwargs["protocols_rheobase"] == ["IDthresh"]
         assert kwargs["files"][0]["ecodes"]["IDthresh"]["protocol_name"] == "IDThreshold"
 
-    def test_recording_without_rheobase_is_named(self, tmp_path):
-        """A recording bluepyefe would silently drop fails the task instead."""
+    def test_recording_without_rheobase_is_warned_about(self, tmp_path, caplog):
+        """The summary's rheobase may differ from bluepyefe's: warn, do not fail."""
         task = _make_task(tmp_path)
         task.config.efeatures_by_protocol.selection = _relative_selection()
         task.config.settings = _relative_settings()
 
-        modules, _ = _fake_targets_configuration_module()
-        with (
-            patch.dict(sys.modules, modules),
-            pytest.raises(
-                ValueError, match=r"IDThreshProtocol for b\.nwb: \{'IDThreshold': None\}"
-            ),
-        ):
+        modules, targets_configuration = _fake_targets_configuration_module()
+        with patch.dict(sys.modules, modules), caplog.at_level(logging.WARNING):
             task._build_targets_configuration(_relative_recordings())
+        targets_configuration.assert_called_once()
+        assert "No rheobase from IDThreshProtocol" in caplog.text
+        assert "b.nwb: {'IDThreshold': None}" in caplog.text
 
     def test_another_rheobase_protocol_can_rescue_a_recording(self, tmp_path):
         task = _make_task(tmp_path)
@@ -502,7 +562,7 @@ class TestBuildExtractionRecipes:
 
     def test_relative_mode_enables_threshold_based_protocols(self):
         recipes = _build_extraction_recipes(
-            _relative_settings(rheobase_strategy="majority"),
+            _relative_settings(),
             validation_protocol_names=["IDrest_250.0"],
         )
 
@@ -510,7 +570,7 @@ class TestBuildExtractionRecipes:
         assert settings["extract_absolute_amplitudes"] is False
         assert settings["name_rmp_protocol"] == "IV_0.0"
         assert settings["name_Rin_protocol"] == "IV_-40.0"
-        assert settings["rheobase_strategy_extraction"] == "majority"
+        assert settings["rheobase_strategy_extraction"] == "absolute"
         assert settings["validation_protocols"] == ["IDrest_250.0"]
 
 
@@ -591,8 +651,9 @@ def _rec(protocol: str, amp: float, amp_rel: float | None = None):
 
 
 def _cell(name: str, recordings: list, rheobase: float | None = None):
+    """bluepyefe cell read from ``_recording(name, ...)`` (cell name ``{name}__{name}``)."""
     return SimpleNamespace(
-        name=name,
+        name=f"{name}__{name}",
         rheobase=rheobase,
         get_recordings_by_protocol_name=lambda p: [r for r in recordings if r.protocol_name == p],
     )

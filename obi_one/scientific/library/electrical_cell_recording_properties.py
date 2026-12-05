@@ -575,9 +575,13 @@ _NOISE_PERCENTILES = (1.0, 99.0)
 # Detected times closer than this (ms) are one value (sample jitter between sweeps).
 _TIMING_CLUSTER_MS = 2.0
 _TIMING_DECIMALS = 2
-# Fractions of a ramp's rise between which it is fitted to extrapolate its onset: the start
-# of the rise, since recorded ramps can bend.
-_RAMP_FIT_RANGE = (0.05, 0.2)
+# A ramp's onset is fitted on its trace up to this fraction of the rise (recorded ramps can
+# bend later), averaged into bins of this width (ms).
+_RAMP_FIT_END = 0.3
+_RAMP_FIT_BIN_MS = 0.5
+# Fraction of the rise the ramp must reach in at least this many bins before
+# _RAMP_FIT_END; a step reaches both at once.
+_RAMP_RISE_START = 0.05
 _MIN_RAMP_FIT_SAMPLES = 3
 
 
@@ -647,8 +651,36 @@ def _plateaus(current: np.ndarray, dt_ms: float) -> tuple[list[tuple[int, int, f
     return plateaus, threshold
 
 
+def _hinge_corner(values: np.ndarray) -> int:
+    """Index of the corner of the best least-squares hinge: constant, then a line.
+
+    Every corner ``c`` is tried in closed form: the model is ``a + b * max(i - c, 0)``,
+    whose sums over the samples after ``c`` come from suffix sums.
+    """
+    n = len(values)
+    index = np.arange(n, dtype=float)
+    suffix_y = np.cumsum(values[::-1])[::-1]
+    suffix_iy = np.cumsum((index * values)[::-1])[::-1]
+    corners = np.arange(1, n - _MIN_RAMP_FIT_SAMPLES + 1)
+    m = (n - corners).astype(float)  # samples on the line
+    sum_x = m * (m - 1) / 2
+    sum_xx = (m - 1) * m * (2 * m - 1) / 6
+    sum_xy = suffix_iy[corners] - corners * suffix_y[corners]
+    sum_y = float(values.sum())
+    slope = (n * sum_xy - sum_x * sum_y) / (n * sum_xx - sum_x**2)
+    intercept = (sum_y - slope * sum_x) / n
+    sse = float(np.dot(values, values)) - intercept * sum_y - slope * sum_xy
+    return int(corners[np.argmin(sse)])
+
+
 def _ramp_onset_ms(current: np.ndarray, dt_ms: float) -> float | None:
-    """Onset (ms) of a ramp: its rise, fitted with a line, extrapolated to the rest level."""
+    """Onset (ms) of a ramp: the corner of a hinge (rest, then a line) fitted to its start.
+
+    The trace up to ``_RAMP_FIT_END`` of the rise is fitted. Using the rest before the
+    corner keeps the onset in place on shallow, noisy ramps (BBP's APThreshold: about
+    0.2 pA/ms with 3 pA noise), where a line fitted to the rise and extrapolated to the
+    rest level lands 10-20 ms late, differently in each sweep.
+    """
     half = max(2, round(_EDGE_WINDOW_MS / dt_ms))
     if len(current) < 4 * half:
         return None
@@ -658,16 +690,17 @@ def _ramp_onset_ms(current: np.ndarray, dt_ms: float) -> float | None:
     rise = float(smooth[peak]) - rest
     if rise <= _EDGE_SNR * _noise_std(current):
         return None
-    low, high = (rest + fraction * rise for fraction in _RAMP_FIT_RANGE)
-    start = int(np.argmax(smooth[:peak] > low))
-    end = int(np.argmax(smooth[:peak] > high))
-    if end - start < _MIN_RAMP_FIT_SAMPLES:
+    start = int(np.argmax(smooth[:peak] > rest + _RAMP_RISE_START * rise))
+    end = int(np.argmax(smooth[:peak] > rest + _RAMP_FIT_END * rise))
+    width = max(1, round(_RAMP_FIT_BIN_MS / dt_ms))
+    if (end - start) // width < _MIN_RAMP_FIT_SAMPLES:
         return None
-    slope, intercept = np.polyfit(np.arange(start, end), current[start:end], 1)
-    onset = (rest - intercept) / slope
-    if not 0 < onset < start:
+    bins = end // width
+    binned = current[: bins * width].reshape(bins, width).mean(axis=1)
+    corner = _hinge_corner(binned)
+    if corner * width >= start:
         return None
-    return float(onset) * dt_ms
+    return corner * width * dt_ms
 
 
 def detect_stimulus_timing(
@@ -679,7 +712,7 @@ def detect_stimulus_timing(
     timing is not detected here, or the sweep does not have the expected shape: one
     plateau for ``Step``; three contiguous ones for ``SAHP`` (long, short, long); two
     contiguous ones for ``HyperDePol``/``DeHyperPol``. A sweep with no step (e.g. at
-    0 nA) has no timing. ``ton`` of a ``Ramp`` is extrapolated from its rise.
+    0 nA) has no timing. ``ton`` of a ``Ramp`` is the corner of a hinge fitted to its start.
     """
     keys = TIMING_KEYS.get(ecode_class or "")
     if keys is None or dt_ms <= 0:

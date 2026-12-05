@@ -50,6 +50,10 @@ defined by [`recording-summary.schema.json`](recording-summary.schema.json) and 
   the sweep, with the names bluepyefe reads from its files metadata. They are detected on
   each sweep and stored as distinct values (rounded to 0.01 ms; values within 2 ms count
   once). Several values mean the protocol's sweeps differ, e.g. `IDRest` above.
+  bluepyefe takes one timing per protocol and file: when a file's sweeps differ,
+  extraction leaves the timing to bluepyefe's own detection (with a warning), except for
+  HyperDePol, DeHyperPol and Ramp, whose times bluepyefe cannot detect: extraction then
+  fails unless the protocol's timing is set in the config.
 
   | eCode | keys |
   |---|---|
@@ -66,7 +70,10 @@ defined by [`recording-summary.schema.json`](recording-summary.schema.json) and 
   the first 300. In files with a short rest before the stimulus (e.g. 20 ms at 0.5 ms
   sampling) both overlap the step, and bluepyefe then misreads it. A sweep whose shape
   does not match its eCode (e.g. no step at 0 nA) gives no timing. A ramp's onset is the
-  start of its rise, fitted with a line, extrapolated back to the rest current.
+  corner of a hinge (the rest current, then a line) fitted by least squares to the trace
+  up to 30 % of the rise. A line fitted to the rise and extrapolated back to the rest
+  current put identical shallow ramps (BBP's APThreshold, ~0.2 pA/ms with ~3.5 pA noise)
+  10-20 ms late, differently in each sweep.
 - **`rheobase`**: for each step protocol (Step eCode, except spontaneous and hold
   protocols), the smallest amplitude whose sweep fires at least one spike, from that
   protocol's sweeps alone. It is computed by bluepyefe (`absolute` strategy, eFEL

@@ -70,6 +70,19 @@ class TestDetectStimulusTiming:
         timing = detect_stimulus_timing(current, 0.1, "Ramp")
         assert timing == pytest.approx({"ton": 20.0}, abs=1.0)
 
+    @pytest.mark.parametrize("seed", range(5))
+    def test_shallow_noisy_ramp_onset_is_stable(self, seed):
+        """BBP's APThreshold: ~0.2 pA/ms with ~3.5 pA noise, from 20 ms.
+
+        A line fitted to the rise and extrapolated to rest put identical sweeps at 29
+        and 38 ms; the hinge fit keeps them at the onset.
+        """
+        t = np.arange(0.0, 1040.0, 0.1)
+        current = np.where((t >= 20.0) & (t < 1020.0), 0.00021 * (t - 20.0), 0.0)
+        current += np.random.default_rng(seed).normal(0.0, 0.0035, len(t))
+        timing = detect_stimulus_timing(current, 0.1, "Ramp")
+        assert timing == pytest.approx({"ton": 20.0}, abs=2.0)
+
     @pytest.mark.parametrize(
         ("levels", "shape"),
         [

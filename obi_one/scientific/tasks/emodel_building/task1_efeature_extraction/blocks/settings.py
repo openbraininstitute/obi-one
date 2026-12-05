@@ -195,21 +195,6 @@ class Settings(Block):
             SchemaKey.UNITS: Units.PERCENT,
         },
     )
-    # bluepyefe's "interpolation" strategy is left out: it needs subthreshold sweeps
-    # with a spike count of 0, but bluepyefe leaves their spike count unset.
-    rheobase_strategy: Literal["absolute", "flush", "majority"] = Field(
-        default="absolute",
-        title="Rheobase strategy",
-        description=(
-            "Relative mode: how bluepyefe computes each recording's rheobase from the"
-            " ``rheobase_protocols`` sweeps: ``absolute``"
-            " (lowest amplitude with a spike), ``flush`` (lowest spiking amplitude"
-            " whose next sweep also spikes) or ``majority`` (bluepyefe's binned"
-            " estimate: the centre of the first 10 pA amplitude bin where most sweeps"
-            " spike)."
-        ),
-        json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.STRING_SELECTION},
-    )
     relative_amplitude_tolerance: PositiveFloat = Field(
         default=DEFAULT_RELATIVE_AMPLITUDE_TOLERANCE,
         title="Relative amplitude tolerance",

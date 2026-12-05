@@ -62,7 +62,8 @@ class Protocol(OBIBaseModel, abc.ABC):
     Protocol-level stimulus timing (``stim_start``/``stim_end``/``stim_mid``/``stim_mid_2``) may be
     user-specified; when left at ``0.0``, each recording's own timing is taken from
     its ``recording_summary`` (detected from the NWB file), or detected by bluepyefe
-    when the summary has none.
+    when the summary has none. bluepyefe cannot detect the ``required_timing`` keys:
+    they must come from the config or the summary.
 
     Per-feature eFEL detection knobs (spike_detection_threshold,
     trace_resampling_timestep, stim_start, stim_end) live on :class:`EFeature` and
@@ -78,6 +79,10 @@ class Protocol(OBIBaseModel, abc.ABC):
     """BluePyEfe eCode class of the stimulus shape, fixed by the shape intermediate."""
 
     amplitude_targeted: ClassVar[bool] = True
+
+    required_timing: ClassVar[tuple[str, ...]] = ()
+    """bluepyefe timing keys the eCode does not detect: without them bluepyefe fails
+    or falls back to fixed default times."""
     """Whether the eCode's ``in_target`` compares an amplitude (nA).
 
     ``SpikeRec`` matches the target against the inter-spike interval ``delta``
@@ -268,6 +273,7 @@ class RampShapeProtocol(Protocol, abc.ABC):
     """Linearly rising stimulus (``Ramp`` eCode): only the onset is configurable."""
 
     ecode_class: ClassVar[str] = "Ramp"
+    required_timing: ClassVar[tuple[str, ...]] = ("ton",)
 
     stim_start: float = stim_start_field()
 
@@ -276,6 +282,7 @@ class HyperDePolShapeProtocol(Protocol, abc.ABC):
     """Hyperpolarising then depolarising step (``HyperDePol`` eCode): 3 timing points."""
 
     ecode_class: ClassVar[str] = "HyperDePol"
+    required_timing: ClassVar[tuple[str, ...]] = ("ton", "tmid", "toff")
 
     stim_start: float = stim_start_field()
     stim_mid: float = stim_mid_field()
@@ -286,6 +293,7 @@ class DeHyperPolShapeProtocol(Protocol, abc.ABC):
     """Depolarising then hyperpolarising step (``DeHyperPol`` eCode): 3 timing points."""
 
     ecode_class: ClassVar[str] = "DeHyperPol"
+    required_timing: ClassVar[tuple[str, ...]] = ("ton", "tmid", "toff")
 
     stim_start: float = stim_start_field()
     stim_mid: float = stim_mid_field()

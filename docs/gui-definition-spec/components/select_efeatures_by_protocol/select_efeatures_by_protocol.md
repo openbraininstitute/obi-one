@@ -43,7 +43,7 @@ rheobase (`relative`). Relative amplitudes run BluePyEModel's threshold-based pi
 end to end:
 
 - **Extraction** — bluepyefe computes each recording's rheobase from the sweeps of the
-  settings' `rheobase_protocols` (with `rheobase_strategy`; with several protocols, the
+  settings' `rheobase_protocols` (the lowest amplitude that fires; with several protocols, the
   smallest of their rheobases) and matches every sweep by its own % of that rheobase,
   within `relative_amplitude_tolerance` percentage points.
 - **Optimisation and validation** — every extracted protocol is a

@@ -62,6 +62,10 @@ AMPLITUDE_TOLERANCE = 0.01
 RMP_FEATURES: tuple[type[EFeature], ...] = (VoltageBaseFeature,)
 RIN_FEATURES: tuple[type[EFeature], ...] = (VoltageBaseFeature, OhmicInputResistanceVbSsseFeature)
 
+# bluepyefe's rheobase strategy: the lowest amplitude whose sweep fires. The recording
+# summaries store the rheobase computed the same way, so both agree.
+RHEOBASE_STRATEGY = "absolute"
+
 
 @dataclass(frozen=True)
 class RecordingInput:
@@ -74,8 +78,12 @@ class RecordingInput:
 
     @property
     def cell_name(self) -> str:
-        """The bluepyefe cell name of the recording (its NWB file name, no suffix)."""
-        return self.path.stem
+        """The bluepyefe cell name of the recording: its NWB file name and entity id.
+
+        bluepyefe pools the files of one cell name into one cell, so the name must be
+        unique per recording even when two recordings have the same file name.
+        """
+        return f"{self.path.stem}__{self.recording_id}"
 
 
 def _is_relative(settings: Settings) -> bool:
@@ -107,29 +115,21 @@ def _used_protocols(
 
 
 def _summary_timing(
-    recording: RecordingInput, raw_names: list[str], protocol_name: str
-) -> dict[str, float]:
-    """One value per timing key of a protocol in one file, from the recording's summary.
+    recording: RecordingInput, raw_names: list[str]
+) -> tuple[dict[str, float], dict[str, list[float]]]:
+    """``(timing, mixed)`` of a protocol in one file, from the recording's summary.
 
-    The file's sweeps of the protocol (under all of ``raw_names``) must agree: bluepyefe
-    takes one timing per protocol and file. When they do not, ``{}`` is returned with a
-    warning, and bluepyefe detects the timing itself.
+    bluepyefe takes one timing per protocol and file: ``timing`` holds the keys on
+    which the file's sweeps of the protocol (under all of ``raw_names``) agree, and
+    ``mixed`` the differing values of the others.
     """
     values: dict[str, set[float]] = {}
     for raw_name in raw_names:
         for key, times in recording.summary.protocols[raw_name].timing().items():
             values.setdefault(key, set()).update(times)
+    timing = {key: next(iter(times)) for key, times in values.items() if len(times) == 1}
     mixed = {key: sorted(times) for key, times in values.items() if len(times) > 1}
-    if mixed:
-        L.warning(
-            "The %s sweeps of %s have different timings %s: bluepyefe detects them instead."
-            " Set the protocol's timing to choose one.",
-            protocol_name,
-            recording.path.name,
-            mixed,
-        )
-        return {}
-    return {key: next(iter(times)) for key, times in values.items()}
+    return timing, mixed
 
 
 def _build_files_metadata(
@@ -143,8 +143,13 @@ def _build_files_metadata(
     the bluepyefe name (e.g. ``IDThreshold`` for ``IDthresh``, a reader hint bluepyefe
     honours over the files-metadata key); and the stimulus timing: set in the config,
     else detected in that file (see :func:`_summary_timing`), else left to bluepyefe.
+
+    Raises:
+        ValueError: a protocol's ``required_timing`` (which bluepyefe cannot detect)
+            is neither set in the config nor detected consistently in a file.
     """
     rows: list[dict] = []
+    undetermined: list[str] = []
     for recording in sorted(recordings, key=lambda r: r.path):
         ecodes: dict[str, dict] = {}
         for type_name, (protocol_name, config_timing) in used_protocols.items():
@@ -155,11 +160,28 @@ def _build_files_metadata(
             )
             if not raw_names:
                 continue
-            entry: dict[str, Any] = {
-                **_summary_timing(recording, raw_names, protocol_name),
-                **config_timing,
-                "ljp": recording.ljp,
-            }
+            protocol_class = protocol_class_by_type(type_name)
+            required = protocol_class.required_timing if protocol_class else ()
+            summary_timing, mixed = _summary_timing(recording, raw_names)
+            if set(mixed) - set(config_timing) and not required:
+                # the sweeps differ on a key the config does not set: give bluepyefe
+                # only the config's timing, and it detects the rest per sweep
+                summary_timing = {}
+            entry: dict[str, Any] = {**summary_timing, **config_timing, "ljp": recording.ljp}
+            if missing := [key for key in required if key not in entry]:
+                differing = {key: mixed[key] for key in missing if key in mixed}
+                reason = f"sweeps differ: {differing}" if differing else "not detected"
+                undetermined.append(
+                    f"{recording.path.name} {protocol_name} needs {', '.join(missing)} ({reason})"
+                )
+            elif set(mixed) - set(config_timing):
+                L.warning(
+                    "The %s sweeps of %s have different timings %s: bluepyefe detects them"
+                    " instead. Set the protocol's timing to choose one.",
+                    protocol_name,
+                    recording.path.name,
+                    mixed,
+                )
             if raw_names != [protocol_name]:
                 entry["protocol_name"] = raw_names if len(raw_names) > 1 else raw_names[0]
             ecodes[protocol_name] = entry
@@ -170,16 +192,23 @@ def _build_files_metadata(
                 "ecodes": ecodes,
             }
         )
+    if undetermined:
+        msg = (
+            f"No single stimulus timing for {'; '.join(undetermined)}. bluepyefe cannot"
+            " detect these times for this stimulus and would fail or use fixed defaults."
+            " Set the protocol's timing in the config, or leave these recordings out."
+        )
+        raise ValueError(msg)
     return rows
 
 
-def _check_rheobases(recordings: list[RecordingInput], settings: Settings) -> None:
-    """Fail unless every recording has a usable rheobase from the rheobase protocols.
+def _warn_missing_rheobases(recordings: list[RecordingInput], settings: Settings) -> None:
+    """Warn about recordings whose summary has no usable rheobase from the rheobase protocols.
 
-    bluepyefe leaves a recording without rheobase out of every relative target without
-    an error. The rheobases come from the recordings' summaries (bluepyefe ``absolute``
-    strategy); with another ``rheobase_strategy`` a recording can still lose its
-    rheobase, which the check after extraction reports.
+    The summaries' rheobases use eFEL's default spike threshold (-20 mV); bluepyefe
+    recomputes them with the configured one, so a recording can still get one (or lose
+    it). bluepyefe leaves a recording without rheobase out of every relative target
+    silently; :func:`_check_extraction` fails on that after extraction.
     """
     missing = {
         recording.path.name: {
@@ -194,14 +223,13 @@ def _check_rheobases(recordings: list[RecordingInput], settings: Settings) -> No
         details = "; ".join(
             f"{name}: {rheobases or 'no such sweeps'}" for name, rheobases in missing.items()
         )
-        msg = (
-            f"No rheobase from {', '.join(settings.rheobase_protocols)} for {details}."
-            " Relative amplitudes need every recording to have sweeps of these protocols"
-            " that fire, and none that fires at 0 nA or below. Choose other"
-            " `rheobase_protocols`, check the spike detection threshold, or leave these"
-            " recordings out."
+        L.warning(
+            "No rheobase from %s in the summaries of %s. Relative amplitudes need every"
+            " recording to have sweeps of these protocols that fire, and none that fires"
+            " at 0 nA or below; extraction fails if bluepyefe finds none either.",
+            ", ".join(settings.rheobase_protocols),
+            details,
         )
-        raise ValueError(msg)
 
 
 def _role_targets(
@@ -301,7 +329,7 @@ def _relative_pipeline_settings(settings: Settings) -> dict:
         "extract_absolute_amplitudes": False,
         "name_rmp_protocol": f"{rmp}_{settings.rmp_amplitude}",
         "name_Rin_protocol": f"{rin}_{settings.rin_amplitude}",
-        "rheobase_strategy_extraction": settings.rheobase_strategy,
+        "rheobase_strategy_extraction": RHEOBASE_STRATEGY,
     }
 
 
@@ -484,9 +512,9 @@ class EModelEFeatureExtractionTask(Task):
         Amplitudes come from the per-protocol config; protocol names and stimulus timing
         per file from the recordings' summaries, so no NWB file is read here. In
         relative mode the ``rheobase_protocols`` become the configuration's
-        ``protocols_rheobase`` and every recording's rheobase is checked first
-        (:func:`_check_rheobases`). Returns the configuration, the target rows and the
-        validation-protocol names.
+        ``protocols_rheobase``, and recordings whose summary has no rheobase are
+        reported first (:func:`_warn_missing_rheobases`). Returns the configuration, the
+        target rows and the validation-protocol names.
         """
         from bluepyemodel.efeatures_extraction.targets_configuration import (  # ruff: ignore[import-outside-top-level]
             TargetsConfiguration,
@@ -510,7 +538,7 @@ class EModelEFeatureExtractionTask(Task):
 
         protocols_rheobase: list[str] = []
         if _is_relative(settings):
-            _check_rheobases(recordings, settings)
+            _warn_missing_rheobases(recordings, settings)
             protocols_rheobase = [_protocol_canonical_name(t) for t in settings.rheobase_protocols]
         files = _build_files_metadata(recordings, _used_protocols(selection, settings))
         configuration = TargetsConfiguration(
