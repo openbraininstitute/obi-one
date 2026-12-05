@@ -3,16 +3,25 @@
 Registers one ``TaskResult`` holding the run summary and figures, an overall
 ``ValidationResult`` and one ``ValidationResult`` per validation protocol, all
 validated against the EModel.
+
+On the user's own private EModel, results of the same name are updated in place, so
+the EModel carries the latest verdict (see :func:`result_name_suffix`). Anywhere else
+(a public EModel, a colleague's, or results someone else registered) the run registers
+private copies named with its date and time (see :func:`copy_suffix`).
 """
 
+import base64
 import json
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import entitysdk
-from entitysdk.models import TaskActivity, TaskResult
+from entitysdk.models import EModel, TaskActivity, TaskConfig, TaskResult, ValidationResult
+from entitysdk.models.entity import Entity
 from entitysdk.registration.validation_result import FIGURE_EXT_TO_CONTENT_TYPE
 from entitysdk.types import AssetLabel, ContentType, TaskResultType
 
@@ -28,12 +37,17 @@ from obi_one.scientific.tasks.emodel_building.task3_emodel_validation.staging im
     uses_optimisation_targets,
 )
 from obi_one.scientific.tasks.emodel_building.validation_scoring import (
-    register_validation_results,
+    ValidationResultSpec,
+    existing_validation_results,
+    validation_result_specs,
+    write_validation_results,
 )
 
 L = logging.getLogger(__name__)
 
 SUMMARY_FILENAME = "emodel_validation_summary.txt"
+# Fixed English month abbreviations; strftime's %b follows the locale.
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
 @dataclass(frozen=True)
@@ -45,16 +59,20 @@ class RegisteredValidationOutputs:
 
 
 def result_name_suffix(
-    config: EModelValidationSingleConfig, *, uses_optimisation_targets: bool
+    config: EModelValidationSingleConfig,
+    *,
+    uses_optimisation_targets: bool,
 ) -> str:
-    """Suffix distinguishing Task 3 validation results from Task 2's and from each other.
+    """Suffix naming the targets and settings of a Task 3 run that differ from the defaults.
 
-    ``register_validation_result`` skips results whose name already exists on the
-    EModel. Task 2 registers the un-suffixed names, so every Task 3 run is marked
-    ``validation`` plus each target or setting that differs from the defaults.
+    Used on the user's own private EModel, where results of the same name are updated in
+    place. A run with the optimisation's own targets and default settings has no suffix:
+    it replaces Task 2's results, and the EModel shows the latest verdict. Any other run
+    is suffixed with what differs, e.g. ``" (threshold 3)"``, and replaces only its own
+    earlier run.
     """
     settings = config.settings
-    parts = ["validation"]
+    parts = []
     if not uses_optimisation_targets:
         parts.append(f"extraction {config.target_efeatures.task_result.id_str[:8]}")
     if settings.validation_protocols_only:
@@ -63,7 +81,55 @@ def result_name_suffix(
         parts.append(settings.validation_function)
     if settings.validation_threshold is not None:
         parts.append(f"threshold {settings.validation_threshold:g}")
-    return f" [{', '.join(parts)}]"
+    return f" ({', '.join(parts)})" if parts else ""
+
+
+def as_utc(when: datetime) -> datetime:
+    """``when`` in UTC; a naive datetime is taken to be UTC already."""
+    return when.replace(tzinfo=UTC) if when.tzinfo is None else when.astimezone(UTC)
+
+
+def copy_suffix(run_time: datetime, run_id: str | None = None) -> str:
+    """Suffix of a run's private copies: a UTC date and time, e.g. ``" (02Dec2026_1435UTC)"``.
+
+    ``run_time`` is the start time of the execution activity (set when the job is
+    submitted) or, for a run without one, the time of registration. ``run_id`` is added
+    when another run already took the name, e.g. ``" (02Dec2026_1435UTC, a1b2c3d4)"``.
+
+    The run's settings are in each result's details, not in the name.
+    """
+    when = as_utc(run_time)
+    stamp = f"{when.day:02d}{MONTHS[when.month - 1]}{when.year}_{when:%H%M}UTC"
+    return f" ({stamp}, {run_id})" if run_id else f" ({stamp})"
+
+
+def current_user_id(client: entitysdk.Client) -> UUID:
+    """Keycloak subject of the client's token: the ``id`` of entities' ``created_by``.
+
+    entitycore has no endpoint returning the current user, so the token's ``sub`` claim
+    is read (without verifying the token; entitycore does that on every request).
+    """
+    token = client._token_manager.get_token()  # ruff: ignore[private-member-access]
+    payload = token.split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    return UUID(claims["sub"])
+
+
+def owned_by(entity: Entity, *, user_id: UUID, project_id: UUID | None) -> bool:
+    """Whether ``entity`` is private, in ``project_id`` and created by ``user_id``.
+
+    Only then may Task 3 change it: entitycore lets any project member update a private
+    entity, but only its creator (or a project admin) replace its assets, and nobody but
+    service maintainers update public ones. Admins and maintainers get copies too.
+    """
+    created_by = entity.created_by
+    return (
+        not entity.authorized_public
+        and project_id is not None
+        and entity.authorized_project_id == project_id
+        and created_by is not None
+        and created_by.id == user_id
+    )
 
 
 def figure_files(figures_dir: Path) -> list[Path]:
@@ -71,6 +137,163 @@ def figure_files(figures_dir: Path) -> list[Path]:
     if not figures_dir.exists():
         return []
     return [p for p in sorted(figures_dir.rglob("*")) if p.suffix in FIGURE_EXT_TO_CONTENT_TYPE]
+
+
+def sync_emodel_output_verdict(
+    db_client: entitysdk.Client,
+    emodel: EModel,
+    summary: dict,
+    work_dir: Path,
+) -> None:
+    """Refresh the validation verdict on the EModel's optimisation output asset.
+
+    ``emodel_optimization_output`` records the verdict of the optimisation-time
+    validation; a re-validation run supersedes it, so ``passedValidation`` and
+    ``scoreValidation`` are rewritten with the latest summary. Only called after the
+    run updated Task 2's results in place, so the asset and the results agree.
+    """
+    from bluepyemodel.emodel_pipeline.emodel import (  # ruff: ignore[import-outside-top-level]
+        format_dict_for_resource,
+    )
+
+    asset = db_sdk.get_entity_asset_by_label(
+        client=db_client,
+        config=emodel,
+        asset_label=AssetLabel.emodel_optimization_output,
+    )
+
+    data = json.loads(
+        db_client.download_content(entity_id=emodel.id, entity_type=EModel, asset_id=asset.id)
+    )
+    score_validation = {
+        feature_name: feature["score"]
+        for protocol in summary["protocols"].values()
+        if protocol.get("validation")
+        for feature_name, feature in protocol.get("features", {}).items()
+    }
+    data["passedValidation"] = bool(summary["passed"])
+    data["scoreValidation"] = format_dict_for_resource(score_validation)
+
+    updated_path = work_dir / Path(asset.path).name
+    updated_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    db_client.update_asset_file(
+        entity_id=emodel.id,
+        entity_type=EModel,
+        asset_id=asset.id,
+        file_path=updated_path,
+        file_content_type=ContentType.application_json,
+    )
+    L.info(
+        "EModel %s optimisation output verdict updated (passedValidation=%s).",
+        emodel.id,
+        data["passedValidation"],
+    )
+
+
+def run_info(
+    db_client: entitysdk.Client,
+    config: EModelValidationSingleConfig,
+    run_time: datetime,
+    execution_activity_id: str | None,
+) -> dict:
+    """Where a result comes from, for its details: date, activity, task config, campaign.
+
+    Platform and notebook runs attach the single TaskConfig to the config
+    (``obi_one/core/run_tasks.py``); a config run without one has no IDs to report.
+    """
+    task_config = config.single_entity
+    campaign = None
+    if isinstance(task_config, TaskConfig) and task_config.task_config_generator_id is not None:
+        campaign = db_client.get_entity(
+            entity_id=task_config.task_config_generator_id, entity_type=TaskConfig
+        )
+    return {
+        "date": as_utc(run_time).isoformat(timespec="seconds"),
+        "execution_activity_id": execution_activity_id,
+        "task_config_id": None if task_config is None else str(task_config.id),
+        "campaign_id": None if campaign is None else str(campaign.id),
+        "campaign_name": None if campaign is None else campaign.name,
+        "target_efeatures_task_result_id": config.target_efeatures.task_result.id_str,
+    }
+
+
+def _all_owned(entities: Iterable[Entity], *, user_id: UUID, project_id: UUID | None) -> bool:
+    return all(owned_by(e, user_id=user_id, project_id=project_id) for e in entities)
+
+
+@dataclass(frozen=True)
+class ResultPlan:
+    """Names of a run's ValidationResults and whether existing ones are updated in place."""
+
+    suffix: str
+    specs: list[ValidationResultSpec]
+    existing: dict[str, list[ValidationResult]]
+    in_place: bool
+
+
+def plan_results(
+    db_client: entitysdk.Client,
+    config: EModelValidationSingleConfig,
+    staged: StagedValidation,
+    summary: dict,
+    *,
+    figures: list[Path],
+    run_time: datetime,
+    details: dict,
+) -> ResultPlan:
+    """Decide the result names: in place on the user's own results, else private copies.
+
+    Everything is checked here, before anything is registered, so a failure leaves no
+    orphan TaskResult.
+    """
+    emodel = staged.provenance.emodel
+    ownership = {
+        "user_id": current_user_id(db_client),
+        "project_id": getattr(db_client.project_context, "project_id", None),
+    }
+    suffix = result_name_suffix(
+        config,
+        uses_optimisation_targets=uses_optimisation_targets(config, staged.provenance.config),
+    )
+    specs = validation_result_specs(
+        summary, name_suffix=suffix, figure_files=figures, run_info=details
+    )
+    existing = existing_validation_results(db_client, specs, emodel.id)
+    in_place = owned_by(emodel, **ownership) and _all_owned(
+        (r for matches in existing.values() for r in matches), **ownership
+    )
+    if not in_place:
+        # Copies are always new and never updated: when another run (e.g. another
+        # coordinate of the same scan) took the name, this run's ID is added.
+        activity_id = details.get("execution_activity_id")
+        run_id = str(activity_id)[:8] if activity_id else uuid4().hex[:8]
+        for suffix in (copy_suffix(run_time), copy_suffix(run_time, run_id)):
+            specs = validation_result_specs(
+                summary, name_suffix=suffix, figure_files=figures, run_info=details
+            )
+            existing = existing_validation_results(db_client, specs, emodel.id)
+            if not any(existing.values()):
+                break
+        else:
+            msg = (
+                f"ValidationResults named with {suffix.strip()} already exist on EModel "
+                f"{emodel.id}; run the validation again."
+            )
+            raise ValueError(msg)
+        L.info(
+            "EModel %s or its results are not the user's own; registering private copies "
+            "named with %r.",
+            emodel.id,
+            suffix,
+        )
+    ambiguous = sorted(name for name, matches in existing.items() if len(matches) > 1)
+    if ambiguous:
+        msg = (
+            f"Several ValidationResults named {ambiguous} exist for EModel {emodel.id}; "
+            "cannot choose the one to update."
+        )
+        raise ValueError(msg)
+    return ResultPlan(suffix=suffix, specs=specs, existing=existing, in_place=in_place)
 
 
 def register_output_entities(
@@ -83,22 +306,37 @@ def register_output_entities(
     figures_dir: Path,
     execution_activity_id: str | None = None,
 ) -> RegisteredValidationOutputs:
-    """Register the TaskResult and ValidationResults of an e-model validation run."""
+    """Register the TaskResult and ValidationResults of an e-model validation run.
+
+    The results are updated in place only when the EModel and every existing result of
+    the same name are the user's own (:func:`owned_by`); otherwise the run registers
+    private copies named with its date and time.
+    """
     authorized_public = False
+    run_time = datetime.now(UTC)
     if execution_activity_id is not None:
         activity = db_client.get_entity(
             entity_id=UUID(execution_activity_id),
             entity_type=TaskActivity,
         )
         authorized_public = getattr(activity, "authorized_public", False)
+        run_time = getattr(activity, "start_time", None) or run_time
 
     emodel = staged.provenance.emodel
     figures = figure_files(figures_dir)
-    summary_text = json.dumps(summary, indent=2)
-    suffix = result_name_suffix(
+    details = run_info(db_client, config, run_time, execution_activity_id)
+    plan = plan_results(
+        db_client,
         config,
-        uses_optimisation_targets=uses_optimisation_targets(config, staged.provenance.config),
+        staged,
+        summary,
+        figures=figures,
+        run_time=run_time,
+        details=details,
     )
+    suffix = plan.suffix
+    if not plan.in_place:
+        authorized_public = False
 
     task_result = db_client.register_entity(
         TaskResult(
@@ -109,7 +347,7 @@ def register_output_entities(
         )
     )
     summary_path = coord_root / SUMMARY_FILENAME
-    summary_path.write_text(summary_text, encoding="utf-8")
+    summary_path.write_text(json.dumps({"run": details, **summary}, indent=2), encoding="utf-8")
     db_client.upload_file(
         entity_id=task_result.id,
         entity_type=TaskResult,
@@ -129,22 +367,31 @@ def register_output_entities(
     generated_ids = [str(task_result.id)]
 
     generated_ids.extend(
-        register_validation_results(
+        write_validation_results(
             client=db_client,
-            summary=summary,
+            specs=plan.specs,
+            existing=plan.existing,
             validated_entity_id=emodel.id,
             authorized_public=authorized_public,
-            name_suffix=suffix,
-            figure_files=figures,
         )
     )
-
     if execution_activity_id is not None:
         db_sdk.update_execution_activity_with_generated(
             client=db_client,
             execution_activity_id=UUID(execution_activity_id),
             generated_ids=generated_ids,
         )
+    # The optimisation output holds Task 2's verdict: refresh it only when this run
+    # replaced Task 2's results (own EModel, default targets and settings).
+    if plan.in_place and not suffix:
+        try:
+            sync_emodel_output_verdict(db_client, emodel, summary, coord_root)
+        except Exception:  # ruff: ignore[blind-except]
+            L.exception(
+                "Could not update the optimisation output verdict of EModel %s; the "
+                "verdict is registered on the ValidationResults.",
+                emodel.id,
+            )
     return RegisteredValidationOutputs(
         task_result_id=str(task_result.id), generated_ids=generated_ids
     )
