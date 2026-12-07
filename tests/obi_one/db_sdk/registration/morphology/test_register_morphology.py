@@ -20,17 +20,17 @@ PROTOCOL = PlaceholderCellMorphologyProtocol(name="protocol", description="")
 
 
 def make_client(found: dict[type, object] | None = None) -> MagicMock:
-    """Client that echoes registered entities and resolves ids to the given entities by type."""
+    """Client that echoes registered entities and resolves ids to the given entities by type.
+
+    Types missing from ``found`` are not found (``one_or_none`` returns None).
+    """
     found = found or {}
     client = MagicMock()
     client.register_entity.side_effect = lambda entity: entity
 
     def search_entity(entity_type, query):  # ruff: ignore[unused-function-argument]
         result = MagicMock()
-        if entity_type in found:
-            result.one.return_value = found[entity_type]
-        else:
-            result.one.side_effect = EntitySDKError("not found")
+        result.one_or_none.return_value = found.get(entity_type)
         return result
 
     client.search_entity.side_effect = search_entity

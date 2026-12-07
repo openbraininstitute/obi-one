@@ -662,10 +662,12 @@ class TestStoreInvalidMorphology:
         """The real CellMorphology is built with the disqualified status, not just passed along."""
         client = MagicMock()
         client.register_entity.side_effect = lambda entity: entity
-        client.search_entity.return_value.one.return_value = PlaceholderCellMorphologyProtocol(
-            name="placeholder-protocol",
-            description="",
-            generation_type="placeholder",
+        client.search_entity.return_value.one_or_none.return_value = (
+            PlaceholderCellMorphologyProtocol(
+                name="placeholder-protocol",
+                description="",
+                generation_type="placeholder",
+            )
         )
 
         morphology = register_morphology(
