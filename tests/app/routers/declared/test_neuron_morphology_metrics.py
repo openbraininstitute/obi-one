@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import entitysdk.client
 import entitysdk.exception
 import pytest
+from entitysdk.models.asset import Asset
 from entitysdk.models.cell_morphology import CellMorphology
 from entitysdk.types import AssetLabel
 from fastapi import HTTPException
@@ -21,6 +22,31 @@ ROUTE = "/declared/neuron-morphology-metrics"
 KINDS = [{"pref_label": "metric1"}, {"pref_label": "metric2"}]
 
 
+def make_sdk_client() -> MagicMock:
+    """Mock client that keeps the real asset selection."""
+    client = MagicMock(entitysdk.client.Client)
+    client.select_assets = entitysdk.client.Client.select_assets
+    return client
+
+
+def make_asset(content_type, *, label=AssetLabel.morphology, asset_id=None) -> Asset:
+    return Asset(
+        id=asset_id,
+        path="morphology",
+        full_path="public/morphology",
+        storage_type="aws_s3_internal",
+        is_directory=False,
+        content_type=content_type,
+        label=label,
+        size=1,
+        status="created",
+    )
+
+
+def make_morphology(morphology_json, assets) -> CellMorphology:
+    return CellMorphology.model_validate(morphology_json).model_copy(update={"assets": assets})
+
+
 @pytest.fixture
 def morphology_json():
     return json.loads((DATA_DIR / "cell_morphology.json").read_bytes())
@@ -33,7 +59,7 @@ def morphology_swc():
 
 def test_get(client, morphology_json, morphology_swc, monkeypatch):
     morphology = CellMorphology.model_validate(morphology_json)
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
     entitysdk_client_mock.download_content.return_value = morphology_swc
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
@@ -47,7 +73,7 @@ def test_get(client, morphology_json, morphology_swc, monkeypatch):
 
 def test_get_with_requested_metrics(client, morphology_json, morphology_swc, monkeypatch):
     morphology = CellMorphology.model_validate(morphology_json)
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
     entitysdk_client_mock.download_content.return_value = morphology_swc
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
@@ -63,9 +89,8 @@ def test_get_with_requested_metrics(client, morphology_json, morphology_swc, mon
 
 
 def test_get_not_found(client, morphology_json, monkeypatch):
-    morphology = CellMorphology.model_validate(morphology_json)
-    morphology = morphology.model_copy(update={"assets": []})
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    morphology = make_morphology(morphology_json, [])
+    entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
 
@@ -80,7 +105,7 @@ def test_get_not_found(client, morphology_json, monkeypatch):
 
 
 def test_get_sdk_error(client, monkeypatch):
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    entitysdk_client_mock = make_sdk_client()
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
 
     entity_id = uuid.uuid4()
@@ -96,15 +121,11 @@ def test_register_morphology_metrics_success(client, morphology_json, monkeypatc
     entity_id = uuid.uuid4()
     measurement_id = uuid.uuid4()
 
-    h5_asset = MagicMock()
-    h5_asset.content_type = "application/x-hdf5"
-    h5_asset.label = "morphology"
-    h5_asset.id = uuid.uuid4()
+    h5_asset = make_asset("application/x-hdf5", label="morphology", asset_id=uuid.uuid4())
 
-    morphology = CellMorphology.model_validate(morphology_json)
-    morphology = morphology.model_copy(update={"assets": [h5_asset]})
+    morphology = make_morphology(morphology_json, [h5_asset])
 
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
     entitysdk_client_mock.download_content.return_value = b"dummy h5 content"
 
@@ -131,10 +152,9 @@ def test_register_morphology_metrics_success(client, morphology_json, monkeypatc
 
 def test_register_morphology_metrics_no_h5_asset(client, morphology_json, monkeypatch):
     entity_id = uuid.uuid4()
-    morphology = CellMorphology.model_validate(morphology_json)
-    morphology = morphology.model_copy(update={"assets": []})
+    morphology = make_morphology(morphology_json, [])
 
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
 
@@ -150,15 +170,11 @@ def test_register_morphology_metrics_no_h5_asset(client, morphology_json, monkey
 def test_register_morphology_metrics_asset_no_id(client, morphology_json, monkeypatch):
     entity_id = uuid.uuid4()
 
-    h5_asset = MagicMock()
-    h5_asset.content_type = "application/x-hdf5"
-    h5_asset.label = "morphology"
-    h5_asset.id = None
+    h5_asset = make_asset("application/x-hdf5", label="morphology", asset_id=None)
 
-    morphology = CellMorphology.model_validate(morphology_json)
-    morphology = morphology.model_copy(update={"assets": [h5_asset]})
+    morphology = make_morphology(morphology_json, [h5_asset])
 
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
 
@@ -183,14 +199,9 @@ def test_morphology_format_rejects_unsupported_values(value):
 
 
 def test_preview_normalizes_the_morphology_format(client, morphology_json, monkeypatch):
-    asset = MagicMock()
-    asset.content_type = "application/swc"
-    asset.label = "morphology"
-    asset.id = uuid.uuid4()
-    morphology = CellMorphology.model_validate(morphology_json).model_copy(
-        update={"assets": [asset]}
-    )
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    asset = make_asset("application/swc", label="morphology", asset_id=uuid.uuid4())
+    morphology = make_morphology(morphology_json, [asset])
+    entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
     monkeypatch.setattr(
@@ -213,23 +224,20 @@ def test_preview_rejects_unsupported_morphology_format(client):
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
 
-def test_compute_measurement_kinds_prefers_morphology_h5_over_spiny_h5(monkeypatch):
+def test_compute_measurement_kinds_prefers_morphology_h5_over_spiny_h5(
+    morphology_json, monkeypatch
+):
     entity_id = uuid.uuid4()
 
-    spiny_asset = MagicMock()
-    spiny_asset.content_type = "application/x-hdf5"
-    spiny_asset.label = AssetLabel.morphology_with_spines
-    spiny_asset.id = uuid.uuid4()
+    spiny_asset = make_asset(
+        "application/x-hdf5", label=AssetLabel.morphology_with_spines, asset_id=uuid.uuid4()
+    )
 
-    h5_asset = MagicMock()
-    h5_asset.content_type = "application/x-hdf5"
-    h5_asset.label = AssetLabel.morphology
-    h5_asset.id = uuid.uuid4()
+    h5_asset = make_asset("application/x-hdf5", label=AssetLabel.morphology, asset_id=uuid.uuid4())
 
-    morphology = MagicMock()
-    morphology.assets = [spiny_asset, h5_asset]
+    morphology = make_morphology(morphology_json, [spiny_asset, h5_asset])
 
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
     entitysdk_client_mock.download_content.return_value = b"standard h5 content"
 
@@ -250,18 +258,16 @@ def test_compute_measurement_kinds_prefers_morphology_h5_over_spiny_h5(monkeypat
     mock_run.assert_called_once_with(b"standard h5 content", ".h5")
 
 
-def test_compute_measurement_kinds_ignores_spiny_h5_asset():
+def test_compute_measurement_kinds_ignores_spiny_h5_asset(morphology_json):
     entity_id = uuid.uuid4()
 
-    spiny_asset = MagicMock()
-    spiny_asset.content_type = "application/x-hdf5"
-    spiny_asset.label = AssetLabel.morphology_with_spines
-    spiny_asset.id = uuid.uuid4()
+    spiny_asset = make_asset(
+        "application/x-hdf5", label=AssetLabel.morphology_with_spines, asset_id=uuid.uuid4()
+    )
 
-    morphology = MagicMock()
-    morphology.assets = [spiny_asset]
+    morphology = make_morphology(morphology_json, [spiny_asset])
 
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
 
     with pytest.raises(HTTPException) as exc:
@@ -292,15 +298,11 @@ def test_preview_morphology_measurement_kinds_formats(
 ):
     entity_id = uuid.uuid4()
 
-    asset = MagicMock()
-    asset.content_type = expected_content_type
-    asset.label = "morphology"
-    asset.id = uuid.uuid4()
+    asset = make_asset(expected_content_type, label="morphology", asset_id=uuid.uuid4())
 
-    morphology = CellMorphology.model_validate(morphology_json)
-    morphology = morphology.model_copy(update={"assets": [asset]})
+    morphology = make_morphology(morphology_json, [asset])
 
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
     entitysdk_client_mock.download_content.return_value = b"dummy content"
 
