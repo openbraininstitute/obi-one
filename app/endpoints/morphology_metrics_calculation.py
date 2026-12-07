@@ -3,7 +3,7 @@ import logging
 import pathlib
 import tempfile
 import traceback
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from http import HTTPStatus
 from pathlib import Path
 from typing import Annotated, Any, Final
@@ -12,7 +12,7 @@ from uuid import UUID
 import entitysdk
 from entitysdk import Client
 from entitysdk.exception import EntitySDKError
-from entitysdk.models import CellMorphology
+from entitysdk.models import BrainLocation, CellMorphology
 from entitysdk.types import EntityLifecycleStatus
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -45,6 +45,8 @@ class ApiErrorCode:
 
 ALLOWED_EXTENSIONS: Final[set[str]] = {".swc", ".h5", ".asc"}
 ALLOWED_EXT_STR: Final[str] = ", ".join(ALLOWED_EXTENSIONS)
+
+BRAIN_LOCATION_MIN_DIMENSIONS: Final[int] = 3
 
 
 router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(user_verified)])
@@ -174,6 +176,37 @@ def _raise_entitysdk_failure(operation: str, error: EntitySDKError) -> None:
     ) from error
 
 
+def _to_brain_location(position: object) -> BrainLocation | None:
+    """Convert an [x, y, z] position to a BrainLocation, ignoring unusable values."""
+    if not isinstance(position, list) or len(position) < BRAIN_LOCATION_MIN_DIMENSIONS:
+        return None
+    with suppress(TypeError, ValueError):
+        return BrainLocation(x=float(position[0]), y=float(position[1]), z=float(position[2]))
+    return None
+
+
+def _register_morphology(
+    client: Client,
+    entity_payload: dict[str, Any],
+    *,
+    lifecycle_status: EntityLifecycleStatus = EntityLifecycleStatus.active,
+) -> CellMorphology:
+    return register_morphology(
+        client,
+        name=entity_payload["name"],
+        description=entity_payload["description"],
+        authorized_public=entity_payload["authorized_public"],
+        brain_location=_to_brain_location(entity_payload.get("brain_location")),
+        subject_id=entity_payload.get("subject_id"),
+        brain_region_id=entity_payload.get("brain_region_id"),
+        license_id=entity_payload.get("license_id"),
+        cell_morphology_protocol_id=entity_payload.get("cell_morphology_protocol_id"),
+        repair_pipeline_state=entity_payload.get("repair_pipeline_state"),
+        published_in=entity_payload.get("published_in"),
+        lifecycle_status=lifecycle_status,
+    )
+
+
 def _prepare_entity_payload(
     metadata_obj: MorphologyMetadata, original_filename: str
 ) -> dict[str, Any]:
@@ -220,7 +253,7 @@ def _register_disqualified_morphology(
         morphology_name,
         validation_error,
     )
-    data = register_morphology(
+    data = _register_morphology(
         client, entity_payload, lifecycle_status=EntityLifecycleStatus.disqualified
     )
     entity_uuid = UUID(str(data.id))
@@ -315,7 +348,7 @@ async def _run_pipeline(
         )
         measurement_list = run_morphology_analysis(analysis_path)
 
-        data = register_morphology(client, entity_payload)
+        data = _register_morphology(client, entity_payload)
         entity_uuid = UUID(str(data.id))
         try:
             upload_morphology_content(client, entity_uuid, morphology_name, content)
