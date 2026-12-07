@@ -56,7 +56,7 @@ class ScanGenerationTask(Task, abc.ABC):
             return form_cls.model_validate(v)  # ty:ignore[unresolved-attribute]
         return v
 
-    scan_type: ClassVar[ScanType | None] = None
+    scan_type: ClassVar[ScanType]
 
     @classmethod
     def from_config(cls, config: ScanConfig, **kwargs: Any) -> "ScanGenerationTask":
@@ -69,8 +69,6 @@ class ScanGenerationTask(Task, abc.ABC):
 
         The config is copied before it is filled, so the caller's config is left as it was.
         """
-        if self.scan_type is None:
-            return self
         if self.form.scan_type is None:
             self.form = self.form.model_copy(update={"scan_type": self.scan_type})
         elif self.form.scan_type != self.scan_type:
@@ -407,40 +405,36 @@ class GridScanGenerationTask(ScanGenerationTask):
         return self._coordinate_parameters
 
 
-def _coupled_length(multi_value_parameters: list[MultiValueScanParam]) -> int:
-    """The number of values every parameter of a coupled scan holds; 1 when none holds several.
-
-    Raises:
-        ConfigValidationError: when the parameters hold different numbers of values, naming each
-            parameter with its number of values.
-    """
-    lengths = {
-        multi_value.location_str: len(multi_value.values) for multi_value in multi_value_parameters
-    }
-    if len(set(lengths.values())) > 1:
-        listed = ", ".join(f"{location} ({length})" for location, length in lengths.items())
-        msg = (
-            "A coupled scan pairs values by position, so every scanned parameter needs the same "
-            f"number of values, but they have different lengths: {listed}."
-        )
-        raise ConfigValidationError(msg)
-    return next(iter(lengths.values()), 1)
-
-
 class CoupledScanGenerationTask(ScanGenerationTask):
     """Description."""
 
     scan_type: ClassVar[ScanType] = ScanType.coupled
 
     def coordinate_count(self) -> int:
-        """The number of values the parameters that hold several have in common."""
-        return _coupled_length(self.multiple_value_parameters())
+        """The number of values every scanned parameter holds; 1 when none holds several.
+
+        Raises:
+            ConfigValidationError: when the scanned parameters hold different numbers of values,
+                naming each with its number of values.
+        """
+        lengths = {
+            multi_value.location_str: len(multi_value.values)
+            for multi_value in self.multiple_value_parameters()
+        }
+        if len(set(lengths.values())) > 1:
+            listed = ", ".join(f"{location} ({length})" for location, length in lengths.items())
+            msg = (
+                "A coupled scan pairs values by position, so every scanned parameter needs the "
+                f"same number of values, but they have different lengths: {listed}."
+            )
+            raise ConfigValidationError(msg)
+        return next(iter(lengths.values()), 1)
 
     def coordinate_parameters(self, *, display: bool = False) -> list[SingleCoordinateScanParams]:
         """Description."""
         multi_value_parameters = self.multiple_value_parameters()
         if len(multi_value_parameters):
-            n_coords = _coupled_length(multi_value_parameters)
+            n_coords = self.coordinate_count()
 
             self._coordinate_parameters = []
             for coord_i in range(n_coords):

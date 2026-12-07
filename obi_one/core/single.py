@@ -8,7 +8,7 @@ from typing import Any
 from entitysdk.client import Client
 from entitysdk.models import Entity, TaskConfig
 from entitysdk.types import TaskConfigType
-from pydantic import Field, SerializerFunctionWrapHandler, field_validator, model_serializer
+from pydantic import Field, field_validator
 
 from obi_one.core.base import OBIBaseModel
 from obi_one.core.block import Block
@@ -85,15 +85,6 @@ class SingleConfigMixin:
     single_coordinate_scan_params: SingleCoordinateScanParams = None  # ty:ignore[invalid-assignment]
 
     _single_entity: Entity = None  # ty:ignore[invalid-assignment]
-
-    @model_serializer(mode="wrap")
-    def _without_scan_type(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """Leave out `scan_type`: it means nothing for one coordinate, and the obi-one versions
-        pinned by launch images and Bluenaas reject the key when they load a single config.
-        """
-        data = handler(self)
-        data.pop("scan_type", None)
-        return data
 
     @property
     def single_entity(self) -> Entity:
@@ -202,6 +193,9 @@ class SingleConfigMixin:
         # Now load it back into a dict to do some additional modifications
         model_dump = OrderedDict(json.loads(model_dump))
 
+        # One coordinate has no scan type, and the obi-one versions pinned by launch images and
+        # Bluenaas refuse the key when they load this file.
+        model_dump.pop("scan_type", None)
         model_dump["obi_one_version"] = version("obi-one")
         model_dump.move_to_end("scan_output_root", last=False)
         model_dump.move_to_end("coordinate_output_root", last=False)

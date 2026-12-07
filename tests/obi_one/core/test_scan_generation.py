@@ -2,9 +2,8 @@ import json
 from pathlib import Path
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
-from obi_one.core.deserializable_types import TYPE_MAP, load_class
 from obi_one.core.deserialize import deserialize_obi_object_from_json_file
 from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.path import NamedPath
@@ -14,8 +13,11 @@ from obi_one.core.scan_generation import (
     GridScanGenerationTask,
     ScanGenerationTask,
 )
-from obi_one.core.serialization_constants import SCAN_CONFIG_FILENAME
-from obi_one.core.single import SingleConfigMixin, SingleCoordinateScanParams
+from obi_one.core.serialization_constants import (
+    COORDINATE_CONFIG_FILENAME,
+    SCAN_CONFIG_FILENAME,
+)
+from obi_one.core.single import SingleCoordinateScanParams
 from obi_one.scientific.tasks.folder_compression.config import (
     FolderCompressionScanConfig,
     FolderCompressionSingleConfig,
@@ -208,23 +210,6 @@ class TestCoordinateCount:
         assert len(scan.coordinate_parameters()) == expected
 
 
-def _single_config_classes():
-    """Every registered single config class whose optional extra is installed here."""
-    classes = []
-    for type_name in TYPE_MAP:
-        try:
-            cls = load_class(type_name)
-        except ImportError:
-            continue
-        if (
-            isinstance(cls, type)
-            and issubclass(cls, SingleConfigMixin)
-            and issubclass(cls, BaseModel)
-        ):
-            classes.append(cls)
-    return classes
-
-
 class TestScanTypeInTheConfig:
     @pytest.mark.parametrize(
         ("scan_type", "task"),
@@ -294,23 +279,10 @@ class TestScanTypeInTheConfig:
         scan = make_coupled_scan(config, output_root=tmp_path)
         scan.execute()
 
-        for single in scan.single_configs:
-            assert "scan_type" not in single.model_dump()
-            assert "scan_type" not in json.loads(single.model_dump_json())
-        for saved in tmp_path.rglob("*.json"):
-            if saved.name != SCAN_CONFIG_FILENAME:
-                assert "scan_type" not in json.loads(saved.read_text())
-
-    def test_every_single_config_class_leaves_the_scan_type_out(self):
-        classes = _single_config_classes()
-
-        # Built on ScanConfig directly rather than cast from a scan config.
-        assert any(
-            "SimulationExecutionSingleConfig" in {base.__name__ for base in cls.__mro__}
-            for cls in classes
-        )
-        for cls in classes:
-            assert "_without_scan_type" in cls.__pydantic_decorators__.model_serializers, cls
+        saved_singles = list(tmp_path.rglob(COORDINATE_CONFIG_FILENAME))
+        assert len(saved_singles) == 2
+        for saved in saved_singles:
+            assert "scan_type" not in json.loads(saved.read_text())
 
 
 class TestCreateSingleConfigs:

@@ -10,7 +10,7 @@ from app.dependencies.entitysdk import get_client
 from app.endpoints import scan_config
 from obi_one.core.exception import ConfigValidationError
 from obi_one.core.info import Info
-from obi_one.core.scan_generation import CoupledScanGenerationTask, GridScanGenerationTask
+from obi_one.core.scan_generation import SCAN_GENERATION_TASKS, GridScanGenerationTask
 from obi_one.scientific.blocks.neuron_sets.predefined import (
     BiophysicalPopulationPredefinedNeuronSet,
 )
@@ -258,8 +258,14 @@ def test_a_successful_generation_deletes_nothing(client, monkeypatch, payload):
 
 
 # The scan type travels in the config: absent (forms saved before it existed), unset, or named.
-GRID_FIELDS = [{}, {"scan_type": None}, {"scan_type": "grid"}]
 COUPLED_FIELDS = {"scan_type": "coupled"}
+SCAN_TYPE_CASES = [
+    ({}, ScanType.grid),
+    ({"scan_type": None}, ScanType.grid),
+    ({"scan_type": "grid"}, ScanType.grid),
+    (COUPLED_FIELDS, ScanType.coupled),
+]
+COORDINATES = {ScanType.grid: 9, ScanType.coupled: 3}
 
 
 class TestScanType:
@@ -274,20 +280,18 @@ class TestScanType:
 
         assert bodies
         for ref in bodies:
-            scan_type = schemas[ref.rsplit("/", 1)[-1]]["properties"]["scan_type"]
+            form = schemas[ref.rsplit("/", 1)[-1]]
+            scan_type = form["properties"]["scan_type"]
             assert scan_type["ui_hidden"] is True, ref
             assert {"type": "null"} in scan_type["anyOf"], ref
-            assert "scan_type" not in schemas[ref.rsplit("/", 1)[-1]].get("required", []), ref
+            assert "scan_type" not in form.get("required", []), ref
 
-    @pytest.mark.parametrize(
-        ("fields", "expected"),
-        [*((fields, 9) for fields in GRID_FIELDS), (COUPLED_FIELDS, 3)],
-    )
-    def test_coordinate_count_follows_the_scan_type(self, client, sweep_payload, fields, expected):
+    @pytest.mark.parametrize(("fields", "scan_type"), SCAN_TYPE_CASES)
+    def test_coordinate_count_follows_the_scan_type(self, client, sweep_payload, fields, scan_type):
         response = client.post(COUNT_ENDPOINT, json={**sweep_payload, **fields})
 
         assert response.status_code == 200, response.text
-        assert response.json() == expected
+        assert response.json() == COORDINATES[scan_type]
 
     @pytest.mark.parametrize("endpoint", BOTH_ENDPOINTS)
     def test_coupled_lists_of_different_lengths_are_a_client_error(
@@ -311,43 +315,9 @@ class TestScanType:
         assert_error_envelope(response, status=422, reason="Input should be 'grid' or 'coupled'")
 
     @pytest.mark.usefixtures("_stub_db_client")
-    @pytest.mark.parametrize(
-        ("fields", "used", "unused"),
-        [
-            *(
-                (fields, GridScanGenerationTask, CoupledScanGenerationTask)
-                for fields in GRID_FIELDS
-            ),
-            (COUPLED_FIELDS, CoupledScanGenerationTask, GridScanGenerationTask),
-        ],
-    )
+    @pytest.mark.parametrize(("fields", "scan_type"), SCAN_TYPE_CASES)
     def test_generation_runs_the_task_of_the_scan_type(
-        self, client, monkeypatch, payload, fields, used, unused
-    ):
-        def _not_this_one(*_args, **_kwargs):
-            msg = f"{unused.__name__} should not run"
-            raise AssertionError(msg)
-
-        monkeypatch.setattr(used, "execute", _register_entities)
-        monkeypatch.setattr(unused, "execute", _not_this_one)
-        monkeypatch.setattr(scan_config, "run_tasks_for_generated_scan", lambda *_a, **_k: None)
-
-        response = client.post(GENERATE_ENDPOINT, json={**payload, **fields})
-
-        assert response.status_code == 200, response.text
-        assert response.json() == "campaign"
-
-    @pytest.mark.usefixtures("_stub_db_client")
-    @pytest.mark.parametrize(
-        ("fields", "scan_type", "expected"),
-        [
-            ({}, ScanType.grid, 9),
-            ({"scan_type": "grid"}, ScanType.grid, 9),
-            (COUPLED_FIELDS, ScanType.coupled, 3),
-        ],
-    )
-    def test_generation_makes_one_config_per_coordinate(
-        self, client, monkeypatch, sweep_payload, fields, scan_type, expected
+        self, client, monkeypatch, sweep_payload, fields, scan_type
     ):
         generated = []
         monkeypatch.setattr(
@@ -359,6 +329,6 @@ class TestScanType:
 
         assert response.status_code == 200, response.text
         [scan] = generated
+        assert type(scan) is SCAN_GENERATION_TASKS[scan_type]
         assert scan.form.scan_type == scan_type
-        assert len(scan.single_configs) == expected
-        assert all("scan_type" not in single.model_dump() for single in scan.single_configs)
+        assert len(scan.single_configs) == COORDINATES[scan_type]

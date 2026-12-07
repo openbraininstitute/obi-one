@@ -46,6 +46,6 @@ The scan generation task is serialized with the campaign as `obi_one_scan.json` 
 
 A scan saved before the field existed has no `scan_type` in its form. It loads as `null`, and the task class named by the file's top-level `type` fills it in: a saved `CoupledScanGenerationTask` reopens as coupled.
 
-Single configs leave `scan_type` out. It means nothing for one coordinate, and the obi-one versions pinned by launch images and Bluenaas reject unknown keys when they load a single config.
+The coordinate files of single configs (`obi_one_coordinate.json`) leave `scan_type` out. It means nothing for one coordinate, and the obi-one versions pinned by launch images and Bluenaas reject unknown keys when they load a single config.
 
 In the library, `SCAN_GENERATION_TASKS` in `obi_one/core/scan_generation.py` maps a `ScanType` (`obi_one/types.py`) to its task class, and `coordinate_count()` counts the coordinates of a scan without generating them.
