@@ -95,12 +95,21 @@ def test_referenced_entities_are_resolved_by_id():
     assert result.brain_region is region
 
 
-def test_unresolvable_references_are_silently_dropped():
-    """Current behavior: a failed lookup registers the entity without that reference."""
+def test_missing_references_are_left_unset():
     result = register(subject_id=uuid.uuid4(), brain_region_id=uuid.uuid4())
 
     assert result.subject is None
     assert result.brain_region is None
+
+
+def test_lookup_error_is_propagated():
+    client = make_client({CellMorphologyProtocol: PROTOCOL})
+    client.search_entity.side_effect = EntitySDKError("lookup failed")
+
+    with pytest.raises(EntitySDKError, match="lookup failed"):
+        register_morphology(client, **make_fields(), subject_id=uuid.uuid4())
+
+    client.register_entity.assert_not_called()
 
 
 def test_missing_protocol_fails_validation():
