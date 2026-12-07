@@ -11,11 +11,12 @@ from entitysdk.types import AssetLabel
 from fastapi import HTTPException
 
 from app.dependencies.entitysdk import get_client
-from app.endpoints.morphology_metrics import compute_measurement_kinds
+from app.services.morphology_metrics import compute_measurement_kinds
 
 from tests.utils import DATA_DIR
 
 ROUTE = "/declared/neuron-morphology-metrics"
+KINDS = [{"pref_label": "metric1"}, {"pref_label": "metric2"}]
 
 
 @pytest.fixture
@@ -81,7 +82,7 @@ def test_get_sdk_error(client, monkeypatch):
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
 
     entity_id = uuid.uuid4()
-    with patch("app.endpoints.morphology_metrics.get_morphology_metrics") as mock_get:
+    with patch("app.services.morphology_metrics.get_morphology_metrics") as mock_get:
         mock_get.side_effect = entitysdk.exception.EntitySDKError("SDK Error")
         response = client.get(f"{ROUTE}/{entity_id}")
 
@@ -108,10 +109,10 @@ def test_register_morphology_metrics_success(client, morphology_json, monkeypatc
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
 
     with (
-        patch("app.endpoints.morphology_metrics.run_morphology_analysis") as mock_run,
-        patch("app.endpoints.morphology_metrics.register_morphometrics") as mock_reg,
+        patch("app.services.morphology_metrics.run_morphology_analysis") as mock_run,
+        patch("app.services.morphology_metrics.register_morphometrics") as mock_reg,
     ):
-        mock_run.return_value = ["metric1", "metric2"]
+        mock_run.return_value = KINDS
         mock_registered_entity = MagicMock()
         mock_registered_entity.id = measurement_id
         mock_reg.return_value = mock_registered_entity
@@ -121,7 +122,7 @@ def test_register_morphology_metrics_success(client, morphology_json, monkeypatc
     assert response.status_code == 200
     assert response.json() == {
         "measurement_entity_id": str(measurement_id),
-        "measurement_kinds": ["metric1", "metric2"],
+        "measurement_kinds": KINDS,
         "status": "success",
     }
 
@@ -204,15 +205,15 @@ def test_compute_measurement_kinds_prefers_morphology_h5_over_spiny_h5(monkeypat
     entitysdk_client_mock.get_entity.return_value = morphology
     entitysdk_client_mock.download_content.return_value = b"standard h5 content"
 
-    mock_run = MagicMock(return_value=["metric1"])
+    mock_run = MagicMock(return_value=KINDS[:1])
     monkeypatch.setattr(
-        "app.endpoints.morphology_metrics._run_analysis_with_temp_file",
+        "app.services.morphology_metrics._run_analysis_with_temp_file",
         mock_run,
     )
 
     result = compute_measurement_kinds(entity_id, entitysdk_client_mock, morphology_format="h5")
 
-    assert result == ["metric1"]
+    assert result == KINDS[:1]
     entitysdk_client_mock.download_content.assert_called_once_with(
         entity_id=entity_id,
         entity_type=CellMorphology,
@@ -284,10 +285,10 @@ def test_preview_morphology_measurement_kinds_formats(
     def mock_run_analysis_with_temp_file(content, suffix):
         assert content == b"dummy content"
         assert suffix == expected_suffix
-        return ["metric1", "metric2"]
+        return KINDS
 
     monkeypatch.setattr(
-        "app.endpoints.morphology_metrics._run_analysis_with_temp_file",
+        "app.services.morphology_metrics._run_analysis_with_temp_file",
         mock_run_analysis_with_temp_file,
     )
 
@@ -300,6 +301,6 @@ def test_preview_morphology_measurement_kinds_formats(
     assert response.json() == {
         "cell_morphology_id": str(entity_id),
         "morphology_format": morphology_format,
-        "measurement_kinds": ["metric1", "metric2"],
+        "measurement_kinds": KINDS,
         "status": "success",
     }
