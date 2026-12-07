@@ -28,7 +28,7 @@ Every scan config has a `scan_type` field: `"grid"`, `"coupled"`, or `null` (the
 | `GridScanGenerationTask(form=config)` | `null` | a grid; the task's copy records `"grid"` |
 | `GridScanGenerationTask(form=config)` | `"coupled"` | refused |
 
-The task fills in a copy, so the config passed in keeps `null`.
+The task fills in a copy, so the config passed in keeps `null`. Read what a scan produced from the task (`scan.form.campaign`, `scan.single_configs`), not from the config passed in.
 
 The default is `null` and not `grid` so that a config which never named a scan type, including one saved to JSON and loaded back, can still be run with either task class.
 

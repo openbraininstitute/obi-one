@@ -263,6 +263,22 @@ COUPLED_FIELDS = {"scan_type": "coupled"}
 
 
 class TestScanType:
+    def test_every_generate_endpoint_takes_a_hidden_nullable_scan_type(self, client):
+        openapi = client.app.openapi()
+        schemas = openapi["components"]["schemas"]
+        bodies = [
+            operation["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+            for path, operation in openapi["paths"].items()
+            if path.startswith("/generated")
+        ]
+
+        assert bodies
+        for ref in bodies:
+            scan_type = schemas[ref.rsplit("/", 1)[-1]]["properties"]["scan_type"]
+            assert scan_type["ui_hidden"] is True, ref
+            assert {"type": "null"} in scan_type["anyOf"], ref
+            assert "scan_type" not in schemas[ref.rsplit("/", 1)[-1]].get("required", []), ref
+
     @pytest.mark.parametrize(
         ("fields", "expected"),
         [*((fields, 9) for fields in GRID_FIELDS), (COUPLED_FIELDS, 3)],
