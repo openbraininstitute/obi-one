@@ -256,81 +256,80 @@ def test_a_successful_generation_deletes_nothing(client, monkeypatch, payload):
     assert db_client.deleted == []
 
 
-@pytest.mark.parametrize(
-    ("query", "expected"),
-    [
-        ("", 9),
-        ("?scan_type=grid", 9),
-        ("?scan_type=coupled", 3),
-    ],
-)
-def test_coordinate_count_follows_the_scan_type(client, sweep_payload, query, expected):
-    response = client.post(COUNT_ENDPOINT + query, json=sweep_payload)
-
-    assert response.status_code == 200, response.text
-    assert response.json() == expected
-
-
-@pytest.mark.parametrize("endpoint", BOTH_ENDPOINTS)
-def test_coupled_lists_of_different_lengths_are_a_client_error(client, monkeypatch, endpoint):
-    db_client = MagicMock()
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: db_client)
-    payload = _payload([0.1, 0.2, 0.3], duration=[10.0, 20.0])
-
-    response = client.post(f"{endpoint}?scan_type=coupled", json=payload)
-
-    body = assert_error_envelope(response, status=422, reason="different lengths")
-    assert "stimuli.stim.amplitude (3)" in body["message"]
-    assert "stimuli.stim.duration (2)" in body["message"]
-    assert db_client.method_calls == []
-
-
-@pytest.mark.parametrize("endpoint", BOTH_ENDPOINTS)
-def test_an_unknown_scan_type_is_a_client_error(client, payload, endpoint):
-    response = client.post(f"{endpoint}?scan_type=diagonal", json=payload)
-
-    assert_error_envelope(response, status=422, reason="Input should be 'grid' or 'coupled'")
-
-
-@pytest.mark.usefixtures("_stub_db_client")
-@pytest.mark.parametrize(
-    ("query", "used", "unused"),
-    [
-        ("", GridScanGenerationTask, CoupledScanGenerationTask),
-        ("?scan_type=grid", GridScanGenerationTask, CoupledScanGenerationTask),
-        ("?scan_type=coupled", CoupledScanGenerationTask, GridScanGenerationTask),
-    ],
-)
-def test_generation_runs_the_task_of_the_scan_type(
-    client, monkeypatch, payload, query, used, unused
-):
-    def _not_this_one(*_args, **_kwargs):
-        msg = f"{unused.__name__} should not run"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(used, "execute", _register_entities)
-    monkeypatch.setattr(unused, "execute", _not_this_one)
-    monkeypatch.setattr(scan_config, "run_tasks_for_generated_scan", lambda *_a, **_k: None)
-
-    response = client.post(GENERATE_ENDPOINT + query, json=payload)
-
-    assert response.status_code == 200, response.text
-    assert response.json() == "campaign"
-
-
-@pytest.mark.usefixtures("_stub_db_client")
-@pytest.mark.parametrize(("scan_type", "expected"), [("grid", 9), ("coupled", 3)])
-def test_generation_makes_one_config_per_coordinate(
-    client, monkeypatch, sweep_payload, scan_type, expected
-):
-    generated = []
-    monkeypatch.setattr(
-        scan_config,
-        "run_tasks_for_generated_scan",
-        lambda scan, **_kwargs: generated.append(scan),
+class TestScanType:
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [
+            ("", 9),
+            ("?scan_type=grid", 9),
+            ("?scan_type=coupled", 3),
+        ],
     )
-    response = client.post(f"{GENERATE_ENDPOINT}?scan_type={scan_type}", json=sweep_payload)
+    def test_coordinate_count_follows_the_scan_type(self, client, sweep_payload, query, expected):
+        response = client.post(COUNT_ENDPOINT + query, json=sweep_payload)
 
-    assert response.status_code == 200, response.text
-    [scan] = generated
-    assert len(scan.single_configs) == expected
+        assert response.status_code == 200, response.text
+        assert response.json() == expected
+
+    @pytest.mark.parametrize("endpoint", BOTH_ENDPOINTS)
+    def test_coupled_lists_of_different_lengths_are_a_client_error(
+        self, client, monkeypatch, endpoint
+    ):
+        db_client = MagicMock()
+        monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: db_client)
+        payload = _payload([0.1, 0.2, 0.3], duration=[10.0, 20.0])
+
+        response = client.post(f"{endpoint}?scan_type=coupled", json=payload)
+
+        body = assert_error_envelope(response, status=422, reason="different lengths")
+        assert "stimuli.stim.amplitude (3)" in body["message"]
+        assert "stimuli.stim.duration (2)" in body["message"]
+        assert db_client.method_calls == []
+
+    @pytest.mark.parametrize("endpoint", BOTH_ENDPOINTS)
+    def test_an_unknown_scan_type_is_a_client_error(self, client, payload, endpoint):
+        response = client.post(f"{endpoint}?scan_type=diagonal", json=payload)
+
+        assert_error_envelope(response, status=422, reason="Input should be 'grid' or 'coupled'")
+
+    @pytest.mark.usefixtures("_stub_db_client")
+    @pytest.mark.parametrize(
+        ("query", "used", "unused"),
+        [
+            ("", GridScanGenerationTask, CoupledScanGenerationTask),
+            ("?scan_type=grid", GridScanGenerationTask, CoupledScanGenerationTask),
+            ("?scan_type=coupled", CoupledScanGenerationTask, GridScanGenerationTask),
+        ],
+    )
+    def test_generation_runs_the_task_of_the_scan_type(
+        self, client, monkeypatch, payload, query, used, unused
+    ):
+        def _not_this_one(*_args, **_kwargs):
+            msg = f"{unused.__name__} should not run"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(used, "execute", _register_entities)
+        monkeypatch.setattr(unused, "execute", _not_this_one)
+        monkeypatch.setattr(scan_config, "run_tasks_for_generated_scan", lambda *_a, **_k: None)
+
+        response = client.post(GENERATE_ENDPOINT + query, json=payload)
+
+        assert response.status_code == 200, response.text
+        assert response.json() == "campaign"
+
+    @pytest.mark.usefixtures("_stub_db_client")
+    @pytest.mark.parametrize(("scan_type", "expected"), [("grid", 9), ("coupled", 3)])
+    def test_generation_makes_one_config_per_coordinate(
+        self, client, monkeypatch, sweep_payload, scan_type, expected
+    ):
+        generated = []
+        monkeypatch.setattr(
+            scan_config,
+            "run_tasks_for_generated_scan",
+            lambda scan, **_kwargs: generated.append(scan),
+        )
+        response = client.post(f"{GENERATE_ENDPOINT}?scan_type={scan_type}", json=sweep_payload)
+
+        assert response.status_code == 200, response.text
+        [scan] = generated
+        assert len(scan.single_configs) == expected

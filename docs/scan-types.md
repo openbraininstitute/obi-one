@@ -16,13 +16,13 @@ In a coupled scan every scanned parameter must hold the same number of values. A
 
 ## API
 
-Every `/generated/*-generate-grid` endpoint and `POST /declared/scan_config/grid-scan-coordinate-count` take a `scan_type` query parameter, `grid` or `coupled`, `grid` when it is left out. The paths keep their `-grid` suffix for existing clients.
+Every `/generated/*-generate-grid*` endpoint and `POST /declared/scan_config/grid-scan-coordinate-count` take a `scan_type` query parameter, `grid` or `coupled`, `grid` when it is left out. The paths keep their `-grid` suffix for existing clients.
 
 - The count endpoint returns the number of coordinates of that scan type: the product of the numbers of values for `grid`, their common number for `coupled`. It refuses more than 100 coordinates with a 422, for either scan type.
 - A coupled scan whose scanned parameters hold different numbers of values is refused with a 422 that names each scanned parameter with its number of values, for example `stimuli.stim.amplitude (3), stimuli.stim.duration (2)`. Generation checks this before it writes or registers anything.
 - An older service that does not know `scan_type` ignores it and generates a grid. A client can catch this by checking the coordinate count, which an older service also computes as a grid.
 
-`POST /declared/validate_config` still validates every config as a grid scan.
+`POST /config-validation/validate` still validates every config as a grid scan.
 
 ## Where the scan type is recorded
 

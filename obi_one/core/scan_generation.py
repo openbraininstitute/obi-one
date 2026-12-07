@@ -244,8 +244,6 @@ class ScanGenerationTask(Task, abc.ABC):
         self,
         db_client: entitysdk.client.Client | None = None,
     ) -> None:
-        Path.mkdir(self.output_root, parents=True, exist_ok=True)
-
         # Resolve unset references before anything is written. The single configs are derived
         # from this one, so filling here is what puts the defaults into the serialized scan,
         # every coordinate config, and the entities registered from them - do it in the task
@@ -254,8 +252,10 @@ class ScanGenerationTask(Task, abc.ABC):
         # user rather than looking like blocks they added.
         self.form.fill_none_references()
 
-        # Refuse a scan whose coordinates cannot be built before registering anything
+        # Refuse a scan whose coordinates cannot be built before anything is written
         self.coordinate_count()
+
+        Path.mkdir(self.output_root, parents=True, exist_ok=True)
 
         # Serialize the scan
         self.serialize(self.output_root / SCAN_CONFIG_FILENAME)

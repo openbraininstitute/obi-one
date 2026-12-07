@@ -168,9 +168,10 @@ class TestCoupledScanCoordinateParameters:
             file_format=["gz", "bz2"],
             file_name=["out1", "out2", "out3"],
         )
+        output_root = tmp_path / "scan"
         with pytest.raises(ConfigValidationError):
-            make_coupled_scan(config, output_root=tmp_path).execute()
-        assert list(tmp_path.iterdir()) == []
+            make_coupled_scan(config, output_root=output_root).execute()
+        assert not output_root.exists()
 
     def test_values_paired_by_position(self):
         config = make_config(
