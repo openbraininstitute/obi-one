@@ -58,7 +58,7 @@ The core uses a **block-based compositional pattern**:
 - **`ScanConfig`** (`scan_config.py`) - Abstract configuration composed of Blocks. Defines a modeling use case (e.g., `CircuitSimulationScanConfig`). Has class variables `name` and `description`. The SingleConfig it expands into comes from its `TaskSpec` in `config_task_map.TASK_SPECS`, via the `single_config_class` property.
 - **`SingleConfigMixin`** (`single.py`) - Enforces that all parameters are single values (no lists). Used for execution-ready configs after scan expansion.
 - **`Task`** (`task.py`) - Abstract execution unit with an `execute()` method.
-- **`ScanGenerationTask`** (`scan_generation.py`) - Expands a ScanConfig into SingleConfigs via Cartesian product of multi-value parameters, then runs each.
+- **`ScanGenerationTask`** (`scan_generation.py`) - Expands a ScanConfig into SingleConfigs from its multi-value parameters, then runs each: `GridScanGenerationTask` takes their Cartesian product, `CoupledScanGenerationTask` pairs their values by position (see `docs/scan-types.md`).
 
 **Data flow:** `ScanConfig` (with list params) -> `ScanGenerationTask` -> multiple `SingleConfig` instances -> `Task.execute()` per config.
 

@@ -2,6 +2,7 @@ import abc
 import copy
 import json
 import logging
+import math
 from collections import OrderedDict
 from importlib.metadata import version
 from itertools import product
@@ -14,12 +15,13 @@ from pydantic import PrivateAttr, SerializeAsAny, ValidationError, field_validat
 
 from obi_one.core.block import Block
 from obi_one.core.deserializable_types import load_class
-from obi_one.core.exception import OBIONEError
+from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.param import MultiValueScanParam, SingleValueScanParam
 from obi_one.core.scan_config import ScanConfig
 from obi_one.core.serialization_constants import COORDINATE_CONFIG_FILENAME, SCAN_CONFIG_FILENAME
 from obi_one.core.single import SingleConfigMixin, SingleCoordinateScanParams
 from obi_one.core.task import Task
+from obi_one.types import ScanType
 
 L = logging.getLogger(__name__)
 
@@ -125,6 +127,11 @@ class ScanGenerationTask(Task, abc.ABC):
     def coordinate_parameters(self) -> list[SingleCoordinateScanParams]:
         """Must be implemented by a subclass of Scan."""
         msg = "coordinate_parameters() must be implemented by a subclass of Scan."
+        raise NotImplementedError(msg)
+
+    def coordinate_count(self) -> int:
+        """The number of coordinates the scan generates, counted without generating them."""
+        msg = "coordinate_count() must be implemented by a subclass of Scan."
         raise NotImplementedError(msg)
 
     def set_nested_single_coordinate_scan_param_value(
@@ -317,6 +324,12 @@ class ScanGenerationTask(Task, abc.ABC):
 class GridScanGenerationTask(ScanGenerationTask):
     """Description."""
 
+    def coordinate_count(self) -> int:
+        """The product of the number of values of every parameter that holds several."""
+        return math.prod(
+            len(multi_value.values) for multi_value in self.multiple_value_parameters()
+        )
+
     def coordinate_parameters(self, *, display: bool = False) -> list[SingleCoordinateScanParams]:
         """Description."""
         single_values_by_multi_value = []
@@ -356,25 +369,38 @@ class GridScanGenerationTask(ScanGenerationTask):
         return self._coordinate_parameters
 
 
+def coupled_length(multi_value_parameters: list[MultiValueScanParam]) -> int:
+    """The number of values every parameter of a coupled scan holds; 1 when none holds several.
+
+    Raises:
+        ConfigValidationError: when the parameters hold different numbers of values, naming each
+            parameter with its number of values.
+    """
+    lengths = {
+        multi_value.location_str: len(multi_value.values) for multi_value in multi_value_parameters
+    }
+    if len(set(lengths.values())) > 1:
+        listed = ", ".join(f"{location} ({length})" for location, length in lengths.items())
+        msg = (
+            "A coupled scan pairs values by position, so every scanned parameter needs the same "
+            f"number of values, but they have different lengths: {listed}."
+        )
+        raise ConfigValidationError(msg)
+    return next(iter(lengths.values()), 1)
+
+
 class CoupledScanGenerationTask(ScanGenerationTask):
     """Description."""
 
+    def coordinate_count(self) -> int:
+        """The number of values the parameters that hold several have in common."""
+        return coupled_length(self.multiple_value_parameters())
+
     def coordinate_parameters(self, *, display: bool = False) -> list[SingleCoordinateScanParams]:
         """Description."""
-        previous_len = -1
-
         multi_value_parameters = self.multiple_value_parameters()
         if len(multi_value_parameters):
-            for multi_value in multi_value_parameters:
-                current_len = len(multi_value.values)
-                if previous_len not in {-1, current_len}:
-                    msg = f"Multi value parameters have different lengths: {previous_len} and \
-                            {current_len}"
-                    raise ValueError(msg)
-
-                previous_len = current_len
-
-            n_coords = current_len
+            n_coords = coupled_length(multi_value_parameters)
 
             self._coordinate_parameters = []
             for coord_i in range(n_coords):
@@ -401,3 +427,9 @@ class CoupledScanGenerationTask(ScanGenerationTask):
             self.display_coordinate_parameters()
 
         return self._coordinate_parameters
+
+
+SCAN_GENERATION_TASKS: dict[ScanType, type[ScanGenerationTask]] = {
+    ScanType.grid: GridScanGenerationTask,
+    ScanType.coupled: CoupledScanGenerationTask,
+}

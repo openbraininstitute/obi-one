@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from bluepysnap import Simulation
 
+from obi_one.core.exception import ConfigValidationError
 from obi_one.core.info import Info
 from obi_one.core.run_tasks import run_tasks_for_generated_scan
 from obi_one.core.scan_generation import (
@@ -609,7 +610,7 @@ def test_simulation_campaign_generation(tmp_path):
         output_root=tmp_path / "coupled_scan_err",
         coordinate_directory_option="ZERO_INDEX",
     )
-    with pytest.raises(ValueError, match="Multi value parameters have different lengths:"):
+    with pytest.raises(ConfigValidationError, match="different lengths"):
         coupled_scan2.execute()
 
 
