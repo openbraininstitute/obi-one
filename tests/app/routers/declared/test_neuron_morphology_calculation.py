@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, create_autospec
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
 from entitysdk.exception import EntitySDKError
-from entitysdk.models import CellMorphology
+from entitysdk.models import BrainLocation, CellMorphology
 from entitysdk.models.cell_morphology_protocol import PlaceholderCellMorphologyProtocol
 from entitysdk.types import EntityLifecycleStatus
 from fastapi import HTTPException
@@ -20,6 +20,7 @@ from app.endpoints.morphology_metrics_calculation import (
     MorphologyMetadata,
     _get_h5_analysis_path,
     _prepare_entity_payload,
+    _to_brain_location,
     _validate_file_extension,
 )
 from app.services.morphology import (
@@ -124,7 +125,7 @@ def mock_io_for_test(monkeypatch):
 
     monkeypatch.setattr(
         "app.endpoints.morphology_metrics_calculation.register_morphology",
-        lambda _client, _payload: MagicMock(id=str(uuid.uuid4())),
+        lambda _client, **_kwargs: MagicMock(id=str(uuid.uuid4())),
     )
 
     monkeypatch.setattr(
@@ -163,7 +164,7 @@ def test_morphology_registration_success(client, monkeypatch, mock_entity_payloa
     mock_id = str(uuid.uuid4())
     monkeypatch.setattr(
         "app.endpoints.morphology_metrics_calculation.register_morphology",
-        lambda _client, _payload: MagicMock(id=mock_id),
+        lambda _client, **_kwargs: MagicMock(id=mock_id),
     )
     monkeypatch.setattr(
         "app.endpoints.morphology_metrics_calculation.run_morphology_analysis", lambda _: []
@@ -490,7 +491,7 @@ class TestStoreInvalidMorphology:
             spies["register"].call_args.kwargs["lifecycle_status"]
             == EntityLifecycleStatus.disqualified
         )
-        assert spies["register"].call_args.args[1]["name"] == "My morphology"
+        assert spies["register"].call_args.kwargs["name"] == "My morphology"
 
         # Original upload is kept, but nothing that needs a parseable file runs.
         spies["content"].assert_called_once()
@@ -667,12 +668,12 @@ class TestStoreInvalidMorphology:
             generation_type="placeholder",
         )
 
-        payload = _prepare_entity_payload(
-            MorphologyMetadata(name="My morphology", cell_morphology_protocol_id=str(uuid.uuid4())),
-            "bad.swc",
-        )
         morphology = register_morphology(
-            client, payload, lifecycle_status=EntityLifecycleStatus.disqualified
+            client,
+            name="My morphology",
+            description="",
+            cell_morphology_protocol_id=uuid.uuid4(),
+            lifecycle_status=EntityLifecycleStatus.disqualified,
         )
 
         assert morphology.lifecycle_status == EntityLifecycleStatus.disqualified
@@ -683,3 +684,18 @@ def test_disqualified_status_available_in_entitysdk():
     """Guard the contract this feature depends on across entitysdk upgrades."""
     assert EntityLifecycleStatus.disqualified.value == "disqualified"
     assert "lifecycle_status" in CellMorphology.model_fields
+
+
+@pytest.mark.parametrize(
+    ("position", "expected"),
+    [
+        ([1, 2.5, 3], BrainLocation(x=1.0, y=2.5, z=3.0)),
+        ([1.0, 2.0, 3.0, 4.0], BrainLocation(x=1.0, y=2.0, z=3.0)),
+        ([1.0, 2.0], None),
+        ([], None),
+        (None, None),
+        (["not", "a", "float"], None),
+    ],
+)
+def test_to_brain_location(position, expected):
+    assert _to_brain_location(position) == expected

@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 import entitysdk.client
 import pytest
 from entitysdk.exception import EntitySDKError
-from entitysdk.models import CellMorphology
+from entitysdk.models import BrainLocation, CellMorphology
 from entitysdk.types import EntityLifecycleStatus
 
 from app.dependencies.entitysdk import get_client
@@ -36,16 +36,16 @@ class SdkSpy:
 
     def __init__(self):
         self.entity_id = uuid.uuid4()
-        self.registered: list[tuple[dict, EntityLifecycleStatus]] = []
+        self.registered: list[tuple[dict, EntityLifecycleStatus]] = []  # (fields, lifecycle status)
         self.content_uploads: list[tuple[str, bytes]] = []
         self.file_uploads: list[tuple[str, int]] = []
         self.morphometrics: list[list] = []
         self.db_client = MagicMock(entitysdk.client.Client)
 
     def register_morphology(
-        self, _client, payload, *, lifecycle_status=EntityLifecycleStatus.active
+        self, _client, *, lifecycle_status=EntityLifecycleStatus.active, **fields
     ):
-        self.registered.append((payload, lifecycle_status))
+        self.registered.append((fields, lifecycle_status))
         return MagicMock(id=self.entity_id)
 
     def upload_morphology_content(self, _client, _entity_id, file_name, content):
@@ -152,8 +152,16 @@ def test_metadata_is_forwarded_to_the_entity(client, sdk):
 
     post(client, "cell.swc", read_morphology(".swc"), metadata)
 
-    payload = sdk.registered[0][0]
-    assert {key: payload[key] for key in metadata} == metadata
+    fields = sdk.registered[0][0]
+    expected = metadata | {"brain_location": BrainLocation(x=1.0, y=2.0, z=3.0)}
+    assert {key: fields[key] for key in metadata} == expected
+
+
+@pytest.mark.parametrize("brain_location", [[], [1.0, 2.0]])
+def test_incomplete_brain_location_is_ignored(client, sdk, brain_location):
+    post(client, "cell.swc", read_morphology(".swc"), {"brain_location": brain_location})
+
+    assert sdk.registered[0][0]["brain_location"] is None
 
 
 @pytest.mark.parametrize(
