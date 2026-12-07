@@ -148,6 +148,14 @@ class MorphologyEntityPayload(BaseModel):
     repair_pipeline_state: RepairPipelineType | None = None
     published_in: str | None = None
 
+    @classmethod
+    def from_metadata(cls, metadata: MorphologyMetadata, original_filename: str) -> Self:
+        """Build the payload, naming the morphology after the file unless a name was given."""
+        fields = metadata.model_dump(exclude_none=True, include=set(cls.model_fields))
+        if fields.get("name") in {None, "test"}:
+            fields["name"] = f"Morphology: {pathlib.Path(original_filename).stem}"
+        return cls(**fields)
+
 
 async def _parse_file_and_metadata(
     file: UploadFile, metadata_str: str
@@ -223,17 +231,6 @@ def _register_morphology(
         published_in=payload.published_in,
         lifecycle_status=lifecycle_status,
     )
-
-
-def _prepare_entity_payload(
-    metadata_obj: MorphologyMetadata, original_filename: str
-) -> MorphologyEntityPayload:
-    fields = metadata_obj.model_dump(
-        exclude_none=True, include=set(MorphologyEntityPayload.model_fields)
-    )
-    if fields.get("name", "test") == "test":
-        fields["name"] = f"Morphology: {pathlib.Path(original_filename).stem}"
-    return MorphologyEntityPayload(**fields)
 
 
 def _upload_converted_morphology_assets(
@@ -404,7 +401,7 @@ async def morphology_metrics_calculation(
         metadata_obj,
     ) = await _parse_file_and_metadata(file, metadata)
 
-    entity_payload = _prepare_entity_payload(metadata_obj, morphology_name)
+    entity_payload = MorphologyEntityPayload.from_metadata(metadata_obj, morphology_name)
     single_point_soma_by_ext = (
         metadata_obj.model_dump().get("single_point_soma_by_ext")
         or DEFAULT_SINGLE_POINT_SOMA_BY_EXT
