@@ -1,9 +1,8 @@
-"""Defer imports until first use.
+"""Import modules and classes only when they are first used.
 
-Declaring a class by reference instead of importing it lets registries be plain data:
-the module holding the class is imported only when the class itself is needed.
-``import_optional`` does the same for modules of optional dependencies, so code using them
-imports without the extra and fails only when the feature is used.
+Registries refer to classes as ``(module, class name)`` pairs, so a class's module is imported
+only when the class is needed. ``import_optional`` does the same for optional dependencies:
+code that uses them still imports without the extra, and fails only when the feature runs.
 """
 
 from functools import cache
@@ -35,10 +34,10 @@ def import_class(class_ref: ClassRef) -> type:
 
 
 def import_optional(module: str, *, extra: str) -> ModuleType:
-    """Import ``module`` from an optional dependency of the obi-one ``extra``.
+    """Import ``module``, which is provided by the obi-one ``extra``.
 
     Raises:
-        ImportError: If the module is missing, naming the extra that provides it.
+        ImportError: If the module is not installed. The message names the extra to install.
     """
     try:
         return import_module(module)

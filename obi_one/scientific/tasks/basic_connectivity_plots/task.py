@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from conntility import ConnectivityMatrix
 
 
-# Helpers need the connectivity extra; suppress so this module still imports without it.
+# These helpers need the connectivity extra. Ignore a failed import so this module still loads.
 with contextlib.suppress(ImportError):  # Connectivity helpers (optional)
     from obi_one.scientific.library.basic_connectivity_plots_helpers import (
         CANONICAL_EXC,

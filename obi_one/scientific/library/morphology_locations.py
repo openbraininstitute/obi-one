@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 def load_optimized_morphology_path_distance_calculator(
     morphology: morphio.Morphology,
 ) -> "OptimizedMorphologyPathDistanceCalculator":
-    """Build a conntility path-distance calculator for ``morphology``."""
+    """Return a conntility path-distance calculator for the given morphology."""
     subcellular = import_optional("conntility.subcellular", extra="connectivity")
     return subcellular.OptimizedMorphologyPathDistanceCalculator(morphology)
 

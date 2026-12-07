@@ -1,4 +1,4 @@
-"""Entry points needing connectivity packages raise ImportError naming the extra."""
+"""Functions that need connectivity packages raise an ImportError naming the extra to install."""
 
 import sys
 
@@ -25,7 +25,7 @@ HINT = r"requires 'conntility'.*pip install 'obi-one\[connectivity\]'"
 
 @pytest.fixture
 def without_connectivity(monkeypatch):
-    # A None entry in sys.modules makes `import` raise ImportError.
+    # Setting a sys.modules entry to None makes importing that module raise ImportError.
     for name in CONNECTIVITY_MODULES:
         monkeypatch.setitem(sys.modules, name, None)
 

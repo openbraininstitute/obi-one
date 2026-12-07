@@ -1,9 +1,8 @@
-"""Each launched task must import under the optional packages its deps file provides.
+"""Check that each launched task imports with only the optional packages its deps file provides.
 
-Parses ``app/mappings.py`` for ``TaskType → launch *.in``, reads the ``obi-one[extras]``
-line (and any extra requirement names), then imports that task's ClassRefs with every
-*other* optional top-level package blocked. Runtime of missing optionals can still fail;
-import must not.
+The test reads ``app/mappings.py`` to find each task's launch ``*.in`` file and the extras and
+packages it lists. It then imports the task's classes with every other optional package blocked.
+A task may still need a missing package when it runs, but importing it must work.
 """
 
 import ast
@@ -21,7 +20,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 _MAPPINGS_PATH = _REPO_ROOT / "app" / "mappings.py"
 _LAUNCH_SCRIPTS = _REPO_ROOT / "launch_scripts"
 
-# Importable top-level names provided by each obi-one optional extra (not transitive commons).
+# Top-level import names that each obi-one extra provides (excluding common transitive deps).
 _EXTRA_IMPORT_NAMES: dict[str, frozenset[str]] = {
     "bluecellulab": frozenset({"bluecellulab"}),
     "bluerecording": frozenset({"bluerecording", "neurodamus"}),
@@ -38,15 +37,15 @@ _EXTRA_IMPORT_NAMES: dict[str, frozenset[str]] = {
 
 _ALL_OPTIONAL_IMPORT_NAMES: frozenset[str] = frozenset().union(*_EXTRA_IMPORT_NAMES.values())
 
-# Import names of optional packages listed directly in a ``*.in`` file, where they differ from the
-# normalized distribution name.
+# Import names of packages listed directly in a ``*.in`` file, when they differ from the
+# package name.
 _DIST_IMPORT_NAMES: dict[str, str] = {
     "connectome_utilities": "conntility",
     "connectome_analysis": "connalysis",
 }
 
-# Optional packages a task needs when it runs (not just to import), e.g. path-distance helpers
-# behind morphology-location sampling. The import test cannot see these.
+# Optional packages a task needs when it runs, not only when it is imported. For example,
+# sampling morphology locations needs conntility. The import test does not catch these.
 _RUNTIME_OPTIONAL_IMPORTS: dict[TaskType, frozenset[str]] = {
     TaskType.circuit_single_build: frozenset({"conntility"}),
     TaskType.em_synapse_mapping: frozenset({"conntility"}),
@@ -64,7 +63,7 @@ def _norm_pkg(name: str) -> str:
 
 
 def _parse_in_allowed_imports(in_path: Path) -> frozenset[str]:
-    """Return optional import names allowed by a launch ``*.in`` file."""
+    """Return the optional packages, by import name, that a launch ``*.in`` file provides."""
     allowed: set[str] = set()
     for raw in in_path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
@@ -109,7 +108,7 @@ def _keyword_str(call: ast.Call, name: str) -> str | None:
 
 
 def _deps_basename_from_code_value(node: ast.AST) -> str | None:
-    """Resolve ``code=`` value to a launch deps ``*.txt`` basename."""
+    """Return the name of the launch deps ``*.txt`` file that a ``code=`` value uses."""
     if not isinstance(node, ast.Call):
         return None
     fn = node.func.id if isinstance(node.func, ast.Name) else _attr_name(node.func)
@@ -126,7 +125,7 @@ def _deps_basename_from_code_value(node: ast.AST) -> str | None:
 
 
 def launch_deps_by_task_type() -> dict[TaskType, Path]:
-    """Map launchable TaskTypes to their ``*.in`` file under ``launch_scripts/``."""
+    """Return the ``*.in`` file under ``launch_scripts/`` for each launchable TaskType."""
     tree = ast.parse(_MAPPINGS_PATH.read_text(encoding="utf-8"))
     txt_by_task: dict[str, str] = {}
     for node in ast.walk(tree):
@@ -167,7 +166,7 @@ _LAUNCH_DEPS_BY_TASK = launch_deps_by_task_type()
     sorted(_LAUNCH_DEPS_BY_TASK.items(), key=lambda item: item[0].name),
 )
 def test_task_imports_with_only_its_launch_optional_packages(task_type: TaskType, in_path: Path):
-    """Import task/config ClassRefs with optional packages outside this task's deps blocked."""
+    """Import the task's classes with every optional package outside its deps blocked."""
     spec = TASK_SPECS.get(task_type)
     if spec is None or spec.task_ref is None:
         pytest.skip(f"{task_type.name} has no TASK_SPECS task_ref")
@@ -211,7 +210,7 @@ assert not loaded, loaded
 
 
 def test_launch_deps_mapping_covers_obi_one_code_tasks():
-    """Spot-check mappings → .in wiring and allowed optional packages."""
+    """Check the deps files of a few tasks and the optional packages they provide."""
     assert TaskType.circuit_extraction in _LAUNCH_DEPS_BY_TASK
     assert TaskType.circuit_single_build in _LAUNCH_DEPS_BY_TASK
     assert TaskType.em_synapse_mapping in _LAUNCH_DEPS_BY_TASK
@@ -226,6 +225,6 @@ def test_launch_deps_mapping_covers_obi_one_code_tasks():
     sorted(_RUNTIME_OPTIONAL_IMPORTS.items(), key=lambda item: item[0].name),
 )
 def test_launch_deps_provide_runtime_optional_packages(task_type: TaskType, required: frozenset):
-    """Tasks that need optional packages at run time get them from their launch deps."""
+    """Check that tasks needing optional packages at run time get them from their launch deps."""
     allowed = _parse_in_allowed_imports(_LAUNCH_DEPS_BY_TASK[task_type])
     assert required <= allowed, sorted(required - allowed)

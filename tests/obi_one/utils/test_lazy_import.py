@@ -41,7 +41,7 @@ def test_import_optional_returns_the_module():
 
 
 def test_import_optional_missing_names_package_and_extra(monkeypatch):
-    # A None entry in sys.modules makes `import` raise ImportError.
+    # Setting a sys.modules entry to None makes importing that module raise ImportError.
     monkeypatch.setitem(sys.modules, "somepkg", None)
     with pytest.raises(ImportError, match=r"'somepkg'.*'obi-one\[someextra\]'") as exc_info:
         import_optional("somepkg.sub", extra="someextra")
