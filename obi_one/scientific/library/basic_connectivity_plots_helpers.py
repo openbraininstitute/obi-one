@@ -662,12 +662,17 @@ def plot_connection_probability_stats(
     if full is None:
         msg = "The overall connection probabilities are needed."
         raise ValueError(msg)
-    # Panels and the spacers between them: overall, (spacer, within,) spacer, legend.
-    width_ratios = [1, 0.2, 0.6] if within is None else [1, 0.2, 1, 0.2, 0.6]
+    # Panels and the spacers between them: overall, spacer, within, spacer, legend. Without
+    # the within panel, it and its spacer go, and the figure narrows by their share of it.
+    width_ratios = [1, 0.2, 1, 0.2, 0.6]
+    width = full_width
+    if within is None:
+        width_ratios = [1, 0.2, 0.6]
+        width = full_width * sum(width_ratios) / 3
     fig, axs = plt.subplots(
         1,
         len(width_ratios),
-        figsize=(full_width * sum(width_ratios) / 3, full_width // 3),
+        figsize=(width, full_width // 3),
         gridspec_kw={"width_ratios": width_ratios},
     )
     axs[0].set_title("Connection probabilities overall", y=1.1, fontsize=14)

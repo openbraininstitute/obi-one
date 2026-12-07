@@ -653,11 +653,32 @@ def run_connectivity_matrix_extraction(
         msg = "No edge population specified and circuit has no default edge population."
         raise OBIONEError(msg)
 
-    # The task picks the node attributes the circuit has (see its `node_properties`).
+    # Only request node properties that exist in the circuit's point or biophysical
+    # node populations (excluding virtual ones), since not all circuits (e.g.
+    # point-neuron circuits) provide every attribute.
+    sonata_circuit = circuit.sonata_circuit
+    available_node_properties = {
+        prop
+        for pop in Circuit.get_node_population_names(
+            sonata_circuit, incl_virtual=False, incl_point=True
+        )
+        for prop in sonata_circuit.nodes[pop].property_names
+    }
+    node_attributes = tuple(
+        prop
+        for prop in ("synapse_class", "layer", "mtype", "etype", "x", "y", "z")
+        if prop in available_node_properties
+    )
+    # A matrix without node attributes has no table of its neurons, which readers require.
+    # Point populations may have none of the above (e.g. NEST exports), but every non-virtual
+    # population has a model_template.
+    if not node_attributes:
+        node_attributes = ("model_template",)
+
     matrix_init = ConnectivityMatrixExtractionScanConfig.Initialize(
         circuit=circuit,
         edge_population=edge_population,
-        node_attributes=None,
+        node_attributes=node_attributes,
         with_matrix_config=True,
     )
     matrix_extraction_config = ConnectivityMatrixExtractionScanConfig(initialize=matrix_init)
