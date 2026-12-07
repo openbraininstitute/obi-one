@@ -1,9 +1,11 @@
+from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import morph_tool.exceptions
 import morphio
 import pytest
+from fastapi import HTTPException
 from neurom.exceptions import NeuroMError
 
 from app.services.morphology import (
@@ -13,6 +15,7 @@ from app.services.morphology import (
     _check_warnings,
     convert_morphology,
     load_morphio_morphology,
+    run_morphology_analysis,
     run_quality_checks,
     validate_soma_diameter,
 )
@@ -375,3 +378,92 @@ class TestConvertMorphology:
 
         _, kwargs = mock_convert.call_args
         assert kwargs["single_point_soma"] is True
+
+
+def test_run_morphology_analysis_success(monkeypatch):
+    fake_neuron = MagicMock()
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.nm.load_morphology",
+        MagicMock(return_value=fake_neuron),
+    )
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.build_results_dict",
+        MagicMock(return_value={}),
+    )
+
+    fake_filled = {
+        "data": [
+            {"measurement_kinds": [{"pref_label": "metric", "measurement_items": [{"value": 1.0}]}]}
+        ]
+    }
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.fill_json",
+        MagicMock(return_value=fake_filled),
+    )
+
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_template",
+        lambda: {"data": [{"measurement_kinds": []}]},
+    )
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_analysis_dict",
+        dict,
+    )
+
+    result = run_morphology_analysis("some/path.h5")
+    assert len(result) == 1
+
+
+def test_run_morphology_analysis_filters_none_values(monkeypatch):
+    fake_neuron = MagicMock()
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.nm.load_morphology",
+        MagicMock(return_value=fake_neuron),
+    )
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.build_results_dict",
+        MagicMock(return_value={}),
+    )
+
+    fake_filled = {
+        "data": [
+            {
+                "measurement_kinds": [
+                    {"pref_label": "null_metric", "measurement_items": [{"value": None}]},
+                    {"pref_label": "valid_metric", "measurement_items": [{"value": 5.0}]},
+                ]
+            }
+        ]
+    }
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.fill_json",
+        MagicMock(return_value=fake_filled),
+    )
+
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_template",
+        lambda: {"data": [{"measurement_kinds": []}]},
+    )
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_analysis_dict",
+        dict,
+    )
+
+    result = run_morphology_analysis("some/path.h5")
+    assert len(result) == 1
+    assert result[0]["pref_label"] == "valid_metric"
+
+
+def test_run_morphology_analysis_exception(monkeypatch):
+    monkeypatch.setattr(
+        "neurom.load_morphology",
+        MagicMock(side_effect=RuntimeError("neurom crash")),
+    )
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_analysis_dict",
+        dict,
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        run_morphology_analysis("bad/path.h5")
+    assert exc_info.value.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert exc_info.value.detail["code"] == "MORPHOLOGY_ANALYSIS_ERROR"

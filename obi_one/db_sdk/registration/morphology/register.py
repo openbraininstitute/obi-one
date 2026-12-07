@@ -2,19 +2,37 @@
 
 import logging
 import pathlib
+from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from entitysdk import Client
-from entitysdk.models import CellMorphology, MeasurementAnnotation
+from entitysdk.exception import EntitySDKError
+from entitysdk.models import (
+    BrainLocation,
+    BrainRegion,
+    CellMorphology,
+    CellMorphologyProtocol,
+    License,
+    MeasurementAnnotation,
+    Subject,
+)
 from entitysdk.models.asset import Asset
+from entitysdk.models.core import Identifiable
 from entitysdk.models.measurement_annotation import MeasurementKind
-from entitysdk.types import AssetLabel, ContentType, MeasurableEntity
+from entitysdk.types import AssetLabel, ContentType, EntityLifecycleStatus, MeasurableEntity
 
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 
+if TYPE_CHECKING:
+    from entitysdk.models.cell_morphology_protocol import CellMorphologyProtocolUnion
+
 L = logging.getLogger(__name__)
+
+BRAIN_LOCATION_MIN_DIMENSIONS = 3
+
+T = TypeVar("T", bound=Identifiable)
 
 EXTENSION_CONTENT_TYPE_MAP: dict[str, ContentType] = {
     ".asc": ContentType.application_asc,
@@ -85,6 +103,68 @@ def register_morphometrics(
         ],
     )
     return client.register_entity(entity=measurement_annotation)
+
+
+def register_morphology(
+    client: Client,
+    new_item: dict[str, Any],
+    *,
+    lifecycle_status: EntityLifecycleStatus = EntityLifecycleStatus.active,
+) -> Any:
+    def _get_entity(key_suffix: str, entity_class: type[T]) -> T | None:
+        entity_id_key = f"{key_suffix}_id"
+        entity_id = new_item.get(entity_id_key)
+        if entity_id is None:
+            return None
+
+        try:
+            return client.search_entity(entity_type=entity_class, query={"id": entity_id}).one()
+        except EntitySDKError:
+            return None
+
+    brain_location_data = new_item.get("brain_location", [])
+    brain_location: BrainLocation | None = None
+    if (
+        isinstance(brain_location_data, list)
+        and len(brain_location_data) >= BRAIN_LOCATION_MIN_DIMENSIONS
+    ):
+        with suppress(TypeError, ValueError):
+            brain_location = BrainLocation(
+                x=float(brain_location_data[0]),
+                y=float(brain_location_data[1]),
+                z=float(brain_location_data[2]),
+            )
+
+    subject = _get_entity("subject", Subject)
+    brain_region = _get_entity("brain_region", BrainRegion)
+    morphology_protocol = _get_entity("cell_morphology_protocol", CellMorphologyProtocol)
+
+    repair_pipeline_state = new_item.get("repair_pipeline_state")
+
+    license = _get_entity("license", License)
+    # entitycore requires both to be non-null strings.
+    name = new_item.get("name")
+    description = new_item.get("description")
+    if name is None or description is None:
+        msg = "Morphology name and description are required and must not be None"
+        raise ValueError(msg)
+    authorized_public: bool = new_item.get("authorized_public", False)
+    morphology = CellMorphology(
+        cell_morphology_protocol=cast("CellMorphologyProtocolUnion", morphology_protocol),
+        repair_pipeline_state=repair_pipeline_state,
+        name=name,
+        description=description,
+        subject=subject,
+        license=license,
+        brain_region=brain_region,
+        location=brain_location,
+        legacy_id=None,
+        authorized_public=authorized_public,
+        published_in=new_item.get("published_in"),
+        lifecycle_status=lifecycle_status,
+    )
+    registered = client.register_entity(entity=morphology)
+    return registered
 
 
 def register_morphology_with_assets_and_metrics(
