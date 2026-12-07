@@ -85,9 +85,12 @@ def sdk(client, monkeypatch):
     return spy
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]
 def temp_root(tmp_path, monkeypatch):
-    """Make every temp file or directory of the request land in an observable directory."""
+    """Make every temp file or directory of the request land in an observable directory.
+
+    Also isolates parallel test workers, which would otherwise share the converted files in /tmp.
+    """
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     return tmp_path
 

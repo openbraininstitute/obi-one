@@ -1,11 +1,16 @@
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
+
+from pydantic import BeforeValidator
 
 from app.schemas.base import Schema
 from obi_one.scientific.library.morphology_metrics import MORPHOLOGY_METRICS
 
-MorphologyFormat = Literal["swc", "h5", "asc"]
+MorphologyFormat = Annotated[
+    Literal["swc", "h5", "asc"],
+    BeforeValidator(lambda value: value.strip().lower() if isinstance(value, str) else value),
+]
 
 MorphologyMetric = StrEnum("MorphologyMetric", {m: m for m in MORPHOLOGY_METRICS})
 
