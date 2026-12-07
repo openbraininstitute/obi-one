@@ -1,6 +1,6 @@
 import tempfile
 from http import HTTPStatus
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 import entitysdk.client
@@ -66,7 +66,7 @@ def calculate_morphology_metrics(
 
 def _run_analysis_with_temp_file(
     content: bytes,
-    suffix: Literal[".swc", ".h5", ".asc"],
+    suffix: str,
 ) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
         tmp.write(content)
@@ -91,31 +91,20 @@ def _select_morphology_asset(
 def compute_measurement_kinds(
     cell_morphology_id: UUID,
     db_client: entitysdk.client.Client,
-    morphology_format: str = "h5",
+    morphology_format: MorphologyFormat = "h5",
 ) -> list[dict[str, Any]]:
     morphology = db_client.get_entity(
         entity_id=cell_morphology_id,
         entity_type=CellMorphology,
     )
 
-    normalized_format = morphology_format.strip().lower()
-
-    if normalized_format not in MORPHOLOGY_FORMAT_TO_CONTENT_TYPE:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail=(
-                f"Unsupported morphology format: {normalized_format} "
-                f"(expected one of: {', '.join(MORPHOLOGY_FORMAT_TO_CONTENT_TYPE)})"
-            ),
-        )
-
-    expected_content_type = MORPHOLOGY_FORMAT_TO_CONTENT_TYPE[normalized_format]
+    expected_content_type = MORPHOLOGY_FORMAT_TO_CONTENT_TYPE[morphology_format]
     asset = _select_morphology_asset(morphology, expected_content_type)
     if not asset:
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
             detail=(
-                f"No {normalized_format.upper()} asset on morphology "
+                f"No {morphology_format.upper()} asset on morphology "
                 f"(expected content type: {expected_content_type})"
             ),
         )
@@ -131,22 +120,7 @@ def compute_measurement_kinds(
         entity_type=CellMorphology,
         asset_id=asset.id,
     )
-
-    match normalized_format:
-        case "swc":
-            return _run_analysis_with_temp_file(content, ".swc")
-        case "h5":
-            return _run_analysis_with_temp_file(content, ".h5")
-        case "asc":
-            return _run_analysis_with_temp_file(content, ".asc")
-
-    raise HTTPException(
-        status_code=HTTPStatus.BAD_REQUEST,
-        detail=(
-            f"Unsupported morphology format: {normalized_format} "
-            f"(expected one of: {', '.join(MORPHOLOGY_FORMAT_TO_CONTENT_TYPE)})"
-        ),
-    )
+    return _run_analysis_with_temp_file(content, f".{morphology_format}")
 
 
 def preview_measurement_kinds(
