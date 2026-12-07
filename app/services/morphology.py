@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Iterable
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Final
 
@@ -8,9 +9,12 @@ import morph_tool.exceptions
 import morphio
 import neurom
 import neurom.check.morphology_checks as morph_checks
+from fastapi import HTTPException
 from neurom.check.runner import CheckRunner
 from neurom.exceptions import NeuroMError
 from pydantic import BaseModel
+
+from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 
 
 class MorphologyFileError(ValueError):
@@ -62,10 +66,10 @@ _quality_check_runner = CheckRunner(_QUALITY_CHECK_CONFIG)
 class MorphologyFiles(BaseModel):
     swc: Path | None = None
     hdf5: Path | None = None
-    asc: Path | None = None  # ADD THIS
+    asc: Path | None = None
 
     def paths(self) -> list[Path]:
-        return [p for p in (self.swc, self.hdf5, self.asc) if p is not None]  # add self.asc
+        return [p for p in (self.swc, self.hdf5, self.asc) if p is not None]
 
 
 def run_quality_checks(file_path: Path) -> dict[str, Any]:
@@ -205,3 +209,21 @@ def convert_morphology(
             output_paths["asc"] = output_file
 
     return MorphologyFiles(**output_paths)
+
+
+def run_morphology_analysis(morphology_path: str) -> list[dict[str, Any]]:
+    """Compute the morphometrics of a morphology file.
+
+    Raises:
+        HTTPException: 500 when the analysis fails.
+    """
+    try:
+        return compute_morphometrics(morphology_path)
+    except Exception as e:
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail={
+                "code": "MORPHOLOGY_ANALYSIS_ERROR",
+                "detail": f"Error during morphology analysis: {e!s}",
+            },
+        ) from e

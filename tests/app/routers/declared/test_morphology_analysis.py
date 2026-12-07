@@ -5,7 +5,7 @@ import json
 import pytest
 
 import obi_one.scientific.library.morphology_measurement_annotation as uf
-from app.endpoints.morphology_metrics_calculation import run_morphology_analysis
+from app.services.morphology import run_morphology_analysis
 
 from tests.utils import DATA_DIR
 

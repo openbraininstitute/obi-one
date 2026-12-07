@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, create_autospec
 import pytest
 from _pytest.monkeypatch import MonkeyPatch
 from entitysdk.exception import EntitySDKError
-from entitysdk.models import CellMorphology, CellMorphologyProtocol
+from entitysdk.models import CellMorphology
 from entitysdk.models.cell_morphology_protocol import PlaceholderCellMorphologyProtocol
 from entitysdk.types import EntityLifecycleStatus
 from fastapi import HTTPException
@@ -21,14 +21,13 @@ from app.endpoints.morphology_metrics_calculation import (
     _get_h5_analysis_path,
     _prepare_entity_payload,
     _validate_file_extension,
-    register_morphology,
-    run_morphology_analysis,
 )
 from app.services.morphology import (
     MorphologyFileError,
     MorphologyFiles,
     convert_morphology,
 )
+from obi_one.db_sdk.registration.morphology.register import register_morphology
 from obi_one.scientific.library.morphology_measurement_annotation import (
     get_morphology_analysis_dict,
     get_morphology_template,
@@ -349,233 +348,10 @@ def test_get_morphology_analysis_dict_extends_neurite_domains(monkeypatch):
     assert "axon" in result
 
 
-def test_register_morphology_logic_variants(monkeypatch):
-    monkeypatch.setattr(
-        "app.endpoints.morphology_metrics_calculation.CellMorphology",
-        MagicMock(return_value=MagicMock()),
-    )
-    mock_protocol = MagicMock(spec=PlaceholderCellMorphologyProtocol)
-    client = MagicMock()
-
-    def _search_side_effect(*_args, **_kwargs):
-        mock_result = MagicMock()
-        mock_result.one.return_value = mock_protocol
-        return mock_result
-
-    client.search_entity.side_effect = _search_side_effect
-
-    payload = {
-        "brain_location": [1.0],
-        "cell_morphology_protocol_id": str(uuid.uuid4()),
-        "name": "test",
-        "description": "",
-    }
-    result = register_morphology(client, payload)
-    assert result is not None
-
-
-def test_register_morphology_with_valid_brain_location(monkeypatch):
-    monkeypatch.setattr(
-        "app.endpoints.morphology_metrics_calculation.CellMorphology",
-        MagicMock(return_value=MagicMock()),
-    )
-    mock_protocol = MagicMock(spec=CellMorphologyProtocol)
-
-    def _search_side_effect(*_args, **_kwargs):
-        mock_result = MagicMock()
-        mock_result.one.return_value = mock_protocol
-        return mock_result
-
-    client = MagicMock()
-    client.search_entity.side_effect = _search_side_effect
-    payload = {
-        "brain_location": [1.0, 2.0, 3.0],
-        "cell_morphology_protocol_id": str(uuid.uuid4()),
-        "name": "test",
-        "description": "",
-        "authorized_public": False,
-    }
-    result = register_morphology(client, payload)
-    assert result is not None
-
-
-def test_register_morphology_request_exception_in_get_entity(monkeypatch):
-    monkeypatch.setattr(
-        "app.endpoints.morphology_metrics_calculation.CellMorphology",
-        MagicMock(return_value=MagicMock()),
-    )
-    mock_protocol = MagicMock(spec=CellMorphologyProtocol)
-
-    def _search_side_effect(*_args, **_kwargs):
-        mock_result = MagicMock()
-        mock_result.one.return_value = mock_protocol
-        return mock_result
-
-    client = MagicMock()
-    client.search_entity.side_effect = _search_side_effect
-    payload = {
-        "subject_id": "some-id",
-        "cell_morphology_protocol_id": str(uuid.uuid4()),
-        "name": "test",
-        "description": "",
-        "authorized_public": False,
-    }
-    result = register_morphology(client, payload)
-    assert result is not None
-
-
-def test_run_morphology_analysis_success(monkeypatch):
-    fake_neuron = MagicMock()
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.nm.load_morphology",
-        MagicMock(return_value=fake_neuron),
-    )
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.build_results_dict",
-        MagicMock(return_value={}),
-    )
-
-    fake_filled = {
-        "data": [
-            {"measurement_kinds": [{"pref_label": "metric", "measurement_items": [{"value": 1.0}]}]}
-        ]
-    }
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.fill_json",
-        MagicMock(return_value=fake_filled),
-    )
-
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_template",
-        lambda: {"data": [{"measurement_kinds": []}]},
-    )
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_analysis_dict",
-        dict,
-    )
-
-    result = run_morphology_analysis("some/path.h5")
-    assert len(result) == 1
-
-
-def test_run_morphology_analysis_filters_none_values(monkeypatch):
-    fake_neuron = MagicMock()
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.nm.load_morphology",
-        MagicMock(return_value=fake_neuron),
-    )
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.build_results_dict",
-        MagicMock(return_value={}),
-    )
-
-    fake_filled = {
-        "data": [
-            {
-                "measurement_kinds": [
-                    {"pref_label": "null_metric", "measurement_items": [{"value": None}]},
-                    {"pref_label": "valid_metric", "measurement_items": [{"value": 5.0}]},
-                ]
-            }
-        ]
-    }
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.fill_json",
-        MagicMock(return_value=fake_filled),
-    )
-
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_template",
-        lambda: {"data": [{"measurement_kinds": []}]},
-    )
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_analysis_dict",
-        dict,
-    )
-
-    result = run_morphology_analysis("some/path.h5")
-    assert len(result) == 1
-    assert result[0]["pref_label"] == "valid_metric"
-
-
-def test_run_morphology_analysis_exception(monkeypatch):
-    monkeypatch.setattr(
-        "neurom.load_morphology",
-        MagicMock(side_effect=RuntimeError("neurom crash")),
-    )
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_analysis_dict",
-        dict,
-    )
-    with pytest.raises(HTTPException) as exc_info:
-        run_morphology_analysis("bad/path.h5")
-    assert exc_info.value.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-    assert exc_info.value.detail["code"] == "MORPHOLOGY_ANALYSIS_ERROR"
-
-
 def test_validate_file_extension_none():
     with pytest.raises(HTTPException) as exc_info:
         _validate_file_extension(None)
     assert exc_info.value.detail["code"] == "BAD_REQUEST"
-
-
-def test_register_morphology_entity_sdk_error_in_get_entity(monkeypatch):
-    monkeypatch.setattr(
-        "app.endpoints.morphology_metrics_calculation.CellMorphology",
-        MagicMock(return_value=MagicMock()),
-    )
-    client = MagicMock()
-    client.search_entity.side_effect = EntitySDKError("lookup failed")
-    payload = {
-        "subject_id": str(uuid.uuid4()),
-        "brain_region_id": str(uuid.uuid4()),
-        "name": "test",
-        "description": "",
-        "authorized_public": False,
-    }
-    result = register_morphology(client, payload)
-    assert result is not None
-
-
-def test_register_morphology_invalid_brain_location_values(monkeypatch):
-    monkeypatch.setattr(
-        "app.endpoints.morphology_metrics_calculation.CellMorphology",
-        MagicMock(return_value=MagicMock()),
-    )
-    client = MagicMock()
-    payload = {
-        "brain_location": ["not", "a", "float"],
-        "name": "test",
-        "description": "",
-        "authorized_public": False,
-    }
-    result = register_morphology(client, payload)
-    assert result is not None
-
-
-def test_register_morphology_entity_sdk_error_on_register(monkeypatch):
-    monkeypatch.setattr(
-        "app.endpoints.morphology_metrics_calculation.CellMorphology",
-        MagicMock(return_value=MagicMock()),
-    )
-    client = MagicMock()
-    client.search_entity.side_effect = EntitySDKError("not found")
-    client.register_entity.side_effect = EntitySDKError("register failed")
-    payload = {"name": "test", "description": "", "authorized_public": False}
-    with pytest.raises(EntitySDKError):
-        register_morphology(client, payload)
-
-
-def test_register_morphology_rejects_missing_name_or_description(monkeypatch):
-    monkeypatch.setattr(
-        "app.endpoints.morphology_metrics_calculation.CellMorphology",
-        MagicMock(return_value=MagicMock()),
-    )
-    client = MagicMock()
-    with pytest.raises(ValueError, match="name and description are required"):
-        register_morphology(client, {"name": "test", "authorized_public": False})
-    with pytest.raises(ValueError, match="name and description are required"):
-        register_morphology(client, {"description": "", "authorized_public": False})
 
 
 def test_prepare_entity_payload_none_name():
