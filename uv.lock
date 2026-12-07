@@ -346,7 +346,7 @@ wheels = [
 
 [[package]]
 name = "bluepysnap"
-version = "3.0.10"
+version = "3.0.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -361,9 +361,9 @@ dependencies = [
     { name = "pandas" },
     { name = "referencing" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/49/bb/669ab2ba1c2f45a81873de8a394dc57fc8b7d1a3f1237e60a4d185e4875d/bluepysnap-3.0.10.tar.gz", hash = "sha256:ef3da665127f67937cd3e5234a89ee86c21c81dff0372403ffec3aea1884b86c", size = 972784, upload-time = "2026-11-06T10:39:22.865Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ff/5e/9f4e38deb251c0131ed1ae2f7ad1cf3aba0a882268d1913bd0c98d2c0e22/bluepysnap-3.0.11.tar.gz", hash = "sha256:cc2d8e92e4f995e01ff40f37fe2b1fed6aca0fdbd881d40600c26faed8572746", size = 973496, upload-time = "2026-12-07T18:26:35.512Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/39/14/c83d4b2b68695b760187972c6fdfd4d24ffd4987462c07c67007043ac116/bluepysnap-3.0.10-py3-none-any.whl", hash = "sha256:be43babba1834c8af29822b1548f3862bfc66e72134fbcbe62e1cb3dc4d73db2", size = 112341, upload-time = "2026-11-06T10:39:21.218Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/10/9a14ca6270ba0af4313b3ba326c91d4f35e12278566bac25e40a116c9a51/bluepysnap-3.0.11-py3-none-any.whl", hash = "sha256:b8b81ab4d44334bdd54fa97d4b98d9eed5f2d119ece49ae896aab423385ee377", size = 113296, upload-time = "2026-12-07T18:26:34.082Z" },
 ]
 
 [[package]]
@@ -2601,7 +2601,7 @@ requires-dist = [
     { name = "bluecellulab", marker = "extra == 'emodel'", specifier = ">=2.6.113" },
     { name = "bluepyefe", specifier = ">=2.3.59" },
     { name = "bluepyemodel", marker = "extra == 'emodel'", specifier = ">=1.0.50" },
-    { name = "bluepysnap", specifier = ">=3.0.10" },
+    { name = "bluepysnap", specifier = ">=3.0.11" },
     { name = "bluerecording", marker = "extra == 'bluerecording'", specifier = ">=0.7.0" },
     { name = "brainbuilder", marker = "extra == 'circuit-extraction'", specifier = ">=0.20.9" },
     { name = "brian2", marker = "extra == 'brian2'" },

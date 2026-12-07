@@ -15,7 +15,7 @@ asttokens==3.0.2
 attrs==26.1.0
 bluecellulab==2.6.114
 bluepyefe==2.3.63
-bluepysnap==3.0.10
+bluepysnap==3.0.11
 bluerecording==0.7.0
 cached-property==2.0.1
 cachetools==7.2.0

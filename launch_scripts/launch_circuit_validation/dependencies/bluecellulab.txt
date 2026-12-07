@@ -9,7 +9,7 @@ asttokens==3.0.2
 attrs==26.1.0
 bluecellulab==2.6.113
 bluepyefe==2.3.63
-bluepysnap==3.0.10
+bluepysnap==3.0.11
 cached-property==2.0.1
 cachetools==7.2.0
 caveclient==8.2.1
