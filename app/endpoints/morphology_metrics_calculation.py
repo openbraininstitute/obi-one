@@ -3,24 +3,16 @@ import logging
 import pathlib
 import tempfile
 import traceback
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack
 from http import HTTPStatus
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Final, TypeVar, cast
+from typing import Annotated, Any, Final
 from uuid import UUID
 
 import entitysdk
 from entitysdk import Client
 from entitysdk.exception import EntitySDKError
-from entitysdk.models import (
-    BrainLocation,
-    BrainRegion,
-    CellMorphology,
-    CellMorphologyProtocol,
-    License,
-    Subject,
-)
-from entitysdk.models.core import Identifiable
+from entitysdk.models import CellMorphology
 from entitysdk.types import EntityLifecycleStatus
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -34,19 +26,14 @@ from app.services.morphology import (
     MorphologyFiles,
     convert_morphology,
     load_morphio_morphology,
+    run_morphology_analysis,
 )
 from obi_one.db_sdk.registration.morphology import (
     register_morphometrics,
     upload_morphology_content,
     upload_morphology_file,
 )
-from obi_one.scientific.library.morphology_measurement_annotation import (
-    compute_morphometrics,
-)
-
-if TYPE_CHECKING:
-    from entitysdk.models.cell_morphology_protocol import CellMorphologyProtocolUnion
-
+from obi_one.db_sdk.registration.morphology.register import register_morphology
 
 L = logging.getLogger(__name__)
 
@@ -58,8 +45,6 @@ class ApiErrorCode:
 
 ALLOWED_EXTENSIONS: Final[set[str]] = {".swc", ".h5", ".asc"}
 ALLOWED_EXT_STR: Final[str] = ", ".join(ALLOWED_EXTENSIONS)
-
-BRAIN_LOCATION_MIN_DIMENSIONS: Final[int] = 3
 
 
 router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(user_verified)])
@@ -106,19 +91,6 @@ def _validate_file_extension(filename: str | None) -> str:
             },
         )
     return file_extension
-
-
-def run_morphology_analysis(morphology_path: str) -> list[dict[str, Any]]:
-    try:
-        return compute_morphometrics(morphology_path)
-    except Exception as e:
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail={
-                "code": "MORPHOLOGY_ANALYSIS_ERROR",
-                "detail": f"Error during morphology analysis: {e!s}",
-            },
-        ) from e
 
 
 def _get_h5_analysis_path(
@@ -190,71 +162,6 @@ async def _parse_file_and_metadata(
         ) from e
 
     return morphology_name, file_extension, content, metadata_obj
-
-
-T = TypeVar("T", bound=Identifiable)
-
-
-def register_morphology(
-    client: Client,
-    new_item: dict[str, Any],
-    *,
-    lifecycle_status: EntityLifecycleStatus = EntityLifecycleStatus.active,
-) -> Any:
-    def _get_entity(key_suffix: str, entity_class: type[T]) -> T | None:
-        entity_id_key = f"{key_suffix}_id"
-        entity_id = new_item.get(entity_id_key)
-        if entity_id is None:
-            return None
-
-        try:
-            return client.search_entity(entity_type=entity_class, query={"id": entity_id}).one()
-        except EntitySDKError:
-            return None
-
-    brain_location_data = new_item.get("brain_location", [])
-    brain_location: BrainLocation | None = None
-    if (
-        isinstance(brain_location_data, list)
-        and len(brain_location_data) >= BRAIN_LOCATION_MIN_DIMENSIONS
-    ):
-        with suppress(TypeError, ValueError):
-            brain_location = BrainLocation(
-                x=float(brain_location_data[0]),
-                y=float(brain_location_data[1]),
-                z=float(brain_location_data[2]),
-            )
-
-    subject = _get_entity("subject", Subject)
-    brain_region = _get_entity("brain_region", BrainRegion)
-    morphology_protocol = _get_entity("cell_morphology_protocol", CellMorphologyProtocol)
-
-    repair_pipeline_state = new_item.get("repair_pipeline_state")
-
-    license = _get_entity("license", License)
-    # Callers (via _prepare_entity_payload) must supply non-null str; entitycore requires both.
-    name = new_item.get("name")
-    description = new_item.get("description")
-    if name is None or description is None:
-        msg = "Morphology name and description are required and must not be None"
-        raise ValueError(msg)
-    authorized_public: bool = new_item.get("authorized_public", False)
-    morphology = CellMorphology(
-        cell_morphology_protocol=cast("CellMorphologyProtocolUnion", morphology_protocol),
-        repair_pipeline_state=repair_pipeline_state,
-        name=name,
-        description=description,
-        subject=subject,
-        license=license,
-        brain_region=brain_region,
-        location=brain_location,
-        legacy_id=None,
-        authorized_public=authorized_public,
-        published_in=new_item.get("published_in"),
-        lifecycle_status=lifecycle_status,
-    )
-    registered = client.register_entity(entity=morphology)
-    return registered
 
 
 def _raise_entitysdk_failure(operation: str, error: EntitySDKError) -> None:

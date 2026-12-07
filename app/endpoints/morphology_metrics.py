@@ -13,9 +13,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
-from app.endpoints.morphology_metrics_calculation import run_morphology_analysis
 from app.errors import ApiError, ApiErrorCode
 from app.logger import L
+from app.services.morphology import run_morphology_analysis
 from obi_one.db_sdk.registration.morphology import register_morphometrics
 from obi_one.scientific.library.morphology_metrics import (
     MORPHOLOGY_METRICS,
