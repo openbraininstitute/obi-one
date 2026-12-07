@@ -9,8 +9,10 @@ import pytest
 from entitysdk.models.cell_morphology import CellMorphology
 from entitysdk.types import AssetLabel
 from fastapi import HTTPException
+from pydantic import TypeAdapter, ValidationError
 
 from app.dependencies.entitysdk import get_client
+from app.schemas.morphology_metrics import MorphologyFormat
 from app.services.morphology_metrics import compute_measurement_kinds
 
 from tests.utils import DATA_DIR
@@ -169,20 +171,46 @@ def test_register_morphology_metrics_asset_no_id(client, morphology_json, monkey
     }
 
 
-def test_compute_measurement_kinds_unsupported_format():
-    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+@pytest.mark.parametrize(("value", "expected"), [("swc", "swc"), (" H5 ", "h5"), ("Asc", "asc")])
+def test_morphology_format_is_normalized(value, expected):
+    assert TypeAdapter(MorphologyFormat).validate_python(value) == expected
 
-    with pytest.raises(HTTPException) as exc:
-        compute_measurement_kinds(
-            uuid.uuid4(),
-            entitysdk_client_mock,
-            morphology_format="foo",
-        )
 
-    assert exc.value.status_code == HTTPStatus.BAD_REQUEST
-    assert exc.value.detail == (
-        "Unsupported morphology format: foo (expected one of: swc, h5, asc)"
+@pytest.mark.parametrize("value", ["foo", "", None, 1])
+def test_morphology_format_rejects_unsupported_values(value):
+    with pytest.raises(ValidationError):
+        TypeAdapter(MorphologyFormat).validate_python(value)
+
+
+def test_preview_normalizes_the_morphology_format(client, morphology_json, monkeypatch):
+    asset = MagicMock()
+    asset.content_type = "application/swc"
+    asset.label = "morphology"
+    asset.id = uuid.uuid4()
+    morphology = CellMorphology.model_validate(morphology_json).model_copy(
+        update={"assets": [asset]}
     )
+    entitysdk_client_mock = MagicMock(entitysdk.client.Client)
+    entitysdk_client_mock.get_entity.return_value = morphology
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    monkeypatch.setattr(
+        "app.services.morphology_metrics._run_analysis_with_temp_file", lambda *_: KINDS
+    )
+
+    response = client.get(
+        f"{ROUTE}/{uuid.uuid4()}/measurement-kinds", params={"morphology_format": " SWC "}
+    )
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["morphology_format"] == "swc"
+
+
+def test_preview_rejects_unsupported_morphology_format(client):
+    response = client.get(
+        f"{ROUTE}/{uuid.uuid4()}/measurement-kinds", params={"morphology_format": "foo"}
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
 
 def test_compute_measurement_kinds_prefers_morphology_h5_over_spiny_h5(monkeypatch):
