@@ -132,7 +132,9 @@ def register_morphology(
         if entity_id is None:
             return None
         try:
-            return client.search_entity(entity_type=entity_class, query={"id": entity_id}).one()
+            return client.search_entity(
+                entity_type=entity_class, query={"id": entity_id}
+            ).one_or_none()
         except EntitySDKError:
             return None
 
