@@ -1,0 +1,66 @@
+{
+  "version": 2,
+  "target_simulator": "NEST",
+  "manifest": {
+    "$BASE_DIR": "."
+  },
+  "node_sets_file": "$BASE_DIR/node_sets.json",
+  "networks": {
+    "nodes": [
+      {
+        "nodes_file": "$BASE_DIR/S1nonbarrel_neurons/nodes.h5",
+        "populations": {
+          "S1nonbarrel_neurons": {
+            "type": "nest_point",
+            "point_neuron_models_dir": "$BASE_DIR/model_templates/S1nonbarrel_neurons"
+          }
+        }
+      },
+      {
+        "nodes_file": "$BASE_DIR/POm/nodes.h5",
+        "populations": {
+          "POm": {
+            "type": "virtual"
+          }
+        }
+      },
+      {
+        "nodes_file": "$BASE_DIR/VPM/nodes.h5",
+        "populations": {
+          "VPM": {
+            "type": "virtual"
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "edges_file": "$BASE_DIR/S1nonbarrel_neurons__S1nonbarrel_neurons__chemical/edges.h5",
+        "populations": {
+          "S1nonbarrel_neurons__S1nonbarrel_neurons__chemical": {
+            "type": "nest_chemical",
+            "point_neuron_models_dir": "$BASE_DIR/model_templates/S1nonbarrel_neurons__S1nonbarrel_neurons__chemical"
+          }
+        }
+      },
+      {
+        "edges_file": "$BASE_DIR/VPM__S1nonbarrel_neurons__chemical/edges.h5",
+        "populations": {
+          "VPM__S1nonbarrel_neurons__chemical": {
+            "type": "nest_chemical",
+            "point_neuron_models_dir": "$BASE_DIR/model_templates/VPM__S1nonbarrel_neurons__chemical"
+          }
+        }
+      },
+      {
+        "edges_file": "$BASE_DIR/POm__S1nonbarrel_neurons__chemical/edges.h5",
+        "populations": {
+          "POm__S1nonbarrel_neurons__chemical": {
+            "type": "nest_chemical",
+            "point_neuron_models_dir": "$BASE_DIR/model_templates/POm__S1nonbarrel_neurons__chemical"
+          }
+        }
+      }
+    ]
+  }
+}
