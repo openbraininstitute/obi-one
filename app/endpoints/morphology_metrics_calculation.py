@@ -6,7 +6,7 @@ import traceback
 from contextlib import ExitStack, suppress
 from http import HTTPStatus
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated, Final, Self
 from uuid import UUID
 
 import entitysdk
