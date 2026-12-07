@@ -120,6 +120,7 @@ def write_brian2_virtual_circuit(circuit: Path) -> Path:
             POINT: {"population": POINT},
             VIRTUAL: {"population": VIRTUAL},
             "first": {"population": POINT, "node_id": [0]},
+            "with_thalamus": [POINT, VIRTUAL],
         },
     )
 
@@ -148,6 +149,120 @@ def write_brian2_virtual_circuit(circuit: Path) -> Path:
                         "populations": {
                             PROJECTION: {"type": "brian2_synapse", **models_dir(PROJECTION)},
                             RECURRENT: {"type": "brian2_synapse", **models_dir(RECURRENT)},
+                        },
+                    }
+                ],
+            },
+        },
+    )
+    return circuit / "circuit_config.json"
+
+
+# A circuit with two `brian2_point` populations, `cortex_a` (2 neurons) and `cortex_b` (1), and a
+# `virtual` one, `input` (1 node), with the same neurons and synapse template as above:
+#
+# * `input` 0 projects onto `cortex_a` 0 (1 ms) and `cortex_b` 0 (2 ms), each strong enough to
+#   make its target fire;
+# * `cortex_b` 0 projects onto `cortex_a` 1 (0.5 ms), strong enough too;
+# * `cortex_a` 1 projects onto `cortex_a` 0 and `cortex_a` 0 onto `cortex_b` 0, both weak.
+#
+# So a spike of `input` at 1 ms makes `cortex_a` 0 fire at about 2 ms, `cortex_b` 0 at about 3 ms,
+# and `cortex_a` 1 at about 3.5 ms.
+POINT_A = "cortex_a"
+POINT_B = "cortex_b"
+INPUT = "input"
+STRONG_MV = 600.0
+WEAK_MV = 10.0
+# (source, target, source ids, target ids, weights in mV, delays in ms)
+TWO_POINT_EDGES = (
+    (INPUT, POINT_A, [0], [0], [STRONG_MV], [1.0]),
+    (INPUT, POINT_B, [0], [0], [STRONG_MV], [2.0]),
+    (POINT_B, POINT_A, [0], [1], [STRONG_MV], [0.5]),
+    (POINT_A, POINT_A, [1], [0], [WEAK_MV], [0.5]),
+    (POINT_A, POINT_B, [0], [0], [WEAK_MV], [0.5]),
+)
+TWO_POINT_SIZES = {POINT_A: 2, POINT_B: 1, INPUT: 1}
+
+
+def edge_population_name(source: str, target: str) -> str:
+    return f"{source}__{target}__brian2_synapse"
+
+
+def write_brian2_two_point_circuit(circuit: Path) -> Path:
+    """Write the two-point-population circuit into `circuit`; return its circuit config."""
+    circuit.mkdir(parents=True)
+    string = h5py.string_dtype()
+    with h5py.File(circuit / "nodes.h5", "w") as h5:
+        for name in (POINT_A, POINT_B):
+            size = TWO_POINT_SIZES[name]
+            population = h5.create_group(f"/nodes/{name}")
+            population.create_dataset("node_type_id", data=[-1] * size)
+            population.create_dataset("0/model_type", data=["point_neuron"] * size, dtype=string)
+            population.create_dataset("0/model_template", data=["json:lif"] * size, dtype=string)
+            population.create_dataset("0/dynamics_params/tau", data=[1000.0] * size)
+        virtual = h5.create_group(f"/nodes/{INPUT}")
+        virtual.create_dataset("node_type_id", data=[-1])
+        virtual.create_dataset("0/model_type", data=["virtual"], dtype=string)
+
+    with h5py.File(circuit / "edges.h5", "w") as h5:
+        for source, target, sources, targets, weights, delays in TWO_POINT_EDGES:
+            population = h5.create_group(f"/edges/{edge_population_name(source, target)}")
+            population.create_dataset("source_node_id", data=sources, dtype=np.uint64)
+            population.create_dataset("target_node_id", data=targets, dtype=np.uint64)
+            population["source_node_id"].attrs["node_population"] = source
+            population["target_node_id"].attrs["node_population"] = target
+            population.create_dataset("edge_type_id", data=[-1] * len(sources))
+            population.create_dataset(
+                "0/model_template", data=["json:synapse"] * len(sources), dtype=string
+            )
+            population.create_dataset("0/dynamics_params/w", data=weights, dtype=np.float32)
+            population.create_dataset("0/delay", data=delays, dtype=np.float32)
+    for source, target, *_ in TWO_POINT_EDGES:
+        libsonata.EdgePopulation.write_indices(
+            str(circuit / "edges.h5"),
+            edge_population_name(source, target),
+            source_node_count=TWO_POINT_SIZES[source],
+            target_node_count=TWO_POINT_SIZES[target],
+        )
+
+    _write_json(circuit / "model_templates" / "lif.json", NEURON_TEMPLATE)
+    _write_json(circuit / "model_templates" / "synapse.json", PROJECTION_TEMPLATE)
+    _write_json(
+        circuit / "node_sets.json",
+        {
+            "All": [POINT_A, POINT_B],
+            POINT_A: {"population": POINT_A},
+            POINT_B: {"population": POINT_B},
+            INPUT: {"population": INPUT},
+        },
+    )
+    models_dir = {"point_neuron_models_dir": "$BASE_DIR/model_templates"}
+    _write_json(
+        circuit / "circuit_config.json",
+        {
+            "manifest": {"$BASE_DIR": "."},
+            "target_simulator": "Brian2",
+            "node_sets_file": "$BASE_DIR/node_sets.json",
+            "networks": {
+                "nodes": [
+                    {
+                        "nodes_file": "$BASE_DIR/nodes.h5",
+                        "populations": {
+                            POINT_A: {"type": "brian2_point", **models_dir},
+                            POINT_B: {"type": "brian2_point", **models_dir},
+                            INPUT: {"type": "virtual"},
+                        },
+                    }
+                ],
+                "edges": [
+                    {
+                        "edges_file": "$BASE_DIR/edges.h5",
+                        "populations": {
+                            edge_population_name(source, target): {
+                                "type": "brian2_synapse",
+                                **models_dir,
+                            }
+                            for source, target, *_ in TWO_POINT_EDGES
                         },
                     }
                 ],

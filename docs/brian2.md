@@ -26,7 +26,7 @@ The runner reads circuits in the format of the SONATA extension's [Brian2 page](
 
 - A neuron template's `dynamics_params` are set per node, from the nodes file's `/0/dynamics_params/<name>`: a simplified circuit's adaptive exponential neurons take their capacitance, leak, reversal, threshold, reset and adaptation this way, while `namespace` holds the constants every node shares.
 - A synapse template's `dynamics_params` (or `dynamics`, its earlier name) are set per edge, from `/0/dynamics_params/<name>` or, failing that, `/0/<name>`. Listing `delay` there reads each edge's delay from `/0/delay`; otherwise every synapse has the template's `delay`.
-- Spikes are written per population, and so is a soma voltage report: one population group for each `brian2_point` population it records. A report on virtual nodes is refused.
+- Spikes are written per population, and so is a soma voltage report: one population group for each `brian2_point` population it records. A report whose `cells` names virtual nodes is refused; a report without `cells` records the point neurons of the simulation's `node_set`, which may hold virtual nodes too.
 
 A Brian2 configuration refuses, before generating anything, a circuit with another population type, or with no `brian2_point` population, since the runner cannot build a network from it.
 
@@ -123,7 +123,7 @@ circuit exactly, inhibitory signs included. `synapse_delay_override` replaces th
 The factor cannot be negative: the circuits carry inhibition in the sign of each synapse's weight, which a negative factor would flip.
 Overrides due at the same time apply in the order of the blocks, as in neurodamus, so where two select the same synapse the later one sets its weight: scaling every synapse and then disconnecting one pathway leaves that pathway cut.
 Overrides reach replayed spikes too: a spike stimulus delivers them through copies of the circuit's synapses, and an override changes each copy of the edges it selects as it changes the original.
-An override selects edges in every edge population, so one whose presynaptic set is a virtual population acts on its projection. An untargeted manipulation's presynaptic set is every point neuron, so it leaves the projections as they are.
+An override selects edges in every edge population, so one whose presynaptic set is a virtual population acts on its projection. An untargeted manipulation's presynaptic set is every point neuron, so it leaves the projections as they are, unlike on NEST (see [Defaults](#defaults)).
 
 ### Neuron sets and timestamps
 
@@ -137,6 +137,14 @@ Every untargeted block — the simulation itself, recordings, stimuli and synapt
 falls back to the same default neuron set, `"Default: All Point Neurons"`, which covers every
 point neuron in the circuit. The generation task injects it into `neuron_sets` the first time
 something needs it.
+
+This differs from NEST on purpose. There, an unset spike source is every virtual neuron, and an
+unset manipulation source every neuron, projections included. A Brian2 circuit may have no virtual
+population at all, as FlyWire, whose spike stimuli replay point neurons, so Brian2 keeps the point
+neurons as the default of both. On a simplified circuit the same campaign therefore gives different
+results on the two simulators unless the sources are set: name a virtual neuron set, e.g. a
+`VirtualPopulationNeuronSet` on `VPM`, as the source of a spike stimulus, or of a manipulation
+meant to reach the projections.
 
 `Brian2DirectPoissonStimulus` is worth targeting deliberately even so: left untargeted it drives
 every point neuron in the circuit, which is rarely what a model calls for. On the FlyWire model

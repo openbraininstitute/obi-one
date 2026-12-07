@@ -1,6 +1,7 @@
 """The Brian2 runner on a circuit with a `virtual` population (see `_brian2_circuits.py`)."""
 
 import json
+import logging
 from pathlib import Path
 
 import bluepysnap
@@ -133,13 +134,15 @@ def test_replay_reaches_only_the_target_node_set(tmp_path, circuit_config):
     assert len(trains[1]) == 0
 
 
-def test_replay_drops_spikes_before_its_delay(tmp_path, circuit_config):
-    """Spike times are absolute: a 2 ms delay drops the spikes at 1 ms."""
+def test_replay_drops_spikes_before_its_delay(tmp_path, circuit_config, caplog):
+    """Spike times are absolute: a 2 ms delay drops the spikes at 1 ms, and says so."""
     path = _simulation_config(tmp_path, circuit_config, inputs=_replay(tmp_path, delay=2.0))
 
-    trains = _spike_trains(test_module.run_sonata_brian2_trial(path))
+    with caplog.at_level(logging.WARNING, logger=test_module.__name__):
+        trains = _spike_trains(test_module.run_sonata_brian2_trial(path))
 
     assert not any(len(train) for train in trains.values())
+    assert f"Input `replay`: no spikes of `{VIRTUAL}` in [2.0, 12.0) ms." in caplog.messages
 
 
 def test_outputs_are_written_for_the_point_population(tmp_path, circuit_config):
@@ -201,14 +204,19 @@ def _clamp(node_set: str) -> dict:
 
 @pytest.mark.parametrize(("node_set", "spiking"), [("All", True), (VIRTUAL, False)])
 def test_current_clamp_reaches_the_point_population_only(
-    tmp_path, circuit_config, node_set, spiking
+    tmp_path, circuit_config, caplog, node_set, spiking
 ):
     """`All` clamps every point neuron; a node set of the virtual population clamps none."""
     path = _simulation_config(tmp_path, circuit_config, inputs=_clamp(node_set))
 
-    trains = _spike_trains(test_module.run_sonata_brian2_trial(path))
+    with caplog.at_level(logging.WARNING, logger=test_module.__name__):
+        trains = _spike_trains(test_module.run_sonata_brian2_trial(path))
 
     assert [len(trains[node_id]) > 0 for node_id in (0, 1)] == [spiking, spiking]
+    warning = (
+        f"Input `clamp`: node set `{node_set}` holds no point neuron, so it injects no current."
+    )
+    assert (warning in caplog.messages) == (not spiking)
 
 
 def test_replay_of_a_population_the_circuit_lacks(tmp_path, circuit_config):
@@ -263,6 +271,21 @@ def test_a_report_of_the_virtual_population_is_refused(tmp_path, circuit_config)
         RuntimeError, match=rf"`thalamus` records the virtual population\(s\) \['{VIRTUAL}'\]"
     ):
         test_module.run_sonata_brian2_trial(path)
+
+
+def test_a_report_without_cells_records_the_point_part_of_the_node_set(tmp_path, circuit_config):
+    """The simulation's `node_set` may hold virtual nodes: the report records its point neurons."""
+    report = _soma_report(POINT)
+    del report["cells"]
+    path = _simulation_config(
+        tmp_path, circuit_config, node_set="with_thalamus", reports={"soma": report}
+    )
+
+    test_module.run_sonata_brian2_trial(path)
+
+    report = bluepysnap.Simulation(path).reports["soma"]
+    assert report.population_names == [POINT]
+    assert list(report[POINT].node_ids) == [0, 1]
 
 
 def test_edges_into_a_virtual_population_are_refused(tmp_path, circuit_config):
