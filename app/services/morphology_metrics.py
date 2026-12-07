@@ -97,12 +97,6 @@ def compute_measurement_kinds(
             ),
         )
 
-    if asset.id is None:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail="Morphology asset is missing an id",
-        )
-
     content = db_client.download_content(
         entity_id=cell_morphology_id,
         entity_type=CellMorphology,

@@ -167,26 +167,6 @@ def test_register_morphology_metrics_no_h5_asset(client, morphology_json, monkey
     }
 
 
-def test_register_morphology_metrics_asset_no_id(client, morphology_json, monkeypatch):
-    entity_id = uuid.uuid4()
-
-    h5_asset = make_asset("application/x-hdf5", label="morphology", asset_id=None)
-
-    morphology = make_morphology(morphology_json, [h5_asset])
-
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = morphology
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
-
-    response = client.post(f"{ROUTE}/{entity_id}/register")
-    assert response.status_code == HTTPStatus.BAD_REQUEST
-    assert response.json() == {
-        "error_code": "GENERIC_ERROR",
-        "message": "HTTP error",
-        "details": "Morphology asset is missing an id",
-    }
-
-
 @pytest.mark.parametrize(("value", "expected"), [("swc", "swc"), (" H5 ", "h5"), ("Asc", "asc")])
 def test_morphology_format_is_normalized(value, expected):
     assert TypeAdapter(MorphologyFormat).validate_python(value) == expected
