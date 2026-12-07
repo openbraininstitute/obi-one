@@ -110,7 +110,12 @@ def register_morphology(
     new_item: dict[str, Any],
     *,
     lifecycle_status: EntityLifecycleStatus = EntityLifecycleStatus.active,
-) -> Any:
+) -> CellMorphology:
+    """Register a CellMorphology from a payload, resolving the referenced entities by id.
+
+    A referenced entity that cannot be fetched is left unset.
+    """
+
     def _get_entity(key_suffix: str, entity_class: type[T]) -> T | None:
         entity_id_key = f"{key_suffix}_id"
         entity_id = new_item.get(entity_id_key)
