@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from entitysdk import Client
-from entitysdk.exception import EntitySDKError
 from entitysdk.models import (
     BrainLocation,
     BrainRegion,
@@ -125,18 +124,13 @@ def register_morphology(
 ) -> CellMorphology:
     """Register a CellMorphology, resolving the referenced entities by id.
 
-    A referenced entity that cannot be fetched is left unset.
+    A referenced entity that does not exist is left unset.
     """
 
     def _get_entity(entity_id: UUID | str | None, entity_class: type[T]) -> T | None:
         if entity_id is None:
             return None
-        try:
-            return client.search_entity(
-                entity_type=entity_class, query={"id": entity_id}
-            ).one_or_none()
-        except EntitySDKError:
-            return None
+        return client.search_entity(entity_type=entity_class, query={"id": entity_id}).one_or_none()
 
     morphology_protocol = _get_entity(cell_morphology_protocol_id, CellMorphologyProtocol)
     morphology = CellMorphology(
