@@ -5,7 +5,7 @@ tags:
 
 # Circuit Simplification
 
-Circuit simplification produces a reduced, simulatable SONATA circuit from a biophysically detailed parent circuit using the [sonata-simplify](https://github.com/openbraininstitute/sonata-simplify) pipeline (optional extra: `pip install 'obi-one[simplification]'`, which pulls `sonata-simplify>=0.3.2`; bluecellulab comes in as a sonata-simplify dependency). The selected algorithm registers one derived `Circuit` entity, linked to the parent by a `circuit_simplification` derivation.
+Circuit simplification produces a reduced, simulatable SONATA circuit from a biophysically detailed parent circuit using the [sonata-simplify](https://github.com/openbraininstitute/sonata-simplify) pipeline (optional extra: `pip install 'obi-one[simplification]'`, which pulls `sonata-simplify>=0.4.0`; bluecellulab comes in as a sonata-simplify dependency). The selected algorithm registers one derived `Circuit` entity, linked to the parent by a `circuit_simplification` derivation.
 
 ## Key Components
 
@@ -36,4 +36,4 @@ Resource estimation (`app/services/resource_estimation/circuit_simplification.py
 
 Open `examples/obi_one/scientific/tasks/circuit_simplification/run_simplification_local.ipynb` using a kernel with the optional simplification dependencies installed (`make install-simplification`). The notebook defaults to a local circuit and does not authenticate or register remote entities. Each run writes into a fresh directory under `obi-output/circuit_simplification/` outside the repository, leaving previous runs and input circuits unchanged.
 
-Set `OBI_SIMPLIFICATION_CIRCUIT` to use a different local circuit and `SIMPLIFICATION_ALGORITHM=neat_reduction` to exercise NEAT. The optional direct exports and simulator checks are disabled by default; enable `RUN_EXPORTS` explicitly. Brian2 requires a recurrent circuit with one non-virtual node population and one edge population. Staging access and remote registration are separate opt-in settings.
+Set `OBI_SIMPLIFICATION_CIRCUIT` to use a different local circuit and `SIMPLIFICATION_ALGORITHM=neat_reduction` to exercise NEAT. The optional direct exports and simulator checks are disabled by default; enable `RUN_EXPORTS` explicitly. The Brian2 export keeps `virtual` populations, such as thalamic inputs. Staging access and remote registration are separate opt-in settings.

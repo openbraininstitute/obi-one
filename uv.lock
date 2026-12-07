@@ -2636,7 +2636,7 @@ requires-dist = [
     { name = "python-multipart", marker = "extra == 'service'" },
     { name = "scipy" },
     { name = "sentry-sdk", marker = "extra == 'service'", specifier = ">=2.65.0" },
-    { name = "sonata-simplify", extras = ["reduction", "simulation"], marker = "extra == 'simplification'", specifier = ">=0.3.2", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
+    { name = "sonata-simplify", extras = ["reduction", "simulation"], marker = "extra == 'simplification'", specifier = ">=0.4.0", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "starlette", marker = "extra == 'service'" },
     { name = "ultraliser", marker = "extra == 'meshing'", specifier = ">=3.0.6", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "uvicorn", marker = "extra == 'service'" },
@@ -3584,7 +3584,7 @@ wheels = [
 
 [[package]]
 name = "sonata-simplify"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" }
 dependencies = [
     { name = "click" },
@@ -3594,9 +3594,9 @@ dependencies = [
     { name = "scipy" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.3.2/sonata_simplify-0.3.2.tar.gz", hash = "sha512:507829eac6760430f0ab55e71a89804b86ff5cdd8103594fd9666e23b931918f47b17c875f2c80fda8be63da0efb4367b2dfc49079f33a8fa85e6fcffc3a9a5a", size = 2722657, upload-time = "2026-12-04T12:28:08.522Z" }
+sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.4.0/sonata_simplify-0.4.0.tar.gz", hash = "sha512:ea639c9c7c6c6232c49b7ab4f99dd6313a05f4224d617840f913bc3df4b25a0b1627220256f54dec8c7190107b07babc9c5dba8ff73d20b126606f7bcbb489d9", size = 2743376, upload-time = "2026-12-07T10:59:55.408Z" }
 wheels = [
-    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.3.2/sonata_simplify-0.3.2-py3-none-any.whl", hash = "sha512:0edd72f9f8c31d803da40fd05742bbcf74632853e5106a8c8cdb39caa14d2f03799f107c8832f96e810f8e3c2e35f7c72ffa0b98b4748a61b0af1914c4e145d0", size = 433023, upload-time = "2026-12-04T12:28:08.181Z" },
+    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.4.0/sonata_simplify-0.4.0-py3-none-any.whl", hash = "sha512:7bc13b24b546c5deb890f8af1d39ed6e5da8abdd678c9c11f9ae48f99be6f95767de98e8ad87c8c1bc952011fcb377aac80a56b8aaa9e93f4e54380b537e91a5", size = 440137, upload-time = "2026-12-07T10:59:55.09Z" },
 ]
 
 [package.optional-dependencies]
