@@ -3,7 +3,7 @@
 import logging
 import pathlib
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 from uuid import UUID
 
 from entitysdk import Client
@@ -17,7 +17,6 @@ from entitysdk.models import (
     Subject,
 )
 from entitysdk.models.asset import Asset
-from entitysdk.models.core import Identifiable
 from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import (
     AssetLabel,
@@ -30,8 +29,6 @@ from entitysdk.types import (
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 
 L = logging.getLogger(__name__)
-
-T = TypeVar("T", bound=Identifiable)
 
 EXTENSION_CONTENT_TYPE_MAP: dict[str, ContentType] = {
     ".asc": ContentType.application_asc,
@@ -109,35 +106,25 @@ def register_morphology(
     *,
     name: str,
     description: str,
-    authorized_public: bool = False,
+    cell_morphology_protocol: CellMorphologyProtocol | None,
+    subject: Subject | None = None,
+    brain_region: BrainRegion | None = None,
+    license: License | None = None,
     brain_location: BrainLocation | None = None,
-    subject_id: UUID | str | None = None,
-    brain_region_id: UUID | str | None = None,
-    license_id: UUID | str | None = None,
-    cell_morphology_protocol_id: UUID | str | None = None,
+    authorized_public: bool = False,
     repair_pipeline_state: RepairPipelineType | None = None,
     published_in: str | None = None,
     lifecycle_status: EntityLifecycleStatus = EntityLifecycleStatus.active,
 ) -> CellMorphology:
-    """Register a CellMorphology, resolving the referenced entities by id.
-
-    A referenced entity that does not exist is left unset.
-    """
-
-    def _get_entity(entity_id: UUID | str | None, entity_class: type[T]) -> T | None:
-        if entity_id is None:
-            return None
-        return client.search_entity(entity_type=entity_class, query={"id": entity_id}).one_or_none()
-
-    morphology_protocol = _get_entity(cell_morphology_protocol_id, CellMorphologyProtocol)
+    """Register a CellMorphology entity."""
     morphology = CellMorphology(
-        cell_morphology_protocol=morphology_protocol,
+        cell_morphology_protocol=cell_morphology_protocol,
         repair_pipeline_state=repair_pipeline_state,
         name=name,
         description=description,
-        subject=_get_entity(subject_id, Subject),
-        license=_get_entity(license_id, License),
-        brain_region=_get_entity(brain_region_id, BrainRegion),
+        subject=subject,
+        license=license,
+        brain_region=brain_region,
         location=brain_location,
         legacy_id=None,
         authorized_public=authorized_public,

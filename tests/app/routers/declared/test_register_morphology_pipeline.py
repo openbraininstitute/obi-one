@@ -14,7 +14,14 @@ from unittest.mock import MagicMock
 import entitysdk.client
 import pytest
 from entitysdk.exception import EntitySDKError
-from entitysdk.models import BrainLocation, CellMorphology
+from entitysdk.models import (
+    BrainLocation,
+    BrainRegion,
+    CellMorphology,
+    CellMorphologyProtocol,
+    License,
+    Subject,
+)
 from entitysdk.types import EntityLifecycleStatus
 
 from app.dependencies.entitysdk import get_client
@@ -145,7 +152,6 @@ def test_metadata_is_forwarded_to_the_entity(client, sdk):
         "name": "Custom name",
         "description": "Custom description",
         "authorized_public": True,
-        "brain_region_id": str(uuid.uuid4()),
         "brain_location": [1.0, 2.0, 3.0],
         "published_in": "a paper",
     }
@@ -153,8 +159,45 @@ def test_metadata_is_forwarded_to_the_entity(client, sdk):
     post(client, "cell.swc", read_morphology(".swc"), metadata)
 
     fields = sdk.registered[0][0]
-    expected = metadata | {"brain_location": BrainLocation(x=1.0, y=2.0, z=3.0)}
-    assert {key: fields[key] for key in metadata} == expected
+    assert fields["name"] == "Custom name"
+    assert fields["description"] == "Custom description"
+    assert fields["authorized_public"] is True
+    assert fields["brain_location"] == BrainLocation(x=1.0, y=2.0, z=3.0)
+    assert fields["published_in"] == "a paper"
+
+
+def test_referenced_entities_are_fetched_by_id(client, sdk):
+    ids = {
+        "cell_morphology_protocol_id": str(uuid.uuid4()),
+        "subject_id": str(uuid.uuid4()),
+        "brain_region_id": str(uuid.uuid4()),
+        "license_id": str(uuid.uuid4()),
+    }
+    found = sdk.db_client.search_entity.return_value.one_or_none.return_value
+
+    post(client, "cell.swc", read_morphology(".swc"), ids)
+
+    searches = {
+        (call.kwargs["entity_type"], call.kwargs["query"]["id"])
+        for call in sdk.db_client.search_entity.call_args_list
+    }
+    assert searches == {
+        (CellMorphologyProtocol, ids["cell_morphology_protocol_id"]),
+        (Subject, ids["subject_id"]),
+        (BrainRegion, ids["brain_region_id"]),
+        (License, ids["license_id"]),
+    }
+    fields = sdk.registered[0][0]
+    for name in ("cell_morphology_protocol", "subject", "brain_region", "license"):
+        assert fields[name] is found
+
+
+def test_unreferenced_entities_are_not_fetched(client, sdk):
+    post(client, "cell.swc", read_morphology(".swc"))
+
+    sdk.db_client.search_entity.assert_not_called()
+    fields = sdk.registered[0][0]
+    assert all(fields[name] is None for name in ("subject", "brain_region", "license"))
 
 
 @pytest.mark.parametrize("brain_location", [[], [1.0, 2.0]])
