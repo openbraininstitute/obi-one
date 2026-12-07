@@ -150,25 +150,27 @@ class TestCoupledScanCoordinateParameters:
         coords = scan.coordinate_parameters()
         assert len(coords) == 2  # Coupled, not Cartesian
 
-    def test_unequal_length_params_raises(self):
+    @pytest.mark.parametrize("method", ["coordinate_parameters", "coordinate_count"])
+    def test_unequal_length_params_name_each_param_with_its_length(self, method):
         config = make_config(
             file_format=["gz", "bz2"],
             file_name=["out1", "out2", "out3"],
         )
         scan = make_coupled_scan(config)
-        with pytest.raises(ValueError, match="different lengths"):
-            scan.coordinate_parameters()
+        with pytest.raises(ConfigValidationError, match="different lengths") as exc_info:
+            getattr(scan, method)()
+        message = str(exc_info.value)
+        assert "initialize.file_format (2)" in message
+        assert "initialize.file_name (3)" in message
 
-    def test_coupled_values_paired(self):
+    def test_unequal_length_params_are_refused_before_anything_is_written(self, tmp_path):
         config = make_config(
             file_format=["gz", "bz2"],
-            file_name=["out1", "out2"],
+            file_name=["out1", "out2", "out3"],
         )
-        scan = make_coupled_scan(config)
-        coords = scan.coordinate_parameters()
-        # First coordinate should have first value of each param
-        first_values = {p.value for p in coords[0].scan_params}
-        assert "gz" in first_values or "out1" in first_values
+        with pytest.raises(ConfigValidationError):
+            make_coupled_scan(config, output_root=tmp_path).execute()
+        assert list(tmp_path.iterdir()) == []
 
     def test_values_paired_by_position(self):
         config = make_config(
@@ -180,18 +182,6 @@ class TestCoupledScanCoordinateParameters:
             {"initialize.file_format": "gz", "initialize.file_name": "out1"},
             {"initialize.file_format": "bz2", "initialize.file_name": "out2"},
         ]
-
-    def test_unequal_length_params_name_each_param_with_its_length(self):
-        config = make_config(
-            file_format=["gz", "bz2"],
-            file_name=["out1", "out2", "out3"],
-        )
-        scan = make_coupled_scan(config)
-        with pytest.raises(ConfigValidationError) as exc_info:
-            scan.coordinate_parameters()
-        message = str(exc_info.value)
-        assert "initialize.file_format (2)" in message
-        assert "initialize.file_name (3)" in message
 
 
 class TestCoordinateCount:
@@ -210,17 +200,6 @@ class TestCoordinateCount:
         scan = SCAN_GENERATION_TASKS[scan_type](form=make_config(**init_kwargs))
         assert scan.coordinate_count() == expected
         assert len(scan.coordinate_parameters()) == expected
-
-    def test_coupled_count_rejects_unequal_lengths(self):
-        config = make_config(file_format=["gz", "bz2"], file_name=["a", "b", "c"])
-        with pytest.raises(ConfigValidationError, match="different lengths"):
-            make_coupled_scan(config).coordinate_count()
-
-    def test_scan_types_map_to_their_tasks(self):
-        assert {
-            ScanType.grid: GridScanGenerationTask,
-            ScanType.coupled: CoupledScanGenerationTask,
-        } == SCAN_GENERATION_TASKS
 
 
 class TestCreateSingleConfigs:

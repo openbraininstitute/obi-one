@@ -2,6 +2,7 @@
 
 import json
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -42,7 +43,7 @@ DEPRECATION_MESSAGE = (
 OVERSIZED_SWEEP = [float(i) for i in range(200)]
 
 
-def _payload(amplitude):
+def _payload(amplitude, duration=50.0):
     config = CircuitSimulationScanConfig.empty_config()
     config.set(
         Info(campaign_name="Test campaign", campaign_description="Test description"),
@@ -55,7 +56,7 @@ def _payload(amplitude):
     # Carries a reference, so a test can point that reference at nothing.
     config.add(
         ConstantCurrentClampSomaticStimulus(
-            neuron_set=neuron_set.ref, amplitude=amplitude, duration=50.0
+            neuron_set=neuron_set.ref, amplitude=amplitude, duration=duration
         ),
         name="stim",
     )
@@ -76,12 +77,16 @@ def payload():
     return _payload(0.1)
 
 
-_STUB_DB_CLIENT = object()
+@pytest.fixture
+def sweep_payload():
+    """Two scanned parameters of 3 values: 9 coordinates as a grid, 3 as a coupled scan."""
+    return _payload([0.1, 0.2, 0.3], duration=[10.0, 20.0, 30.0])
 
 
 @pytest.fixture
 def _stub_db_client(client, monkeypatch):
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: _STUB_DB_CLIENT)
+    """No database: generation registers nothing, so it runs without one."""
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: None)
 
 
 def assert_error_envelope(response, *, status, reason):
@@ -188,11 +193,6 @@ def _register_entities(self, **_kwargs):
     self._campaign_generation = FakeGeneration("generation")
 
 
-def _recording_db_client():
-    """Its own function, so FastAPI does not read `fail` as a query parameter."""
-    return RecordingDbClient()
-
-
 REGISTERED_IN_DELETION_ORDER = [
     ("FakeGeneration", "generation"),
     ("FakeSimulation", "simulation-1"),
@@ -256,12 +256,6 @@ def test_a_successful_generation_deletes_nothing(client, monkeypatch, payload):
     assert db_client.deleted == []
 
 
-def _sweep_payload(*, amplitude, duration):
-    payload = _payload(amplitude)
-    payload["stimuli"]["stim"]["duration"] = duration
-    return payload
-
-
 @pytest.mark.parametrize(
     ("query", "expected"),
     [
@@ -270,31 +264,25 @@ def _sweep_payload(*, amplitude, duration):
         ("?scan_type=coupled", 3),
     ],
 )
-def test_coordinate_count_follows_the_scan_type(client, query, expected):
-    payload = _sweep_payload(amplitude=[0.1, 0.2, 0.3], duration=[10.0, 20.0, 30.0])
-
-    response = client.post(COUNT_ENDPOINT + query, json=payload)
+def test_coordinate_count_follows_the_scan_type(client, sweep_payload, query, expected):
+    response = client.post(COUNT_ENDPOINT + query, json=sweep_payload)
 
     assert response.status_code == 200, response.text
     assert response.json() == expected
 
 
-@pytest.fixture
-def _no_db_client(client, monkeypatch):
-    """Generation then registers nothing, so it reaches the coordinates without a database."""
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: None)
-
-
-@pytest.mark.usefixtures("_no_db_client")
 @pytest.mark.parametrize("endpoint", BOTH_ENDPOINTS)
-def test_coupled_lists_of_different_lengths_are_a_client_error(client, endpoint):
-    payload = _sweep_payload(amplitude=[0.1, 0.2, 0.3], duration=[10.0, 20.0])
+def test_coupled_lists_of_different_lengths_are_a_client_error(client, monkeypatch, endpoint):
+    db_client = MagicMock()
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: db_client)
+    payload = _payload([0.1, 0.2, 0.3], duration=[10.0, 20.0])
 
     response = client.post(f"{endpoint}?scan_type=coupled", json=payload)
 
     body = assert_error_envelope(response, status=422, reason="different lengths")
     assert "stimuli.stim.amplitude (3)" in body["message"]
     assert "stimuli.stim.duration (2)" in body["message"]
+    assert db_client.method_calls == []
 
 
 @pytest.mark.parametrize("endpoint", BOTH_ENDPOINTS)
@@ -304,6 +292,7 @@ def test_an_unknown_scan_type_is_a_client_error(client, payload, endpoint):
     assert_error_envelope(response, status=422, reason="Input should be 'grid' or 'coupled'")
 
 
+@pytest.mark.usefixtures("_stub_db_client")
 @pytest.mark.parametrize(
     ("query", "used", "unused"),
     [
@@ -319,7 +308,6 @@ def test_generation_runs_the_task_of_the_scan_type(
         msg = f"{unused.__name__} should not run"
         raise AssertionError(msg)
 
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, _recording_db_client)
     monkeypatch.setattr(used, "execute", _register_entities)
     monkeypatch.setattr(unused, "execute", _not_this_one)
     monkeypatch.setattr(scan_config, "run_tasks_for_generated_scan", lambda *_a, **_k: None)
@@ -330,18 +318,18 @@ def test_generation_runs_the_task_of_the_scan_type(
     assert response.json() == "campaign"
 
 
-@pytest.mark.usefixtures("_no_db_client")
+@pytest.mark.usefixtures("_stub_db_client")
 @pytest.mark.parametrize(("scan_type", "expected"), [("grid", 9), ("coupled", 3)])
-def test_generation_makes_one_config_per_coordinate(client, monkeypatch, scan_type, expected):
+def test_generation_makes_one_config_per_coordinate(
+    client, monkeypatch, sweep_payload, scan_type, expected
+):
     generated = []
     monkeypatch.setattr(
         scan_config,
         "run_tasks_for_generated_scan",
         lambda scan, **_kwargs: generated.append(scan),
     )
-    payload = _sweep_payload(amplitude=[0.1, 0.2, 0.3], duration=[10.0, 20.0, 30.0])
-
-    response = client.post(f"{GENERATE_ENDPOINT}?scan_type={scan_type}", json=payload)
+    response = client.post(f"{GENERATE_ENDPOINT}?scan_type={scan_type}", json=sweep_payload)
 
     assert response.status_code == 200, response.text
     [scan] = generated

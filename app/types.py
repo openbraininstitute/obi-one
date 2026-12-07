@@ -1,8 +1,18 @@
 from enum import StrEnum, auto
+from typing import Annotated
+
+from fastapi import Query
 
 # re-export from obi-one so that obi_one is not
 # imported everywhere
-from obi_one.types import TaskType as TaskType  # ruff: ignore[useless-import-alias]
+from obi_one.types import (
+    ScanType as ScanType,  # ruff: ignore[useless-import-alias]
+    TaskType as TaskType,  # ruff: ignore[useless-import-alias]
+)
+
+ScanTypeQuery = Annotated[
+    ScanType, Query(description="How the parameters that hold several values combine.")
+]
 
 
 class CallBackEvent(StrEnum):

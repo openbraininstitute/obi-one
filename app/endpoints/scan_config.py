@@ -3,12 +3,13 @@ import tempfile
 from typing import Annotated
 
 import entitysdk.client
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
 from app.errors import internal_error, invalid_config_error
 from app.logger import L
+from app.types import ScanType, ScanTypeQuery
 from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.run_tasks import run_tasks_for_generated_scan
 from obi_one.core.scan_config import ScanConfig
@@ -59,7 +60,6 @@ from obi_one.scientific.tasks.skeletonization import SkeletonizationScanConfig
 from obi_one.scientific.tasks.synapse_parameterization.config import (
     SynapseParameterizationScanConfig,
 )
-from obi_one.types import ScanType
 
 router = APIRouter(prefix="/generated", tags=["generated"], dependencies=[Depends(user_verified)])
 
@@ -109,9 +109,7 @@ def create_endpoint_for_scan_config(
     def endpoint(
         db_client: Annotated[entitysdk.client.Client, Depends(get_client)],
         form: model,  # ty:ignore[invalid-type-form]
-        scan_type: Annotated[
-            ScanType, Query(description="How the parameters that hold several values combine.")
-        ] = ScanType.grid,
+        scan_type: ScanTypeQuery = ScanType.grid,
     ) -> str:
         L.info("generate_scan: %s", scan_type)
         L.info(db_client)

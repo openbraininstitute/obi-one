@@ -254,6 +254,9 @@ class ScanGenerationTask(Task, abc.ABC):
         # user rather than looking like blocks they added.
         self.form.fill_none_references()
 
+        # Refuse a scan whose coordinates cannot be built before registering anything
+        self.coordinate_count()
+
         # Serialize the scan
         self.serialize(self.output_root / SCAN_CONFIG_FILENAME)
 
@@ -369,7 +372,7 @@ class GridScanGenerationTask(ScanGenerationTask):
         return self._coordinate_parameters
 
 
-def coupled_length(multi_value_parameters: list[MultiValueScanParam]) -> int:
+def _coupled_length(multi_value_parameters: list[MultiValueScanParam]) -> int:
     """The number of values every parameter of a coupled scan holds; 1 when none holds several.
 
     Raises:
@@ -394,13 +397,13 @@ class CoupledScanGenerationTask(ScanGenerationTask):
 
     def coordinate_count(self) -> int:
         """The number of values the parameters that hold several have in common."""
-        return coupled_length(self.multiple_value_parameters())
+        return _coupled_length(self.multiple_value_parameters())
 
     def coordinate_parameters(self, *, display: bool = False) -> list[SingleCoordinateScanParams]:
         """Description."""
         multi_value_parameters = self.multiple_value_parameters()
         if len(multi_value_parameters):
-            n_coords = coupled_length(multi_value_parameters)
+            n_coords = _coupled_length(multi_value_parameters)
 
             self._coordinate_parameters = []
             for coord_i in range(n_coords):
