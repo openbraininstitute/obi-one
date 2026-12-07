@@ -6,14 +6,22 @@ import traceback
 from contextlib import ExitStack, suppress
 from http import HTTPStatus
 from pathlib import Path
-from typing import Annotated, Any, Final
+from typing import Annotated, Final
 from uuid import UUID
 
 import entitysdk
 from entitysdk import Client
 from entitysdk.exception import EntitySDKError
-from entitysdk.models import BrainLocation, CellMorphology
-from entitysdk.types import EntityLifecycleStatus
+from entitysdk.models import (
+    BrainLocation,
+    BrainRegion,
+    CellMorphology,
+    CellMorphologyProtocol,
+    License,
+    Subject,
+)
+from entitysdk.models.core import Identifiable
+from entitysdk.types import EntityLifecycleStatus, RepairPipelineType
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
@@ -109,21 +117,6 @@ def _get_h5_analysis_path(
     return original_file_path
 
 
-NEW_ENTITY_DEFAULTS = {
-    "authorized_public": False,
-    "license_id": None,
-    "name": "test",
-    # entitycore / entitysdk NameDescriptionMixin requires non-null str.
-    "description": "",
-    "location": None,
-    "legacy_id": None,
-    "brain_region_id": None,
-    "subject_id": None,
-    "cell_morphology_protocol_id": None,
-    "repair_pipeline_state": None,
-}
-
-
 class MorphologyMetadata(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -132,13 +125,28 @@ class MorphologyMetadata(BaseModel):
     species_id: str | None = None
     strain_id: str | None = None
     brain_region_id: str | None = None
-    repair_pipeline_state: str | None = None
+    repair_pipeline_state: RepairPipelineType | None = None
     cell_morphology_protocol_id: str | None = None
     brain_location: list[float] | None = None
     authorized_public: bool = False
     published_in: str | None = None
     single_point_soma_by_ext: dict[str, bool] | None = None
     store_if_invalid: bool = False
+
+
+class MorphologyEntityPayload(BaseModel):
+    """The CellMorphology fields to register, built from the request metadata."""
+
+    name: str
+    description: str = ""
+    authorized_public: bool = False
+    brain_location: list[float] | None = None
+    subject_id: str | None = None
+    brain_region_id: str | None = None
+    license_id: str | None = None
+    cell_morphology_protocol_id: str | None = None
+    repair_pipeline_state: RepairPipelineType | None = None
+    published_in: str | None = None
 
 
 async def _parse_file_and_metadata(
@@ -185,40 +193,47 @@ def _to_brain_location(position: object) -> BrainLocation | None:
     return None
 
 
+def _get_entity[T: Identifiable](
+    client: Client, entity_class: type[T], entity_id: str | None
+) -> T | None:
+    if entity_id is None:
+        return None
+    return client.search_entity(entity_type=entity_class, query={"id": entity_id}).one_or_none()
+
+
 def _register_morphology(
     client: Client,
-    entity_payload: dict[str, Any],
+    payload: MorphologyEntityPayload,
     *,
     lifecycle_status: EntityLifecycleStatus = EntityLifecycleStatus.active,
 ) -> CellMorphology:
     return register_morphology(
         client,
-        name=entity_payload["name"],
-        description=entity_payload["description"],
-        authorized_public=entity_payload["authorized_public"],
-        brain_location=_to_brain_location(entity_payload.get("brain_location")),
-        subject_id=entity_payload.get("subject_id"),
-        brain_region_id=entity_payload.get("brain_region_id"),
-        license_id=entity_payload.get("license_id"),
-        cell_morphology_protocol_id=entity_payload.get("cell_morphology_protocol_id"),
-        repair_pipeline_state=entity_payload.get("repair_pipeline_state"),
-        published_in=entity_payload.get("published_in"),
+        name=payload.name,
+        description=payload.description,
+        authorized_public=payload.authorized_public,
+        brain_location=_to_brain_location(payload.brain_location),
+        cell_morphology_protocol=_get_entity(
+            client, CellMorphologyProtocol, payload.cell_morphology_protocol_id
+        ),
+        subject=_get_entity(client, Subject, payload.subject_id),
+        brain_region=_get_entity(client, BrainRegion, payload.brain_region_id),
+        license=_get_entity(client, License, payload.license_id),
+        repair_pipeline_state=payload.repair_pipeline_state,
+        published_in=payload.published_in,
         lifecycle_status=lifecycle_status,
     )
 
 
 def _prepare_entity_payload(
     metadata_obj: MorphologyMetadata, original_filename: str
-) -> dict[str, Any]:
-    entity_payload = NEW_ENTITY_DEFAULTS.copy()
-    update_map = metadata_obj.model_dump(exclude_none=True, exclude={"store_if_invalid"})
-    entity_payload.update(update_map)
-
-    if entity_payload.get("name") in {"test", None}:
-        filename_root = pathlib.Path(original_filename).stem
-        entity_payload["name"] = f"Morphology: {filename_root}"
-
-    return entity_payload
+) -> MorphologyEntityPayload:
+    fields = metadata_obj.model_dump(
+        exclude_none=True, include=set(MorphologyEntityPayload.model_fields)
+    )
+    if fields.get("name", "test") == "test":
+        fields["name"] = f"Morphology: {pathlib.Path(original_filename).stem}"
+    return MorphologyEntityPayload(**fields)
 
 
 def _upload_converted_morphology_assets(
@@ -240,7 +255,7 @@ def _register_disqualified_morphology(
     client: Client,
     morphology_name: str,
     content: bytes,
-    entity_payload: dict[str, Any],
+    entity_payload: MorphologyEntityPayload,
     validation_error: str,
 ) -> MorphologyRegistrationResponse:
     """Register a morphology that failed validation, keeping the original upload.
@@ -291,7 +306,7 @@ async def _run_pipeline(
     morphology_name: str,
     file_extension: str,
     content: bytes,
-    entity_payload: dict[str, Any],
+    entity_payload: MorphologyEntityPayload,
     single_point_soma_by_ext: dict[str, bool],
     *,
     store_if_invalid: bool = False,

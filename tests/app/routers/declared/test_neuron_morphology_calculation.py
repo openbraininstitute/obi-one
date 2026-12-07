@@ -129,6 +129,11 @@ def mock_io_for_test(monkeypatch):
     )
 
     monkeypatch.setattr(
+        "app.endpoints.morphology_metrics_calculation._get_entity",
+        lambda *_args, **_kwargs: None,
+    )
+
+    monkeypatch.setattr(
         "app.endpoints.morphology_metrics_calculation.upload_morphology_content",
         lambda *_args, **_kwargs: MagicMock(),
     )
@@ -265,19 +270,19 @@ def test_h5_upload_uses_original_path(client, monkeypatch):
 def test_prepare_entity_payload_default_name():
     metadata = MorphologyMetadata()
     payload = _prepare_entity_payload(metadata, "my_cell.swc")
-    assert payload["name"] == "Morphology: my_cell"
+    assert payload.name == "Morphology: my_cell"
 
 
 def test_prepare_entity_payload_test_name_replaced():
     metadata = MorphologyMetadata(name="test")
     payload = _prepare_entity_payload(metadata, "my_cell.swc")
-    assert payload["name"] == "Morphology: my_cell"
+    assert payload.name == "Morphology: my_cell"
 
 
 def test_prepare_entity_payload_custom_name_kept():
     metadata = MorphologyMetadata(name="My Custom Morphology")
     payload = _prepare_entity_payload(metadata, "my_cell.swc")
-    assert payload["name"] == "My Custom Morphology"
+    assert payload.name == "My Custom Morphology"
 
 
 def test_get_h5_analysis_path_h5_extension():
@@ -358,8 +363,8 @@ def test_validate_file_extension_none():
 def test_prepare_entity_payload_none_name():
     metadata = MorphologyMetadata(name=None)
     payload = _prepare_entity_payload(metadata, "neuron.asc")
-    assert payload["name"] == "Morphology: neuron"
-    assert payload["description"] == ""  # ruff: ignore[compare-to-empty-string]
+    assert payload.name == "Morphology: neuron"
+    assert payload.description == ""  # ruff: ignore[compare-to-empty-string]
 
 
 def test_asc_upload_success(client, monkeypatch):
@@ -527,7 +532,7 @@ class TestStoreInvalidMorphology:
         payload = _prepare_entity_payload(
             MorphologyMetadata(name="My morphology", store_if_invalid=True), "bad.swc"
         )
-        assert "store_if_invalid" not in payload
+        assert not hasattr(payload, "store_if_invalid")
 
     def test_system_error_during_conversion_stays_an_error(self, client, spies):
         """A system error during conversion (OSError, e.g. full disk) is not a bad file.
@@ -662,19 +667,15 @@ class TestStoreInvalidMorphology:
         """The real CellMorphology is built with the disqualified status, not just passed along."""
         client = MagicMock()
         client.register_entity.side_effect = lambda entity: entity
-        client.search_entity.return_value.one_or_none.return_value = (
-            PlaceholderCellMorphologyProtocol(
-                name="placeholder-protocol",
-                description="",
-                generation_type="placeholder",
-            )
+        protocol = PlaceholderCellMorphologyProtocol(
+            name="placeholder-protocol", description="", generation_type="placeholder"
         )
 
         morphology = register_morphology(
             client,
             name="My morphology",
             description="",
-            cell_morphology_protocol_id=uuid.uuid4(),
+            cell_morphology_protocol=protocol,
             lifecycle_status=EntityLifecycleStatus.disqualified,
         )
 
