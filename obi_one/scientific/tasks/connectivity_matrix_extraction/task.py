@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 from typing import ClassVar
 
+import bluepysnap
 import entitysdk.client
 from conntility.connectivity import ConnectivityMatrix
 
@@ -29,6 +30,10 @@ class ConnectivityMatrixExtractionTask(Task):
         "layer",
         "synapse_class",
     )
+
+    # Stored when the nodes have none of the default attributes, as in point-neuron (e.g. NEST)
+    # exports: every non-virtual population has a model_template.
+    FALLBACK_ATTRIBUTES: ClassVar[tuple[str, ...]] = ("model_template",)
 
     OUTPUT_MATRIX: ClassVar[str] = "connectivity_matrix.h5"
     OUTPUT_CONFIG: ClassVar[str] = "matrix_config.json"
@@ -75,19 +80,34 @@ class ConnectivityMatrixExtractionTask(Task):
         with config_file.open("w", encoding="utf-8") as f:
             json.dump(config_dict, f, indent=2)
 
-    def node_properties(self) -> tuple[str, ...]:
-        """The node attributes to store as the matrix's node table: the configured or default ones.
+    def node_properties(self, circuit: bluepysnap.Circuit, edge_population: str) -> tuple[str, ...]:
+        """The node attributes to store as the matrix's node table.
+
+        Unless configured, the default attributes that the nodes of `edge_population` have, or
+        else the fallback ones: a circuit need not have them all (e.g. point-neuron exports).
 
         Raises:
-            ValueError: If none are configured. conntility then writes no node table, and the
-                matrix cannot be read back.
+            ValueError: If none are configured, or the nodes have none of the defaults and
+                fallbacks. conntility would then write no node table, and the matrix could not
+                be read back.
         """
-        if self.config.initialize.node_attributes is None:
-            return self.DEFAULT_ATTRIBUTES
-        if not self.config.initialize.node_attributes:
+        attributes = self.config.initialize.node_attributes
+        if attributes is None:
+            edges = circuit.edges[edge_population]
+            available = set(edges.source.property_names) & set(edges.target.property_names)
+            attributes = tuple(a for a in self.DEFAULT_ATTRIBUTES if a in available) or tuple(
+                a for a in self.FALLBACK_ATTRIBUTES if a in available
+            )
+            if not attributes:
+                msg = (
+                    f"At least one node attribute is needed: the nodes of '{edge_population}' "
+                    f"have none of {self.DEFAULT_ATTRIBUTES + self.FALLBACK_ATTRIBUTES}."
+                )
+                raise ValueError(msg)
+        if not attributes:
             msg = "At least one node attribute is needed: the matrix stores them as its node table."
             raise ValueError(msg)
-        return self.config.initialize.node_attributes  # ty:ignore[invalid-return-type]
+        return tuple(attributes)  # ty:ignore[invalid-return-type]
 
     def execute(
         self,
@@ -125,7 +145,7 @@ class ConnectivityMatrixExtractionTask(Task):
         output_file, config_file = self._prepare_output_files(edge_popul)  # ty:ignore[invalid-argument-type]
 
         # Extract connectivity matrix
-        node_props = self.node_properties()
+        node_props = self.node_properties(c, edge_popul)  # ty:ignore[invalid-argument-type]
         load_cfg = {
             "loading": {
                 "properties": node_props,

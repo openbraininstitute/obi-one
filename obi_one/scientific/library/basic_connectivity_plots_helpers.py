@@ -51,6 +51,16 @@ CANONICAL_EXC = "exc"
 CANONICAL_INH = "inh"
 CANONICAL_NA = "n/a"
 
+# Coordinates used by the within-distance statistics and the x-y network plot.
+POSITIONS_2D = ("x", "y")
+POSITIONS_3D = ("x", "y", "z")
+
+
+def has_columns(conn: ConnectivityMatrix, columns: tuple[str, ...]) -> bool:
+    """Whether the matrix's node table has all the given columns, e.g. node positions."""
+    return all(column in conn.vertex_properties for column in columns)
+
+
 # A matplotlib colour, either a named/hex string or an RGBA tuple (as returned by a Colormap).
 Color = str | tuple[float, float, float, float]
 
@@ -645,29 +655,31 @@ def plot_connection_probability_stats(
 ) -> plt.Figure:
     """Plot overall and within-100 um connection probabilities, with a legend and cartoons.
 
-    The within-distance panel is left empty when ``global_conn_probs["within"]`` is None,
-    e.g. for nodes without positions.
+    The within-distance panel is left out when ``global_conn_probs["within"]`` is None, e.g.
+    for nodes without positions; the figure is then narrower, its other panels the same size.
     """
+    full, within = global_conn_probs["full"], global_conn_probs["within"]
+    if full is None:
+        msg = "The overall connection probabilities are needed."
+        raise ValueError(msg)
+    # Panels and the spacers between them: overall, (spacer, within,) spacer, legend.
+    width_ratios = [1, 0.2, 0.6] if within is None else [1, 0.2, 1, 0.2, 0.6]
     fig, axs = plt.subplots(
         1,
-        5,
-        figsize=(full_width, full_width // 3),
-        gridspec_kw={"width_ratios": [1, 0.2, 1, 0.2, 0.6]},
+        len(width_ratios),
+        figsize=(full_width * sum(width_ratios) / 3, full_width // 3),
+        gridspec_kw={"width_ratios": width_ratios},
     )
     axs[0].set_title("Connection probabilities overall", y=1.1, fontsize=14)
 
     # Global connection probabilities
-    axs[0], bars, labels = plot_global_connection_probability(axs[0], global_conn_probs["full"])  # ty:ignore[invalid-argument-type]
-    if global_conn_probs["within"] is None:
-        axs[2].set_visible(False)
-    else:
+    axs[0], bars, labels = plot_global_connection_probability(axs[0], full)
+    if within is not None:
         axs[2].set_title("Connection probabilities within 100um", y=1.1, fontsize=14)
-        axs[2], bars, labels = plot_global_connection_probability(
-            axs[2], global_conn_probs["within"]
-        )
+        axs[2], bars, labels = plot_global_connection_probability(axs[2], within)
 
     # Cartoons and labels
-    ax = axs[4]
+    ax = axs[-1]
     inset_ax1 = inset_axes(ax, width="100%", height="20%", loc="upper left")
     inset_ax2 = inset_axes(
         ax,
@@ -700,7 +712,7 @@ def plot_connection_probability_stats(
     )
     inset_ax4.set_title("Out-degree", fontsize=10, y=0.8)
 
-    for ax in [axs[1], axs[3]]:
+    for ax in axs[1:-1:2]:
         ax.set_axis_off()  # Axes created just for white space
 
     return fig

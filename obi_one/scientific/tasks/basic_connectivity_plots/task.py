@@ -27,11 +27,14 @@ with contextlib.suppress(ImportError):  # Connectivity helpers (optional)
     from obi_one.scientific.library.basic_connectivity_plots_helpers import (
         CANONICAL_EXC,
         CANONICAL_INH,
+        POSITIONS_2D,
+        POSITIONS_3D,
         assemble_property_colormapping,
         compute_global_connectivity,
         connection_probability_pathway,
         connection_probability_within_pathway,
         find_canonical_synapse_classes,
+        has_columns,
         in_out_degree,
         plot_connection_probability_pathway_stats,
         plot_connection_probability_stats,
@@ -52,15 +55,6 @@ L = logging.getLogger(__name__)
 FULL_WIDTH = 16
 CIRCULAR_FIGSIZE = (10, 10)
 PROPERTY_TABLE_FIGSIZE = (5, 2)
-
-# Coordinates used by the within-distance statistics and the x-y network plot.
-POSITIONS_2D = ("x", "y")
-POSITIONS_3D = ("x", "y", "z")
-
-
-def has_columns(conn: ConnectivityMatrix, columns: tuple[str, ...]) -> bool:
-    """Whether the matrix's node table has all the given columns, e.g. node positions."""
-    return all(column in conn.vertex_properties for column in columns)
 
 
 class BasicConnectivityPlotsTask(Task):

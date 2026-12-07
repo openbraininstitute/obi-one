@@ -277,9 +277,20 @@ def test_basic_connectivity_plots_without_synapse_class_or_positions(tmp_path, m
 
 
 def test_connection_probability_stats_without_within_panel():
-    fig = basic_connectivity_plots.plot_connection_probability_stats(
-        4, {"full": np.array([0.1, 0.05, 0.02, 0.01]), "within": None}
+    """Without positions the within-distance panel is left out, not left as a gap."""
+    densities = np.array([0.1, 0.05, 0.02, 0.01])
+    without = basic_connectivity_plots.plot_connection_probability_stats(
+        4, {"full": densities, "within": None}
     )
-    assert fig.axes[0].get_visible()
-    assert not fig.axes[2].get_visible()
-    plt.close(fig)
+    with_within = basic_connectivity_plots.plot_connection_probability_stats(
+        4, {"full": densities, "within": densities}
+    )
+
+    titles = [ax.get_title() for ax in without.axes]
+    assert "Connection probabilities overall" in titles
+    assert not any("within" in title for title in titles)
+    assert all(ax.get_visible() for ax in without.axes)
+    # The panels keep their size: the figure loses the within panel's width and its spacer.
+    assert without.get_figwidth() == pytest.approx(with_within.get_figwidth() * 1.8 / 3)
+    plt.close(without)
+    plt.close(with_within)
