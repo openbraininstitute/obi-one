@@ -6,7 +6,7 @@ import traceback
 from contextlib import ExitStack, suppress
 from http import HTTPStatus
 from pathlib import Path
-from typing import Annotated, Final, Self
+from typing import Annotated, Final
 from uuid import UUID
 
 import entitysdk
@@ -21,13 +21,17 @@ from entitysdk.models import (
     Subject,
 )
 from entitysdk.models.core import Identifiable
-from entitysdk.types import EntityLifecycleStatus, RepairPipelineType
+from entitysdk.types import EntityLifecycleStatus
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel
 
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
+from app.schemas.morphology_registration import (
+    MorphologyEntityPayload,
+    MorphologyMetadata,
+    MorphologyRegistrationResponse,
+)
 from app.services.morphology import (
     DEFAULT_SINGLE_POINT_SOMA_BY_EXT,
     MorphologyFileError,
@@ -58,14 +62,6 @@ BRAIN_LOCATION_MIN_DIMENSIONS: Final[int] = 3
 
 
 router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(user_verified)])
-
-
-class MorphologyRegistrationResponse(BaseModel):
-    entity_id: str
-    measurement_entity_id: str | None
-    morphology_name: str
-    lifecycle_status: EntityLifecycleStatus
-    validation_error: str | None
 
 
 def _handle_empty_file(file: UploadFile) -> None:
@@ -117,44 +113,16 @@ def _get_h5_analysis_path(
     return original_file_path
 
 
-class MorphologyMetadata(BaseModel):
-    name: str | None = None
-    description: str | None = None
-    license_id: str | None = None
-    subject_id: str | None = None
-    species_id: str | None = None
-    strain_id: str | None = None
-    brain_region_id: str | None = None
-    repair_pipeline_state: RepairPipelineType | None = None
-    cell_morphology_protocol_id: str | None = None
-    brain_location: list[float] | None = None
-    authorized_public: bool = False
-    published_in: str | None = None
-    single_point_soma_by_ext: dict[str, bool] | None = None
-    store_if_invalid: bool = False
-
-
-class MorphologyEntityPayload(BaseModel):
-    """The CellMorphology fields to register, built from the request metadata."""
-
-    name: str
-    description: str = ""
-    authorized_public: bool = False
-    brain_location: list[float] | None = None
-    subject_id: str | None = None
-    brain_region_id: str | None = None
-    license_id: str | None = None
-    cell_morphology_protocol_id: str | None = None
-    repair_pipeline_state: RepairPipelineType | None = None
-    published_in: str | None = None
-
-    @classmethod
-    def from_metadata(cls, metadata: MorphologyMetadata, original_filename: str) -> Self:
-        """Build the payload, naming the morphology after the file unless a name was given."""
-        fields = metadata.model_dump(exclude_none=True, include=set(cls.model_fields))
-        if fields.get("name") in {None, "test"}:
-            fields["name"] = f"Morphology: {pathlib.Path(original_filename).stem}"
-        return cls(**fields)
+def _prepare_entity_payload(
+    metadata: MorphologyMetadata, original_filename: str
+) -> MorphologyEntityPayload:
+    """Build the payload, naming the morphology after the file unless a name was given."""
+    fields = metadata.model_dump(
+        exclude_none=True, include=set(MorphologyEntityPayload.model_fields)
+    )
+    if fields.get("name") in {None, "test"}:
+        fields["name"] = f"Morphology: {pathlib.Path(original_filename).stem}"
+    return MorphologyEntityPayload(**fields)
 
 
 async def _parse_file_and_metadata(
@@ -401,7 +369,7 @@ async def morphology_metrics_calculation(
         metadata_obj,
     ) = await _parse_file_and_metadata(file, metadata)
 
-    entity_payload = MorphologyEntityPayload.from_metadata(metadata_obj, morphology_name)
+    entity_payload = _prepare_entity_payload(metadata_obj, morphology_name)
     single_point_soma_by_ext = (
         metadata_obj.model_dump().get("single_point_soma_by_ext")
         or DEFAULT_SINGLE_POINT_SOMA_BY_EXT

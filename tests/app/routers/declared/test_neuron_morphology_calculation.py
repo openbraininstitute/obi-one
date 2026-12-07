@@ -17,12 +17,12 @@ from fastapi import HTTPException
 
 from app.dependencies.entitysdk import get_client
 from app.endpoints.morphology_metrics_calculation import (
-    MorphologyEntityPayload,
-    MorphologyMetadata,
     _get_h5_analysis_path,
+    _prepare_entity_payload,
     _to_brain_location,
     _validate_file_extension,
 )
+from app.schemas.morphology_registration import MorphologyMetadata
 from app.services.morphology import (
     MorphologyFileError,
     MorphologyFiles,
@@ -269,19 +269,19 @@ def test_h5_upload_uses_original_path(client, monkeypatch):
 
 def test_entity_payload_default_name():
     metadata = MorphologyMetadata()
-    payload = MorphologyEntityPayload.from_metadata(metadata, "my_cell.swc")
+    payload = _prepare_entity_payload(metadata, "my_cell.swc")
     assert payload.name == "Morphology: my_cell"
 
 
 def test_entity_payload_test_name_replaced():
     metadata = MorphologyMetadata(name="test")
-    payload = MorphologyEntityPayload.from_metadata(metadata, "my_cell.swc")
+    payload = _prepare_entity_payload(metadata, "my_cell.swc")
     assert payload.name == "Morphology: my_cell"
 
 
 def test_entity_payload_custom_name_kept():
     metadata = MorphologyMetadata(name="My Custom Morphology")
-    payload = MorphologyEntityPayload.from_metadata(metadata, "my_cell.swc")
+    payload = _prepare_entity_payload(metadata, "my_cell.swc")
     assert payload.name == "My Custom Morphology"
 
 
@@ -362,7 +362,7 @@ def test_validate_file_extension_none():
 
 def test_entity_payload_none_name():
     metadata = MorphologyMetadata(name=None)
-    payload = MorphologyEntityPayload.from_metadata(metadata, "neuron.asc")
+    payload = _prepare_entity_payload(metadata, "neuron.asc")
     assert payload.name == "Morphology: neuron"
     assert payload.description == ""  # ruff: ignore[compare-to-empty-string]
 
@@ -529,7 +529,7 @@ class TestStoreInvalidMorphology:
 
     def test_opt_in_is_not_persisted_as_entity_metadata(self):
         """The opt-in is a request control, not something stored on the entity."""
-        payload = MorphologyEntityPayload.from_metadata(
+        payload = _prepare_entity_payload(
             MorphologyMetadata(name="My morphology", store_if_invalid=True), "bad.swc"
         )
         assert not hasattr(payload, "store_if_invalid")
