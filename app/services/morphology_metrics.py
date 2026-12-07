@@ -5,7 +5,6 @@ from uuid import UUID
 
 import entitysdk.client
 import entitysdk.exception
-from entitysdk.models.asset import Asset
 from entitysdk.models.cell_morphology import CellMorphology
 from entitysdk.types import AssetLabel
 from fastapi import HTTPException
@@ -74,20 +73,6 @@ def _run_analysis_with_temp_file(
         return run_morphology_analysis(tmp.name)
 
 
-def _select_morphology_asset(
-    morphology: CellMorphology,
-    expected_content_type: str,
-) -> Asset | None:
-    return next(
-        (
-            asset
-            for asset in morphology.assets
-            if asset.content_type == expected_content_type and asset.label == AssetLabel.morphology
-        ),
-        None,
-    )
-
-
 def compute_measurement_kinds(
     cell_morphology_id: UUID,
     db_client: entitysdk.client.Client,
@@ -99,7 +84,10 @@ def compute_measurement_kinds(
     )
 
     expected_content_type = MORPHOLOGY_FORMAT_TO_CONTENT_TYPE[morphology_format]
-    asset = _select_morphology_asset(morphology, expected_content_type)
+    asset = db_client.select_assets(
+        morphology,
+        {"content_type": expected_content_type, "label": AssetLabel.morphology},
+    ).first()
     if not asset:
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
