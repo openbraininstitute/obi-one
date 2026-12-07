@@ -842,20 +842,24 @@ class TestTaskInternals:
     @pytest.mark.parametrize(
         ("target_simulator", "skipped", "skip_validation"),
         [
-            ("NEST", frozenset(), False),
-            ("Brian2", frozenset(), False),
-            ("NEURON", frozenset(), False),
+            ("NEST", None, False),
+            ("Brian2", None, False),
+            ("NEURON", None, False),
             ("NEST", frozenset({TargetSimulator.NEST}), True),
         ],
     )
     def test_register_output_validates_unless_the_simulator_is_skipped(
         self, tmp_path: Path, target_simulator, skipped, skip_validation, monkeypatch
     ):
-        """Outputs are validated unless SIMULATORS_WITHOUT_SONATA_VALIDATION has their simulator."""
-        monkeypatch.setattr(
-            "obi_one.scientific.tasks.circuit_simplification.task.SIMULATORS_WITHOUT_SONATA_VALIDATION",
-            skipped,
-        )
+        """Outputs are validated unless SIMULATORS_WITHOUT_SONATA_VALIDATION has their simulator.
+
+        ``skipped=None`` keeps the shipped set: NEST, Brian2 and NEURON outputs must be validated.
+        """
+        if skipped is not None:
+            monkeypatch.setattr(
+                "obi_one.scientific.tasks.circuit_simplification.task.SIMULATORS_WITHOUT_SONATA_VALIDATION",
+                skipped,
+            )
         task = self._make_task(tmp_path)
         task.config.info = Info(campaign_name="test", campaign_description="test description")
         task._circuit_entity = MagicMock()

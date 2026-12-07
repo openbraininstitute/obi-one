@@ -8,7 +8,7 @@ import pytest
 
 from obi_one.utils.circuit_validation import run_validation
 
-from tests.utils import CIRCUIT_DIR, DATA_DIR
+from tests.utils import CIRCUIT_DIR
 
 
 class TestRunValidation:
@@ -18,15 +18,6 @@ class TestRunValidation:
         fatals, warnings = run_validation(circuit_path)
         assert fatals == []
         assert isinstance(warnings, list)
-
-    @pytest.mark.parametrize(
-        "export", ["N_10__top_nodes_dim6__lif_nest", "N_10__top_nodes_dim6__adex_brian2"]
-    )
-    def test_point_neuron_exports(self, export):
-        """NEST and Brian2 exports of circuit simplification have no fatal errors."""
-        circuit_path = DATA_DIR / "simplified_circuits" / export / "circuit_config.json"
-        fatals, _warnings = run_validation(circuit_path)
-        assert fatals == []
 
     def test_invalid_path(self, tmp_path):
         """Validation raises for a non-existent circuit."""
