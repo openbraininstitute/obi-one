@@ -65,7 +65,7 @@ jupyter-client==8.10.0
 jupyter-core==5.9.1
 kiwisolver==1.5.1
 lazy==2.0
-libsonata==0.2.4
+libsonata==0.3.1
 locket==1.0.0
 markdown-it-py==4.2.0
 markupsafe==3.0.4
@@ -134,7 +134,7 @@ scipy==1.18.1
 seaborn==0.13.2
 setuptools==84.2.1
 six==1.17.0
-sonata-simplify==0.3.2
+sonata-simplify==0.4.0
 sortedcontainers==2.4.0
 stack-data==0.6.3
 sympy==1.14.0
