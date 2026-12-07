@@ -27,14 +27,13 @@ router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(
 def grid_scan_parameters_count_endpoint(
     scan_config: ScanConfigsUnion,
 ) -> int:
-    L.info("scan_parameters_count_endpoint: %s", scan_config.scan_type)
-
     try:
         scan = ScanGenerationTask.from_config(
             scan_config,
             output_root="",
             coordinate_directory_option="ZERO_INDEX",
         )
+        L.info("scan_parameters_count_endpoint: %s", scan.scan_type)
 
         n_scan_coordinates = scan.coordinate_count()
     except ConfigValidationError as e:

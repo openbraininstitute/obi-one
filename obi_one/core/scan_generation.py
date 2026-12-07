@@ -67,7 +67,9 @@ class ScanGenerationTask(Task, abc.ABC):
     def _match_the_config_scan_type(self) -> Self:
         """Record this task's scan type in its config, or refuse a config that names another.
 
-        The config is copied before it is filled, so the caller's config is left as it was.
+        The scan type is filled on a shallow copy, so the caller's config keeps its unset scan
+        type. The blocks are shared with the copy, and `execute()` fills their references in
+        place, as before.
         """
         if self.form.scan_type is None:
             self.form = self.form.model_copy(update={"scan_type": self.scan_type})

@@ -110,7 +110,6 @@ def create_endpoint_for_scan_config(
         db_client: Annotated[entitysdk.client.Client, Depends(get_client)],
         form: model,  # ty:ignore[invalid-type-form]
     ) -> str:
-        L.info("generate_scan: %s", form.scan_type)
         L.info(db_client)
 
         if model is SchemaExampleScanConfig:
@@ -126,6 +125,7 @@ def create_endpoint_for_scan_config(
                 output_root=tdir,
                 coordinate_directory_option="ZERO_INDEX",
             )
+            L.info("generate_scan: %s", scan.scan_type)
             try:
                 scan.execute(db_client=db_client)
                 campaign = scan.form.campaign
