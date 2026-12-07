@@ -2,15 +2,20 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel, ValidationError
 
+from obi_one.core.deserializable_types import TYPE_MAP, load_class
+from obi_one.core.deserialize import deserialize_obi_object_from_json_file
 from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.path import NamedPath
 from obi_one.core.scan_generation import (
     SCAN_GENERATION_TASKS,
     CoupledScanGenerationTask,
     GridScanGenerationTask,
+    ScanGenerationTask,
 )
-from obi_one.core.single import SingleCoordinateScanParams
+from obi_one.core.serialization_constants import SCAN_CONFIG_FILENAME
+from obi_one.core.single import SingleConfigMixin, SingleCoordinateScanParams
 from obi_one.scientific.tasks.folder_compression.config import (
     FolderCompressionScanConfig,
     FolderCompressionSingleConfig,
@@ -201,6 +206,111 @@ class TestCoordinateCount:
         scan = SCAN_GENERATION_TASKS[scan_type](form=make_config(**init_kwargs))
         assert scan.coordinate_count() == expected
         assert len(scan.coordinate_parameters()) == expected
+
+
+def _single_config_classes():
+    """Every registered single config class whose optional extra is installed here."""
+    classes = []
+    for type_name in TYPE_MAP:
+        try:
+            cls = load_class(type_name)
+        except ImportError:
+            continue
+        if (
+            isinstance(cls, type)
+            and issubclass(cls, SingleConfigMixin)
+            and issubclass(cls, BaseModel)
+        ):
+            classes.append(cls)
+    return classes
+
+
+class TestScanTypeInTheConfig:
+    @pytest.mark.parametrize(
+        ("scan_type", "task"),
+        [
+            (None, GridScanGenerationTask),
+            (ScanType.grid, GridScanGenerationTask),
+            (ScanType.coupled, CoupledScanGenerationTask),
+        ],
+    )
+    def test_from_config_picks_the_task_of_the_scan_type(self, scan_type, task):
+        config = make_config(file_format=["gz", "bz2"])
+        config.scan_type = scan_type
+
+        assert type(ScanGenerationTask.from_config(config)) is task
+
+    @pytest.mark.parametrize("task", [GridScanGenerationTask, CoupledScanGenerationTask])
+    def test_an_unset_scan_type_takes_the_task_s_on_a_copy(self, task):
+        config = make_config(file_format=["gz", "bz2"])
+
+        scan = task(form=config)
+
+        assert scan.form.scan_type == task.scan_type
+        assert config.scan_type is None
+
+    @pytest.mark.parametrize(
+        ("task", "scan_type"),
+        [(CoupledScanGenerationTask, ScanType.grid), (GridScanGenerationTask, ScanType.coupled)],
+    )
+    def test_a_config_naming_the_other_scan_type_is_refused(self, task, scan_type):
+        config = make_config(file_format=["gz", "bz2"])
+        config.scan_type = scan_type
+
+        with pytest.raises(ValidationError, match="from_config"):
+            task(form=config)
+
+    def test_an_unset_scan_type_survives_a_save_and_reload(self):
+        config = make_config(file_format=["gz", "bz2"], file_name=["a", "b"])
+
+        reloaded = FolderCompressionScanConfig.model_validate(config.model_dump(mode="json"))
+
+        assert reloaded.scan_type is None
+        assert CoupledScanGenerationTask(form=reloaded).coordinate_count() == 2
+
+    @pytest.mark.parametrize("task", [GridScanGenerationTask, CoupledScanGenerationTask])
+    def test_a_scan_saved_before_the_field_loads_with_the_type_of_its_task(self, tmp_path, task):
+        path = tmp_path / SCAN_CONFIG_FILENAME
+        task(form=make_config(file_format=["gz", "bz2"])).serialize(path)
+        saved = json.loads(path.read_text())
+        del saved["form"]["scan_type"]
+        path.write_text(json.dumps(saved))
+
+        loaded = deserialize_obi_object_from_json_file(path)
+
+        assert type(loaded) is task
+        assert loaded.form.scan_type == task.scan_type
+
+    def test_the_saved_scan_records_its_scan_type(self, tmp_path):
+        config = make_config(file_format=["gz", "bz2"], file_name=["a", "b"])
+
+        make_coupled_scan(config, output_root=tmp_path).execute()
+
+        saved = json.loads((tmp_path / SCAN_CONFIG_FILENAME).read_text())
+        assert saved["form"]["scan_type"] == "coupled"
+
+    def test_single_configs_leave_the_scan_type_out(self, tmp_path):
+        config = make_config(file_format=["gz", "bz2"], file_name=["a", "b"])
+        scan = make_coupled_scan(config, output_root=tmp_path)
+        scan.execute()
+
+        for single in scan.single_configs:
+            assert "scan_type" not in single.model_dump()
+            assert "scan_type" not in json.loads(single.model_dump_json())
+        for saved in tmp_path.rglob("*.json"):
+            if saved.name != SCAN_CONFIG_FILENAME:
+                assert "scan_type" not in json.loads(saved.read_text())
+
+    def test_every_single_config_class_leaves_the_scan_type_out(self):
+        classes = _single_config_classes()
+
+        # Built on ScanConfig directly rather than cast from a scan config.
+        assert any(
+            "SimulationExecutionSingleConfig" in {base.__name__ for base in cls.__mro__}
+            for cls in classes
+        )
+        for cls in classes:
+            assert "_without_scan_type" in cls.__pydantic_decorators__.model_serializers, cls
 
 
 class TestCreateSingleConfigs:

@@ -3,12 +3,11 @@ from fastapi import APIRouter, Depends
 from app.dependencies.auth import user_verified
 from app.errors import internal_error, invalid_config_error
 from app.logger import L
-from app.types import ScanType, ScanTypeQuery
 from obi_one.core.exception import ConfigValidationError
 from obi_one.core.parametric_multi_values import (
     MAX_N_COORDINATES,
 )
-from obi_one.core.scan_generation import SCAN_GENERATION_TASKS
+from obi_one.core.scan_generation import ScanGenerationTask
 from obi_one.scientific.unions_and_references.scan_configs import (
     ScanConfigsUnion,
 )
@@ -22,18 +21,17 @@ router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(
     description=(
         "This calculates the number of coordinates for a scan configuration: the product of the "
         "number of values of the scanned parameters for a grid scan, their common number of "
-        "values for a coupled scan."
+        "values for a coupled scan, as the config's `scan_type` says (grid when unset)."
     ),
 )
 def grid_scan_parameters_count_endpoint(
     scan_config: ScanConfigsUnion,
-    scan_type: ScanTypeQuery = ScanType.grid,
 ) -> int:
-    L.info("scan_parameters_count_endpoint: %s", scan_type)
+    L.info("scan_parameters_count_endpoint: %s", scan_config.scan_type)
 
     try:
-        scan = SCAN_GENERATION_TASKS[scan_type](
-            form=scan_config,
+        scan = ScanGenerationTask.from_config(
+            scan_config,
             output_root="",
             coordinate_directory_option="ZERO_INDEX",
         )
@@ -43,12 +41,12 @@ def grid_scan_parameters_count_endpoint(
         L.info("Rejected unrunnable config: %s", e)
         raise invalid_config_error(str(e)) from e
     except Exception as e:
-        L.exception("Failed to count %s scan coordinates", scan_type)
+        L.exception("Failed to count scan coordinates")
         raise internal_error(str(e)) from e
 
     if n_scan_coordinates > MAX_N_COORDINATES:
         msg = (
-            f"Number of {scan_type} scan coordinates {n_scan_coordinates} "
+            f"Number of {scan.scan_type} scan coordinates {n_scan_coordinates} "
             f"exceeds maximum allowed {MAX_N_COORDINATES}."
         )
         raise invalid_config_error(msg)

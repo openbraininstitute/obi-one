@@ -349,6 +349,7 @@ def _check_generated_obi_config(tmp_path, scan):  # ruff: ignore[too-many-locals
     }
     form_dict = {
         "type": "CircuitSimulationScanConfig",
+        "scan_type": str(scan.scan_type),
         "timestamps": {"RegularTimestamps": ts_dict},
         "distributions": {},
         "stimuli": {"PoissonInputStimulus": poisson_dict, "SynchronousInputStimulus": sync_dict},

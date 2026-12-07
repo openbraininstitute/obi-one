@@ -7,11 +7,17 @@ from collections import OrderedDict
 from importlib.metadata import version
 from itertools import product
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar, Self
 
 import entitysdk
 from entitysdk.models.activity import Activity
-from pydantic import PrivateAttr, SerializeAsAny, ValidationError, field_validator
+from pydantic import (
+    PrivateAttr,
+    SerializeAsAny,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from obi_one.core.block import Block
 from obi_one.core.deserializable_types import load_class
@@ -49,6 +55,33 @@ class ScanGenerationTask(Task, abc.ABC):
             form_cls = load_class(v["type"])
             return form_cls.model_validate(v)  # ty:ignore[unresolved-attribute]
         return v
+
+    scan_type: ClassVar[ScanType | None] = None
+
+    @classmethod
+    def from_config(cls, config: ScanConfig, **kwargs: Any) -> "ScanGenerationTask":
+        """The scan generation task of the config's scan type, grid when it names none."""
+        return SCAN_GENERATION_TASKS[config.scan_type or ScanType.grid](form=config, **kwargs)
+
+    @model_validator(mode="after")
+    def _match_the_config_scan_type(self) -> Self:
+        """Record this task's scan type in its config, or refuse a config that names another.
+
+        The config is copied before it is filled, so the caller's config is left as it was.
+        """
+        if self.scan_type is None:
+            return self
+        if self.form.scan_type is None:
+            self.form = self.form.model_copy(update={"scan_type": self.scan_type})
+        elif self.form.scan_type != self.scan_type:
+            msg = (
+                f"The config's scan_type is '{self.form.scan_type}', but "
+                f"{type(self).__name__} makes a {self.scan_type} scan. Set scan_type to "
+                f"'{self.scan_type}', or build the task with ScanGenerationTask.from_config() "
+                "to follow the config."
+            )
+            raise ConfigValidationError(msg)
+        return self
 
     _single_configs: list[SingleConfigMixin] = PrivateAttr(default=[])
     _campaign_generation: Activity | None = PrivateAttr(default=None)
@@ -327,6 +360,8 @@ class ScanGenerationTask(Task, abc.ABC):
 class GridScanGenerationTask(ScanGenerationTask):
     """Description."""
 
+    scan_type: ClassVar[ScanType] = ScanType.grid
+
     def coordinate_count(self) -> int:
         """The product of the number of values of every parameter that holds several."""
         return math.prod(
@@ -395,6 +430,8 @@ def _coupled_length(multi_value_parameters: list[MultiValueScanParam]) -> int:
 class CoupledScanGenerationTask(ScanGenerationTask):
     """Description."""
 
+    scan_type: ClassVar[ScanType] = ScanType.coupled
+
     def coordinate_count(self) -> int:
         """The number of values the parameters that hold several have in common."""
         return _coupled_length(self.multiple_value_parameters())
@@ -433,6 +470,5 @@ class CoupledScanGenerationTask(ScanGenerationTask):
 
 
 SCAN_GENERATION_TASKS: dict[ScanType, type[ScanGenerationTask]] = {
-    ScanType.grid: GridScanGenerationTask,
-    ScanType.coupled: CoupledScanGenerationTask,
+    task.scan_type: task for task in (GridScanGenerationTask, CoupledScanGenerationTask)
 }

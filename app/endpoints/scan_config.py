@@ -9,11 +9,10 @@ from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
 from app.errors import internal_error, invalid_config_error
 from app.logger import L
-from app.types import ScanType, ScanTypeQuery
 from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.run_tasks import run_tasks_for_generated_scan
 from obi_one.core.scan_config import ScanConfig
-from obi_one.core.scan_generation import SCAN_GENERATION_TASKS, ScanGenerationTask
+from obi_one.core.scan_generation import ScanGenerationTask
 from obi_one.scientific.tasks.build_synaptome.config import (
     MEModelSynapticModelPlacementScanConfig,
 )
@@ -92,7 +91,8 @@ def create_endpoint_for_scan_config(
 ) -> None:
     """Create a FastAPI endpoint for generating scans based on an OBI ScanConfig model.
 
-    The endpoint keeps its `-grid` path for existing clients; `scan_type` picks grid or coupled.
+    The endpoint keeps its `-grid` path for existing clients; the config's `scan_type` picks
+    grid or coupled.
     """
     # model_name: model in lowercase with underscores between words and "Forms" removed (i.e.
     # 'morphology_metrics_example')
@@ -109,9 +109,8 @@ def create_endpoint_for_scan_config(
     def endpoint(
         db_client: Annotated[entitysdk.client.Client, Depends(get_client)],
         form: model,  # ty:ignore[invalid-type-form]
-        scan_type: ScanTypeQuery = ScanType.grid,
     ) -> str:
-        L.info("generate_scan: %s", scan_type)
+        L.info("generate_scan: %s", form.scan_type)
         L.info(db_client)
 
         if model is SchemaExampleScanConfig:
@@ -120,8 +119,8 @@ def create_endpoint_for_scan_config(
 
         campaign = None
         with tempfile.TemporaryDirectory() as tdir:
-            scan = SCAN_GENERATION_TASKS[scan_type](
-                form=form,
+            scan = ScanGenerationTask.from_config(
+                form,
                 # TODO: output_root=settings.OUTPUT_DIR / "fastapi_test" / model_name
                 #        / "grid_scan", => ERA001 Found commented-out code
                 output_root=tdir,
