@@ -3,7 +3,7 @@
 import logging
 import pathlib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import Any, TypeVar
 from uuid import UUID
 
 from entitysdk import Client
@@ -28,9 +28,6 @@ from entitysdk.types import (
 )
 
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
-
-if TYPE_CHECKING:
-    from entitysdk.models.cell_morphology_protocol import CellMorphologyProtocolUnion
 
 L = logging.getLogger(__name__)
 
@@ -134,7 +131,7 @@ def register_morphology(
 
     morphology_protocol = _get_entity(cell_morphology_protocol_id, CellMorphologyProtocol)
     morphology = CellMorphology(
-        cell_morphology_protocol=cast("CellMorphologyProtocolUnion", morphology_protocol),
+        cell_morphology_protocol=morphology_protocol,
         repair_pipeline_state=repair_pipeline_state,
         name=name,
         description=description,
