@@ -1,6 +1,7 @@
 """Each launched task must import with only the optional packages its launch deps provide."""
 
 import ast
+import json
 import re
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import sys
@@ -154,52 +155,73 @@ def launch_deps_by_task_type() -> dict[TaskType, Path]:
 _LAUNCH_DEPS_BY_TASK = launch_deps_by_task_type()
 
 
-@pytest.mark.parametrize(
-    ("task_type", "in_path"),
-    sorted(_LAUNCH_DEPS_BY_TASK.items(), key=lambda item: item[0].name),
-)
-def test_task_imports_with_only_its_launch_optional_packages(task_type: TaskType, in_path: Path):
-    """Import the task's classes with every optional package outside its deps blocked."""
-    spec = TASK_SPECS.get(task_type)
-    if spec is None or spec.task_ref is None:
-        pytest.skip(f"{task_type.name} has no TASK_SPECS task_ref")
-
-    allowed = _parse_in_allowed_imports(in_path)
-    blocked = sorted(_ALL_OPTIONAL_IMPORT_NAMES - allowed)
-    refs = [ref for ref in (spec.task_ref, spec.single_config_ref, spec.scan_config_ref) if ref]
-    ref_repr = ", ".join(repr(ref) for ref in refs)
-    blocked_repr = repr(blocked)
-
-    script = f"""
+# Runs in one subprocess to import the shared heavy deps once. Before each group of tasks with the
+# same blocked set, obi_one and all optional packages are dropped from sys.modules.
+_IMPORT_CHECK_SCRIPT = """
+import json
 import sys
-
-BLOCK = set({blocked_repr})
-
-class BlockFinder:
-    def find_spec(self, fullname, path, target=None):
-        top = fullname.split(".", 1)[0]
-        if top in BLOCK:
-            raise ImportError(f"blocked optional package: {{fullname}}")
-        return None
-
-for name in list(sys.modules):
-    if name.split(".", 1)[0] in BLOCK:
-        del sys.modules[name]
-
-sys.meta_path.insert(0, BlockFinder())
+import traceback
 
 from obi_one.utils.lazy_import import import_class
 
-for ref in ({ref_repr},):
-    import_class(ref)
+GROUPS = json.loads(sys.argv[1])
+OPTIONAL = set(json.loads(sys.argv[2]))
+BLOCK = set()
 
-loaded = [m for m in sys.modules if m.split(".", 1)[0] in BLOCK]
-assert not loaded, loaded
+
+class BlockFinder:
+    def find_spec(self, fullname, path, target=None):
+        if fullname.split(".", 1)[0] in BLOCK:
+            raise ImportError(f"blocked optional package: {fullname}")
+        return None
+
+
+sys.meta_path.insert(0, BlockFinder())
+failures = {}
+for blocked, tasks in GROUPS:
+    BLOCK.clear()
+    for name in list(sys.modules):
+        if name.split(".", 1)[0] in OPTIONAL | {"obi_one"}:
+            del sys.modules[name]
+    BLOCK.update(blocked)
+    for task, refs in tasks:
+        try:
+            for module, cls in refs:
+                import_class((module, cls))
+            loaded = sorted(m for m in sys.modules if m.split(".", 1)[0] in BLOCK)
+            assert not loaded, f"blocked packages loaded: {loaded}"
+        except BaseException:
+            failures[task] = traceback.format_exc()
+print(json.dumps(failures))
 """
-    subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-        [sys.executable, "-c", script],
+
+
+def test_task_imports_with_only_its_launch_optional_packages():
+    """Import each task's classes with every optional package outside its launch deps blocked."""
+    groups: dict[tuple[str, ...], list] = {}
+    for task_type, in_path in sorted(_LAUNCH_DEPS_BY_TASK.items(), key=lambda item: item[0].name):
+        spec = TASK_SPECS.get(task_type)
+        if spec is None:
+            continue
+        refs = [ref for ref in (spec.task_ref, spec.single_config_ref, spec.scan_config_ref) if ref]
+        blocked = tuple(sorted(_ALL_OPTIONAL_IMPORT_NAMES - _parse_in_allowed_imports(in_path)))
+        groups.setdefault(blocked, []).append((task_type.name, refs))
+    assert groups
+
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+        [
+            sys.executable,
+            "-c",
+            _IMPORT_CHECK_SCRIPT,
+            json.dumps(list(groups.items())),
+            json.dumps(sorted(_ALL_OPTIONAL_IMPORT_NAMES)),
+        ],
+        capture_output=True,
+        text=True,
         check=True,
     )
+    failures = json.loads(result.stdout.strip().splitlines()[-1])
+    assert not failures, "\n".join(f"{task}:\n{tb}" for task, tb in failures.items())
 
 
 def test_launch_deps_mapping_covers_obi_one_code_tasks():
