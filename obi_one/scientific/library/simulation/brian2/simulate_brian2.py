@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # ruff: file-ignore[assert]
 import contextlib
+import json
 import logging
 import math
 import os
@@ -50,6 +51,10 @@ MILLISECONDS_PER_SECOND = 1000.0
 # Wall-clock seconds between two lines of `SimulationProgress`.
 PROGRESS_REPORT_PERIOD_SECONDS = 2.0
 
+# Population types of a Brian2 circuit (`sonata_brian2` page of the SONATA extension).
+BRIAN2_POINT = "brian2_point"
+VIRTUAL = "virtual"
+
 
 class NetworkOperation(BaseModel):
     """Operations to apply to the brian2.Network after an event fires."""
@@ -76,32 +81,76 @@ class Event(BaseModel):
     func: Callable[[float, "Brian2Network"], NetworkOperation]
 
 
-class ReplaySynapses(BaseModel):
-    """The synapses that deliver replayed spikes: copies of some of the circuit's edges."""
+class EdgeSynapses(BaseModel):
+    """Synapses built from the edges of one edge population.
+
+    Either the population's own synapses, between two `brian2_point` populations, or those
+    that deliver replayed spikes: copies of some of its edges.
+    """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
+    edge_population: str
     synapses: brian2.Synapses
-    # Synapse `k` copies circuit edge `edge_ids[k]`, which is how a connection override finds it.
-    edge_ids: np.ndarray
-    # As `Brian2Network.synapse_weights`, for these synapses.
+    # Synapse `k` copies circuit edge `edge_ids[k]`, which is how a connection override finds
+    # it; None when synapse `k` is edge `k`, as for the population's own synapses.
+    edge_ids: np.ndarray | None
+    # The synaptic weights as the circuit defines them. Connection overrides scale these rather
+    # than the current weights, so one override never compounds another.
     synapse_weights: brian2.Quantity
+
+    def indices(self, edge_ids: np.ndarray) -> np.ndarray:
+        """The indices of the synapses that copy `edge_ids`."""
+        if self.edge_ids is None:
+            return edge_ids
+        return np.flatnonzero(np.isin(self.edge_ids, edge_ids))
 
 
 class Brian2Network(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
-    neurons: brian2.NeuronGroup
-    synapses: brian2.Synapses
-    # The synaptic weights as the circuit defines them. Connection overrides scale these rather
-    # than the current weights, so one override never compounds another.
-    synapse_weights: brian2.Quantity
-    spike_monitor: brian2.SpikeMonitor
-    state_monitor: brian2.StateMonitor | None
+    # One NeuronGroup, spike monitor and, if recorded, state monitor per `brian2_point`
+    # population, by population name.
+    neurons: dict[str, brian2.NeuronGroup]
+    synapses: list[EdgeSynapses]
+    spike_monitors: dict[str, brian2.SpikeMonitor]
+    state_monitors: dict[str, brian2.StateMonitor]
     inputs: list
-    replay_synapses: list[ReplaySynapses]
-    report_id_mapping: np.ndarray
+    replay_synapses: list[EdgeSynapses]
+    report_id_mappings: dict[str, np.ndarray]
     events: list[Event]
+
+
+def _point_populations(circuit: bluepysnap.Circuit) -> list[str]:
+    """The `brian2_point` node populations; any other node population must be `virtual`."""
+    config = circuit.to_libsonata
+    point = []
+    for name in sorted(circuit.nodes.population_names):
+        population_type = config.node_population_properties(name).type
+        if population_type == BRIAN2_POINT:
+            point.append(name)
+        elif population_type != VIRTUAL:
+            msg = (
+                f"Node population `{name}` has type `{population_type}`; a Brian2 circuit has "
+                f"`{BRIAN2_POINT}` and `{VIRTUAL}` populations only"
+            )
+            raise RuntimeError(msg)
+    if not point:
+        msg = f"A Brian2 circuit needs a `{BRIAN2_POINT}` population"
+        raise RuntimeError(msg)
+    return point
+
+
+def _node_ids(simulation: bluepysnap.Simulation, node_set: str, population: str) -> np.ndarray:
+    """The ids of the nodes of `population` in `node_set`.
+
+    A node set that filters on a property `population` lacks selects none of its nodes, as in
+    bluepysnap's queries over the whole circuit: e.g. an `mtype` node set and a virtual
+    population.
+    """
+    nodes = simulation.circuit.nodes[population].to_libsonata
+    ids = simulation.node_sets[node_set].get_ids(nodes, raise_missing_property=False)
+    return np.asarray(ids, dtype=np.int64)
 
 
 class CurrentStimulator(ABC):
@@ -112,13 +161,11 @@ class CurrentStimulator(ABC):
             raise RuntimeError(msg)
         self.config = config
 
-    def get_selection(
-        self, node_sets: libsonata.NodeSets, population: libsonata.NodePopulation
-    ) -> libsonata.Selection:
-        """Return the selection of neurons from `population` that this stimulus applies to."""
+    def get_node_ids(self, simulation: bluepysnap.Simulation, population_name: str) -> np.ndarray:
+        """Return the ids of the neurons of `population_name` that this stimulus applies to."""
         if self.config.node_set == "All":
-            return population.select_all()
-        return node_sets.materialize(self.config.node_set, population)
+            return np.arange(simulation.circuit.nodes[population_name].size)
+        return _node_ids(simulation, self.config.node_set, population_name)
 
     def get_currents(self, dt: float, simulation_length: float) -> brian2.TimedArray:
         """Uses `_get_currents` to create a TimedArray to be used for simulation."""
@@ -255,12 +302,30 @@ class FloatUnit(BaseModel):
         return {"value": v[0], "unit": _convert_to_known_unit(v[1])}
 
 
+def _convert_units(v: dict[str, str]) -> dict[str, brian2.Unit | int]:
+    return {k: _convert_to_known_unit(unit) for k, unit in v.items()}
+
+
 class NeuronTemplate(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     params: NeuronParams
     namespace: dict[str, FloatUnit] = {}
+    # Per-node parameters, read from `/0/dynamics_params/<name>` of the nodes file.
+    dynamics_params: dict[str, brian2.Unit | int] = {}
     initial: dict[str, FloatUnit] = {}
+
+    @field_validator("dynamics_params", mode="before")
+    @classmethod
+    def convert_units(cls, v: dict[str, str]) -> dict[str, brian2.Unit | int]:
+        return _convert_units(v)
+
+    @model_validator(mode="after")
+    def check_per_node_parameters(self) -> "NeuronTemplate":
+        if both := sorted(set(self.dynamics_params) & set(self.namespace)):
+            msg = f"Per-node parameters {both} must not also be in the template's `namespace`"
+            raise ValueError(msg)
+        return self
 
 
 class SynapseParams(BaseModel):
@@ -273,18 +338,53 @@ class SynapseTemplate(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     params: SynapseParams
-    dynamics: dict[str, brian2.Unit | int]
+    # Per-edge values, read from `/0/dynamics_params/<name>` of the edges file, or `/0/<name>`
+    # in circuits written before `dynamics_params` (e.g. the `/0/w` of FlyWire). `delay` is read
+    # from the standard `/0/delay`.
+    dynamics_params: dict[str, brian2.Unit | int] = {}
 
-    @field_validator("dynamics", mode="before")
+    @model_validator(mode="before")
     @classmethod
-    def convert_list(cls, v: dict[str, str]) -> dict[str, brian2.Unit | int]:
-        return {k: _convert_to_known_unit(v) for k, v in v.items()}
+    def rename_dynamics(cls, v: dict) -> dict:
+        """`dynamics` is the earlier name of `dynamics_params`."""
+        if isinstance(v, dict) and "dynamics" in v:
+            if "dynamics_params" in v:
+                msg = "A synapse template has `dynamics_params` or `dynamics`, not both"
+                raise ValueError(msg)
+            v = {**v, "dynamics_params": v["dynamics"]}
+            del v["dynamics"]
+        return v
+
+    @field_validator("dynamics_params", mode="before")
+    @classmethod
+    def convert_units(cls, v: dict[str, str]) -> dict[str, brian2.Unit | int]:
+        return _convert_units(v)
 
 
-def _get_single_node_population(circuit: bluepysnap.Circuit) -> str:
-    """Make sure there is only one node population, and retrieve its name."""
-    assert len(circuit.nodes.population_names) == 1, "Only one population supported"
-    return next(iter(circuit.nodes.population_names))
+def _template_path(models_dir: str, template: str) -> Path:
+    """The file of a `json:<name>` model template: `<models_dir>/<name>.json`."""
+    prefix, _, name = template.partition(":")
+    if prefix != "json" or not name or re.search(r"[/\\]", name) or ".." in name:
+        msg = f"Expecting a model template `json:<name>` naming a file, got `{template}`"
+        raise RuntimeError(msg)
+    if not models_dir:
+        msg = f"No `point_neuron_models_dir` to find the model template `{template}` in"
+        raise RuntimeError(msg)
+    return Path(models_dir) / f"{name}.json"
+
+
+def _population_template(
+    population: libsonata.NodePopulation | libsonata.EdgePopulation,
+) -> str:
+    """The model template of a population, which is the same for all its nodes or edges."""
+    if "model_template" in population.enumeration_names:
+        templates = set(population.enumeration_values("model_template"))
+    else:
+        templates = set(population.get_attribute("model_template", population.select_all()))
+    if len(templates) != 1:
+        msg = f"Population `{population.name}` needs one model template, found: {sorted(templates)}"
+        raise RuntimeError(msg)
+    return next(iter(templates))
 
 
 def _get_close_spikes(ids: np.ndarray, times: np.ndarray, window: float) -> np.ndarray:
@@ -304,6 +404,15 @@ def _get_close_spikes(ids: np.ndarray, times: np.ndarray, window: float) -> np.n
     return result_mask
 
 
+def _edge_values(
+    edge_pop: libsonata.EdgePopulation, name: str, selection: libsonata.Selection
+) -> np.ndarray:
+    """The values of the template's per-edge `name` for the edges in `selection`."""
+    if name != "delay" and name in edge_pop.dynamics_attribute_names:
+        return edge_pop.get_dynamics_attribute(name, selection)
+    return edge_pop.get_attribute(name, selection)
+
+
 def _build_synapses(
     source: brian2.NeuronGroup | brian2.SpikeGeneratorGroup,
     target: brian2.NeuronGroup,
@@ -316,7 +425,7 @@ def _build_synapses(
     Args:
         source: The presynaptic group (NeuronGroup or SpikeGeneratorGroup).
         target: The postsynaptic NeuronGroup.
-        synapse_template: Template defining synapse model, on_pre, delay, and dynamics.
+        synapse_template: Template defining synapse model, on_pre, delay, and dynamics_params.
         edge_pop: The libsonata EdgePopulation to read connectivity and attributes from.
         selection: The libsonata Selection specifying which edges to instantiate.
 
@@ -349,45 +458,40 @@ def _build_synapses(
         else synapse_template.params.delay.get()
     )
 
-    for name, unit in synapse_template.dynamics.items():
-        values = edge_pop.get_attribute(name, selection) * unit
-        setattr(syn, name, values)
+    # Per-edge values, including a per-edge `delay`, replace the template's.
+    for name, unit in synapse_template.dynamics_params.items():
+        setattr(syn, name, _edge_values(edge_pop, name, selection) * unit)
 
     return syn
 
 
-def _get_spike_replay(
-    simulation: bluepysnap.Simulation,
-    input_: bluepysnap.input.SynapseReplay,
-    n0: brian2.NeuronGroup,
-    synapse_template: SynapseTemplate,
-) -> tuple[brian2.SpikeGeneratorGroup, ReplaySynapses] | None:
-    """Create a SpikeGeneratorGroup from a spike file and network connectivity.
+def _replayed_spikes(
+    name: str, input_: bluepysnap.input.SynapseReplay, population_name: str, dt: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """The node ids and times of the spikes of `population_name` that input `name` replays.
 
-    Unfortunately, a new set of synapses needs to be created, and
-    network connectivity needs to be recreated - one cannot piggy-back on the
-    existing network. They are returned with the edges they copy, so that connection
-    overrides can reach them as they reach the network's own synapses.
+    Spike times are absolute: those outside `[delay, delay + duration)` are dropped, as are the
+    spikes of a node closer than `dt` to its previous one.
     """
-    assert len(input_.reader.get_population_names()) == 1
-    population_name = next(iter(input_.reader.get_population_names()))
-
     spikes = input_.reader[population_name].get_dict()
-    spikes, times = spikes["node_ids"], spikes["timestamps"]
+    ids, times = spikes["node_ids"], spikes["timestamps"]
+    start, stop = input_.delay, input_.delay + input_.duration
+    in_window = (start <= times) & (times < stop)
+    ids, times = ids[in_window], times[in_window]
+    if not len(times):
+        # E.g. spike times written relative to the input's start, which older runners shifted.
+        L.warning(
+            "Input `%s`: no spikes of `%s` in [%s, %s) ms.", name, population_name, start, stop
+        )
 
-    spikes, times = spikes[times <= input_.duration], times[times <= input_.duration]
-
-    mask = np.invert(_get_close_spikes(spikes, times, window=simulation.run.dt))
-
+    mask = np.invert(_get_close_spikes(ids, times, window=dt))
     L.debug(
         "Removing %d spikes of %d since they overlap within window dt=%f",
         len(mask) - np.sum(mask),
         len(mask),
-        simulation.run.dt,
+        dt,
     )
-    spikes, times = spikes[mask], times[mask]
-
-    times = input_.delay + times
+    ids, times = ids[mask], times[mask]
 
     L.info(
         "Replaying %d spikes from population `%s`, node_set: `%s`",
@@ -395,44 +499,76 @@ def _get_spike_replay(
         population_name,
         input_.node_set,
     )
+    return ids, times
 
+
+def _get_spike_replay(
+    simulation: bluepysnap.Simulation,
+    name: str,
+    input_: bluepysnap.input.SynapseReplay,
+    neurons: dict[str, brian2.NeuronGroup],
+    synapse_templates: dict[str, SynapseTemplate],
+) -> tuple[list[brian2.Group], list[EdgeSynapses]]:
+    """Create SpikeGeneratorGroups from a spike file and the network connectivity.
+
+    The spikes of each population of the file are delivered through every edge population
+    that leaves it, to the targets in the input's `node_set`. Spike times are absolute: those
+    outside `[delay, delay + duration)` are dropped.
+
+    Unfortunately, a new set of synapses needs to be created, and
+    network connectivity needs to be recreated - one cannot piggy-back on the
+    existing network. They are returned with the edges they copy, so that connection
+    overrides can reach them as they reach the network's own synapses.
+    """
     circuit = simulation.circuit
-    target_node_ids = simulation.node_sets.to_libsonata.materialize(
-        input_.node_set, circuit.nodes[population_name].to_libsonata
-    ).flatten()
+    objects: list[brian2.Group] = []
+    replays: list[EdgeSynapses] = []
+    for population_name in sorted(input_.reader.get_population_names()):
+        if population_name not in circuit.nodes.population_names:
+            msg = f"Spike file population `{population_name}` is not a node population"
+            raise RuntimeError(msg)
 
-    assert len(circuit.edges.population_names) == 1, "Only one population supported"
-    edges = circuit.edges[next(iter(circuit.edges.population_names))]
-    edge_pop = edges.to_libsonata
-    assert edges.source.name == edges.target.name == population_name, (
-        f"spikefile must have the same name (`{population_name}`) as the circuit source "
-        f"(`{edges.source.name}`) and target (`{edges.target.name}`)"
-    )
-    selection = edge_pop.efferent_edges(np.unique(spikes)) & edge_pop.afferent_edges(
-        target_node_ids
-    )
-    if not selection:
-        return None
+        ids, times = _replayed_spikes(name, input_, population_name, simulation.run.dt)
+        generator = None
+        for edge_name in sorted(circuit.edges.population_names):
+            edges = circuit.edges[edge_name]
+            if edges.source.name != population_name:
+                continue
+            edge_pop = edges.to_libsonata
+            target_ids = _node_ids(simulation, input_.node_set, edges.target.name)
+            selection = edge_pop.efferent_edges(np.unique(ids)) & edge_pop.afferent_edges(
+                target_ids
+            )
+            if not selection:
+                continue
 
-    replay = brian2.SpikeGeneratorGroup(len(n0), indices=spikes, times=times * brian2.units.ms)
+            if generator is None:
+                generator = brian2.SpikeGeneratorGroup(
+                    circuit.nodes[population_name].size,
+                    indices=ids,
+                    times=times * brian2.units.ms,
+                )
+                objects.append(generator)
 
-    replay_connectivity = _build_synapses(
-        source=replay,
-        target=n0,
-        synapse_template=synapse_template,
-        edge_pop=edge_pop,
-        selection=selection,
-    )
+            synapses = _build_synapses(
+                source=generator,
+                target=neurons[edges.target.name],
+                synapse_template=synapse_templates[edge_name],
+                edge_pop=edge_pop,
+                selection=selection,
+            )
+            objects.append(synapses)
+            replays.append(
+                EdgeSynapses(
+                    edge_population=edge_name,
+                    synapses=synapses,
+                    # `_build_synapses` connects the edges in the order `flatten` lists them.
+                    edge_ids=selection.flatten(),
+                    synapse_weights=synapses.w[:].copy(),
+                )
+            )
 
-    return (
-        replay,
-        ReplaySynapses(
-            synapses=replay_connectivity,
-            # `_build_synapses` connects the edges in the order `flatten` lists them.
-            edge_ids=selection.flatten(),
-            synapse_weights=replay_connectivity.w[:].copy(),
-        ),
-    )
+    return objects, replays
 
 
 class Inputs:
@@ -441,13 +577,31 @@ class Inputs:
         self.simulation = simulation
         # `injectors` need the `I_inj` variable in the template, and require that
         # the equations of NeuronGroup includes changes
-        self._injectors = [
-            _create_input(input_)
-            for input_ in self.simulation.inputs.values()
+        self._injectors = {
+            name: _create_input(input_)
+            for name, input_ in self.simulation.inputs.items()
             if type(input_) in STIMULATION_TYPES
-        ]
+        }
 
-    def update_model_and_get_stims(self, model: str, neuron_count: int) -> tuple[str, dict, dict]:
+    def warn_unselected(self, point_populations: list[str]) -> None:
+        """Warn of each injection whose node set holds no point neuron, so injects nothing.
+
+        E.g. a node set of virtual nodes only: they have no membrane to inject into.
+        """
+        for name, injection in self._injectors.items():
+            if not any(
+                injection.get_node_ids(self.simulation, population).size
+                for population in point_populations
+            ):
+                L.warning(
+                    "Input `%s`: node set `%s` holds no point neuron, so it injects no current.",
+                    name,
+                    injection.config.node_set,
+                )
+
+    def update_model_and_get_stims(
+        self, model: str, population_name: str, neuron_count: int
+    ) -> tuple[str, dict, dict]:
         """Update model from template with requirements for Inputs.
 
         Strategy is to create "injectors" which are `brian2.TimedArray`'s with the values
@@ -462,23 +616,22 @@ class Inputs:
 
         model = re.sub(r".*I_inj\s*:\s*amp.*", "", model)
 
-        population = self.simulation.circuit.nodes[
-            _get_single_node_population(self.simulation.circuit)
-        ].to_libsonata
-        node_sets = self.simulation.node_sets.to_libsonata
-
         lines = []
         objs = {}
         indicators = {}
         seen_node_set = {}
         injection_sum = "\nI_inj = 0 * amp"
-        for i, injection in enumerate(self._injectors):
+        for i, injection in enumerate(self._injectors.values()):
             if injection.config.node_set in seen_node_set:
                 objs[
                     f"stim{seen_node_set[injection.config.node_set]}"
                 ].values += injection.get_currents(  # ruff: ignore[pandas-use-of-dot-values]
                     self.simulation.dt, self.simulation.run.tstop
                 ).values
+                continue
+
+            idx = injection.get_node_ids(self.simulation, population_name)
+            if not idx.size:
                 continue
 
             injection_sum += f" + I_inj{i}"
@@ -488,7 +641,6 @@ class Inputs:
                     f"is_stimulated{i} : 1",
                 )
             )
-            idx = injection.get_selection(population=population, node_sets=node_sets).flatten()
             mask = np.zeros((neuron_count,), dtype=bool)
             mask[idx] = True
             indicators[f"is_stimulated{i}"] = mask
@@ -502,199 +654,263 @@ class Inputs:
 
 def _get_non_current_inputs(
     simulation: bluepysnap.Simulation,
-    n0: brian2.NeuronGroup,
-    synapse_template: SynapseTemplate,
-) -> tuple[brian2.NeuronGroup, list[brian2.Group], list[ReplaySynapses]]:
+    neurons: dict[str, brian2.NeuronGroup],
+    synapse_templates: dict[str, SynapseTemplate],
+) -> tuple[list[brian2.Group], list[EdgeSynapses]]:
     """Filter inputs that are known from the SONATA config, return simulatable brian objects."""
     inputs = []
     replay_synapses = []
     for name, input_ in simulation.inputs.items():
         if isinstance(input_, bluepysnap.input.SynapseReplay):
-            new_inputs = _get_spike_replay(simulation, input_, n0, synapse_template)
-            if new_inputs:
-                replay, synapses = new_inputs
-                inputs += [replay, synapses.synapses]
-                replay_synapses.append(synapses)
+            objects, replays = _get_spike_replay(
+                simulation, name, input_, neurons, synapse_templates
+            )
+            inputs += objects
+            replay_synapses += replays
         elif isinstance(input_, libsonata.SimulationConfig.Poisson):
             pass
         elif type(input_) not in STIMULATION_TYPES:
             msg = f"Input {name} of type: `{type(input_)}` is not currently supported."
             raise RuntimeError(msg)
 
-    return n0, inputs, replay_synapses
+    return inputs, replay_synapses
+
+
+def _soma_reports(
+    simulation: bluepysnap.Simulation,
+) -> dict[str, libsonata.SimulationConfig.Report]:
+    """The enabled soma reports of `simulation`, which are the only reports supported.
+
+    They record `brian2_point` populations: a report whose `cells` selects virtual nodes is
+    refused. A report without `cells` records the point neurons of the simulation's `node_set`,
+    which may hold virtual nodes too.
+    """
+    circuit = simulation.circuit
+    # libsonata gives a report without `cells` the simulation's `node_set`, so only the JSON
+    # tells whether the report names its own.
+    report_cells = {
+        name: report.get("cells")
+        for name, report in json.loads(simulation.to_libsonata.expanded_json)
+        .get("reports", {})
+        .items()
+    }
+    point = _point_populations(circuit)
+    virtual = [name for name in circuit.nodes.population_names if name not in point]
+    reports = {}
+    for name, report in simulation.reports.items():
+        if not isinstance(report, bluepysnap.frame_report.SomaReport):
+            msg = f"`{type(report)}` report type not handled, named {name}"
+            raise TypeError(msg)
+        config = report.to_libsonata
+        if config.sections != libsonata.SimulationConfig.Report.Sections.soma:
+            msg = f"only sections == `soma` is supported, found: `{config.sections}`"
+            raise RuntimeError(msg)
+        if config.variable_name != "v":
+            msg = "`variable_name`s other than `v` are not supported"
+            raise RuntimeError(msg)
+        if config.dt != simulation.run.dt:
+            msg = "`dt` other than simulation.run.dt are not supported"
+            raise RuntimeError(msg)
+        if not config.enabled:
+            L.warning("Skipping report: `%s` since not enabled", name)
+            continue
+        if (cells := report_cells.get(name)) and (
+            recorded := [p for p in virtual if _node_ids(simulation, cells, p).size]
+        ):
+            msg = f"Report `{name}` records the virtual population(s) {recorded}"
+            raise RuntimeError(msg)
+        reports[name] = config
+    return reports
+
+
+def _report_node_ids(
+    simulation: bluepysnap.Simulation,
+    config: libsonata.SimulationConfig.Report,
+    population_name: str,
+) -> np.ndarray:
+    """The ids of the nodes of `population_name` that a report records, sorted."""
+    if node_set := config.cells or simulation.to_libsonata.node_set:
+        return np.sort(_node_ids(simulation, node_set, population_name))
+    return np.arange(simulation.circuit.nodes[population_name].size)
 
 
 def _get_reports(
-    simulation: bluepysnap.Simulation, neurons: brian2.NeuronGroup
-) -> tuple[brian2.StateMonitor | None, np.ndarray]:
-    """Get voltage reports."""
-    node_sets = simulation.node_sets.to_libsonata
-    population = simulation.circuit.nodes[
-        _get_single_node_population(simulation.circuit)
-    ].to_libsonata
-
-    selection = libsonata.Selection([])
-    for name, report in simulation.reports.items():
-        if isinstance(report, bluepysnap.frame_report.SomaReport):
-            config = report.to_libsonata
-            if config.sections != libsonata.SimulationConfig.Report.Sections.soma:
-                msg = f"only sections == `soma` is supported, found: `{config.sections}`"
-                raise RuntimeError(msg)
-            if config.variable_name != "v":
-                msg = "`variable_name`s other than `v` are not supported"
-                raise RuntimeError(msg)
-            if config.dt != simulation.run.dt:
-                msg = "`dt` other than simulation.run.dt are not supported"
-                raise RuntimeError(msg)
-            if not config.enabled:
-                L.warning("Skipping report: `%s` since not enabled", name)
-
-            if node_set := config.cells or simulation.to_libsonata.node_set:
-                selection |= node_sets.materialize(node_set, population)
-            else:
-                selection = population.select_all()
-        else:
-            msg = f"`{type(report)}` report type not handled, named {name}"
-            raise TypeError(msg)
-
-    if not selection:
-        return None, np.array([])
-
-    ids = np.sort(selection.flatten())
-    id_mapping = np.zeros(ids[-1] + 1, dtype=np.min_scalar_type(ids[-1]))
-    id_mapping[ids] = np.arange(len(ids))
-    return brian2.StateMonitor(neurons, ["v"], record=ids), id_mapping
+    simulation: bluepysnap.Simulation, neurons: dict[str, brian2.NeuronGroup]
+) -> tuple[dict[str, brian2.StateMonitor], dict[str, np.ndarray]]:
+    """Get voltage reports: one StateMonitor per population, of the neurons any report records."""
+    reports = _soma_reports(simulation)
+    monitors = {}
+    id_mappings = {}
+    for population_name, group in neurons.items():
+        ids = np.unique(
+            np.concatenate(
+                [np.empty(0, dtype=np.int64)]
+                + [_report_node_ids(simulation, c, population_name) for c in reports.values()]
+            )
+        )
+        if not ids.size:
+            continue
+        id_mapping = np.zeros(ids[-1] + 1, dtype=np.min_scalar_type(ids[-1]))
+        id_mapping[ids] = np.arange(len(ids))
+        monitors[population_name] = brian2.StateMonitor(group, ["v"], record=ids)
+        id_mappings[population_name] = id_mapping
+    return monitors, id_mappings
 
 
 def _write_spikes(
     filepath: Path,
-    population_name: str,
-    timestamps: np.ndarray,
-    node_ids: np.ndarray,
+    spikes: dict[str, tuple[np.ndarray, np.ndarray]],
     sorting: str = "by_time",
     unit: str = "ms",
 ) -> Path:
-    """Write spikes to an HDF5 file.
+    """Write spikes to an HDF5 file, one group per population.
 
     Args:
         filepath: Path to the HDF5 file to be created or overwritten.
-        population_name: Name of the node population.
-        timestamps: Timestamps of the spikes.
-        node_ids: Node IDs of the spikes.
+        spikes: `(timestamps, node_ids)` of the spikes, by node population name.
         sorting: Sorting of the spikes. Can be "none", "by_id", or "by_time".
         unit: Unit of the timestamps.
     """
-    L.info("Writing %d spikes to %s", len(timestamps), filepath)
-
-    assert len(timestamps) == len(node_ids)
     string_dtype = h5py.special_dtype(vlen=str)
     sorting_dict = {"none": 0, "by_id": 1, "by_time": 2}
     sorting_type = h5py.enum_dtype(sorting_dict)
     sorting_value = sorting_dict[sorting]
 
-    if sorting == "by_time":
-        idx = np.argsort(timestamps)
-    elif sorting == "by_id":
-        idx = np.argsort(node_ids)
-
     with h5py.File(filepath, "w") as h5f:
         h5f.create_group("spikes")
-        gpop_spikes = h5f.create_group(f"/spikes/{population_name}")
-        gpop_spikes.attrs.create("sorting", data=sorting_value, dtype=sorting_type)
-        dtimestamps = gpop_spikes.create_dataset(
-            "timestamps", data=timestamps[idx], dtype=np.double
-        )
-        dtimestamps.attrs.create("units", data=unit, dtype=string_dtype)
-        gpop_spikes.create_dataset("node_ids", data=node_ids[idx], dtype=np.uint64)
+        for population_name, (timestamps, node_ids) in spikes.items():
+            L.info("Writing %d spikes of `%s` to %s", len(timestamps), population_name, filepath)
+            assert len(timestamps) == len(node_ids)
+            if sorting == "by_time":
+                idx = np.argsort(timestamps)
+            elif sorting == "by_id":
+                idx = np.argsort(node_ids)
+            else:
+                idx = np.arange(len(timestamps))
+
+            gpop_spikes = h5f.create_group(f"/spikes/{population_name}")
+            gpop_spikes.attrs.create("sorting", data=sorting_value, dtype=sorting_type)
+            dtimestamps = gpop_spikes.create_dataset(
+                "timestamps", data=np.asarray(timestamps)[idx], dtype=np.double
+            )
+            dtimestamps.attrs.create("units", data=unit, dtype=string_dtype)
+            gpop_spikes.create_dataset("node_ids", data=np.asarray(node_ids)[idx], dtype=np.uint64)
 
     return filepath
 
 
-def _create_neurons(simulation: bluepysnap.Simulation, inputs: Inputs) -> brian2.NeuronGroup:
-    """Create the NeuronGroup based on the SONATA simulation config.
+def _create_neurons(
+    simulation: bluepysnap.Simulation, inputs: Inputs
+) -> dict[str, brian2.NeuronGroup]:
+    """Create one NeuronGroup per `brian2_point` population of the SONATA simulation config.
 
-    Only a single population is supported, no virtual nodes.
+    `virtual` populations get no NeuronGroup: they only emit replayed spikes.
     *All* neurons are loaded, not just the ones in the simulation_config::node_set
     """
     circuit = simulation.circuit
-    nodes = circuit.nodes[_get_single_node_population(simulation.circuit)]
-    L.info("Loading neuron population: `%s`, with %d ids", nodes.name, len(nodes.ids()))
+    config = circuit.to_libsonata
+    neurons = {}
+    for population_name in _point_populations(circuit):
+        population = circuit.nodes[population_name].to_libsonata
+        L.info("Loading neuron population: `%s`, with %d ids", population_name, population.size)
 
-    models_dir = Path(
-        circuit.to_libsonata.node_population_properties(nodes.name).point_neuron_models_dir
-    )
+        template_path = _template_path(
+            config.node_population_properties(population_name).point_neuron_models_dir,
+            _population_template(population),
+        )
+        template = NeuronTemplate.model_validate_json(template_path.read_text())
 
-    templates = {}
-    for tmpl in nodes.get(properties="model_template").unique():
-        ext, name = tmpl.split(":")
-        with (models_dir / f"{name}.{ext}").open() as fd:
-            templates[tmpl] = NeuronTemplate.model_validate_json(fd.read())
+        model, stims, indicators = inputs.update_model_and_get_stims(
+            template.params.model, population_name, population.size
+        )
 
-    assert len(templates) == 1, "Only one template supported"
-    template = next(iter(templates.values()))
+        group = brian2.NeuronGroup(
+            N=population.size,
+            name=population_name,
+            model=model,
+            method=template.params.method,
+            threshold=template.params.threshold,
+            reset=template.params.reset,
+            refractory=template.params.refractory,
+            namespace={**{k: v.get() for k, v in template.namespace.items()}, **stims},
+        )
 
-    neuron_count = len(nodes.ids())
-    model, stims, indicators = inputs.update_model_and_get_stims(
-        template.params.model, neuron_count
-    )
+        selection = population.select_all()
+        for name, unit in template.dynamics_params.items():
+            setattr(group, name, population.get_dynamics_attribute(name, selection) * unit)
 
-    n0 = brian2.NeuronGroup(
-        N=neuron_count,
-        name=nodes.name,
-        model=model,
-        method=template.params.method,
-        threshold=template.params.threshold,
-        reset=template.params.reset,
-        refractory=template.params.refractory,
-        namespace={**{k: v.get() for k, v in template.namespace.items()}, **stims},
-    )
+        for name, value in template.initial.items():
+            setattr(group, name, value.get())
 
-    for name, value in template.initial.items():
-        setattr(n0, name, value.get())
+        # After the template's own initial values, not before: a template that specifies `v`
+        # would otherwise overwrite this, leaving the simulation config's Initial Voltage with
+        # no effect.
+        group.v = simulation.conditions.v_init * brian2.units.mV
 
-    # After the template's own initial values, not before: a template that specifies `v` would
-    # otherwise overwrite this, leaving the simulation config's Initial Voltage with no effect.
-    n0.v = simulation.conditions.v_init * brian2.units.mV
+        for name, value in indicators.items():
+            setattr(group, name, value)
 
-    for name, value in indicators.items():
-        setattr(n0, name, value)
+        neurons[population_name] = group
 
-    return n0
+    return neurons
 
 
 def _create_synapses(
-    circuit: bluepysnap.Circuit, neurons: brian2.NeuronGroup
-) -> tuple[brian2.Synapses, SynapseTemplate]:
-    """Create synapses for circuit; all synapses are instantiated."""
-    assert len(circuit.edges.population_names) == 1, "Only one population supported"
-    edges = circuit.edges[next(iter(circuit.edges.population_names))]
-    edge_pop = edges.to_libsonata
-    L.info("Loading synapses: `%s` with %d synapses", edge_pop.name, edge_pop.size)
+    circuit: bluepysnap.Circuit, neurons: dict[str, brian2.NeuronGroup]
+) -> tuple[list[EdgeSynapses], dict[str, SynapseTemplate]]:
+    """Create the synapses of the circuit, and return the synapse template of each population.
 
-    if "model_template" in edge_pop.enumeration_names:
-        template = edge_pop.enumeration_values("model_template")
-        assert len(template) == 1
-        template = next(iter(template))
-    else:
-        template = set(edge_pop.get_attribute("model_template", edge_pop.select_all()))
-        template = next(iter(template))
+    The edges between `brian2_point` populations are all instantiated; those that leave a
+    `virtual` population only carry replayed spikes, see `_get_spike_replay`.
+    """
+    config = circuit.to_libsonata
+    synapses = []
+    templates = {}
+    for edge_name in sorted(circuit.edges.population_names):
+        edges = circuit.edges[edge_name]
+        edge_pop = edges.to_libsonata
+        source, target = edges.source.name, edges.target.name
+        if target not in neurons:
+            msg = (
+                f"Edge population `{edge_name}` ends on `{target}`, which is not a "
+                f"`{BRIAN2_POINT}` population"
+            )
+            raise RuntimeError(msg)
 
-    models_dir = Path(
-        circuit.to_libsonata.edge_population_properties(edge_pop.name).point_neuron_models_dir
-    )
-    ext, name = template.split(":")
-    with (models_dir / f"{name}.{ext}").open() as fd:
-        synapse_template = SynapseTemplate.model_validate_json(fd.read())
+        template_path = _template_path(
+            config.edge_population_properties(edge_name).point_neuron_models_dir,
+            _population_template(edge_pop),
+        )
+        templates[edge_name] = SynapseTemplate.model_validate_json(template_path.read_text())
 
-    syn = _build_synapses(
-        source=neurons,
-        target=neurons,
-        synapse_template=synapse_template,
-        edge_pop=edge_pop,
-        selection=edge_pop.select_all(),
-    )
+        if source not in neurons:
+            L.info(
+                "Edge population `%s` leaves virtual `%s`: only replayed spikes use it",
+                edge_name,
+                source,
+            )
+            continue
 
-    return syn, synapse_template
+        L.info("Loading synapses: `%s` with %d synapses", edge_name, edge_pop.size)
+        syn = _build_synapses(
+            source=neurons[source],
+            target=neurons[target],
+            synapse_template=templates[edge_name],
+            edge_pop=edge_pop,
+            selection=edge_pop.select_all(),
+        )
+        synapses.append(
+            EdgeSynapses(
+                edge_population=edge_name,
+                synapses=syn,
+                edge_ids=None,
+                # A copy: `w[:]` is a view, which would follow the overrides it is meant to
+                # anchor.
+                synapse_weights=syn.w[:].copy(),
+            )
+        )
+
+    return synapses, templates
 
 
 class ConnectionOverride:
@@ -737,26 +953,23 @@ class ConnectionOverride:
         )
         simulation = bluepysnap.Simulation(self.sim_config_path)
         circuit = simulation.circuit
-        node_sets = simulation.node_sets.to_libsonata
 
-        nodes = circuit.nodes[_get_single_node_population(circuit)].to_libsonata
-
-        src_ids = node_sets.materialize(self.config.source, nodes)
-        tgt_ids = node_sets.materialize(self.config.target, nodes)
-
-        edges = circuit.edges[next(iter(circuit.edges.population_names))]
-        edge_pop = edges.to_libsonata
-        # All synapses have been instantiated, so we can index using the `connecting_edges`
-        edge_ids = edge_pop.connecting_edges(src_ids.flatten(), tgt_ids.flatten()).flatten()
-        self._apply(net.synapses, net.synapse_weights, edge_ids)
-
-        # Replayed spikes travel through copies of the same edges, which the override changes too.
-        for replay in net.replay_synapses:
-            self._apply(
-                replay.synapses,
-                replay.synapse_weights,
-                np.flatnonzero(np.isin(replay.edge_ids, edge_ids)),
-            )
+        # The synapses of every edge population between `source` and `target`, including the
+        # copies that deliver replayed spikes.
+        for edge_name in circuit.edges.population_names:
+            synapses = [
+                s for s in (*net.synapses, *net.replay_synapses) if s.edge_population == edge_name
+            ]
+            if not synapses:
+                continue
+            edges = circuit.edges[edge_name]
+            src_ids = _node_ids(simulation, self.config.source, edges.source.name)
+            tgt_ids = _node_ids(simulation, self.config.target, edges.target.name)
+            if not (src_ids.size and tgt_ids.size):
+                continue
+            edge_ids = edges.to_libsonata.connecting_edges(src_ids, tgt_ids).flatten()
+            for s in synapses:
+                self._apply(s.synapses, s.synapse_weights, s.indices(edge_ids))
 
         return NetworkOperation(add=[], remove=[])
 
@@ -800,26 +1013,26 @@ class InputPoisson:
             )
             assert self.config.delay <= t <= self.config.delay + self.config.duration
             simulation = bluepysnap.Simulation(self.sim_config_path)
-            population_name = _get_single_node_population(simulation.circuit)
-            node_ids = simulation.node_sets.to_libsonata.materialize(
-                self.config.node_set, simulation.circuit.nodes[population_name].to_libsonata
-            ).flatten()
 
             # a stimulus without duration is added and removed before it could ever run
-            if node_ids.size and self.config.duration > 0:
-                # One Poisson source per targeted neuron, wired one-to-one onto it. A PoissonInput
-                # can only target a contiguous range of neurons, and one per range costs seconds
-                # and memory each: FlyWire's olfactory node set alone has 2,220 ranges.
+            for population_name, group in net.neurons.items():
+                node_ids = _node_ids(simulation, self.config.node_set, population_name)
+                if not node_ids.size or self.config.duration <= 0:
+                    continue
+                # One Poisson source per targeted neuron, wired one-to-one onto it. A
+                # PoissonInput can only target a contiguous range of neurons, and one per range
+                # costs seconds and memory each: FlyWire's olfactory node set alone has 2,220
+                # ranges.
                 sources = brian2.PoissonGroup(
                     node_ids.size, rates=self.config.rate * brian2.units.Hz
                 )
                 kicks = brian2.Synapses(
                     sources,
-                    net.neurons,
+                    group,
                     on_pre="v_post += weight",
                     namespace={"weight": self.config.weight * brian2.units.mV},
                 )
-                kicks.connect(i=np.arange(node_ids.size), j=np.array(node_ids, np.int64))
+                kicks.connect(i=np.arange(node_ids.size), j=node_ids)
                 self._inputs.extend((sources, kicks))
 
             return NetworkOperation(add=list(self._inputs), remove=[])
@@ -865,39 +1078,34 @@ def _build_brian2_network(simulation: bluepysnap.Simulation) -> Brian2Network:
     brian2.seed(simulation.run.random_seed)
 
     current_inputs = Inputs(simulation)
+    current_inputs.warn_unselected(_point_populations(simulation.circuit))
     events = _gather_connection_overrides(simulation) + _gather_poisson(simulation)
 
     neurons = _create_neurons(simulation, current_inputs)
 
-    synapses, synapse_template = _create_synapses(simulation.circuit, neurons)
+    synapses, synapse_templates = _create_synapses(simulation.circuit, neurons)
 
-    spike_monitor = brian2.SpikeMonitor(neurons)
+    spike_monitors = {name: brian2.SpikeMonitor(group) for name, group in neurons.items()}
 
-    state_monitor, report_id_mapping = _get_reports(simulation, neurons)
+    state_monitors, report_id_mappings = _get_reports(simulation, neurons)
 
-    neurons, inputs, replay_synapses = _get_non_current_inputs(
-        simulation, neurons, synapse_template
-    )
+    inputs, replay_synapses = _get_non_current_inputs(simulation, neurons, synapse_templates)
 
-    net = Brian2Network(
+    return Brian2Network(
         neurons=neurons,
         synapses=synapses,
-        # A copy: `w[:]` is a view, which would follow the overrides it is meant to anchor.
-        synapse_weights=synapses.w[:].copy(),
-        spike_monitor=spike_monitor,
+        spike_monitors=spike_monitors,
+        state_monitors=state_monitors,
         inputs=inputs,
         replay_synapses=replay_synapses,
-        state_monitor=state_monitor,
-        report_id_mapping=report_id_mapping,
+        report_id_mappings=report_id_mappings,
         events=events,
     )
 
-    return net
-
 
 def _write_soma_report(
-    output_path: Path,
-    name: str,
+    h5f: h5py.File,
+    population_name: str,
     node_ids: np.ndarray,
     values: np.ndarray,
     unit: brian2.units.Unit,
@@ -905,7 +1113,7 @@ def _write_soma_report(
     end: float,
     dt: float,
 ) -> None:
-    """Write soma report in SONATA format.
+    """Write the soma report of one population in SONATA format, to the open report file.
 
     SONATA reports are end-exclusive: libsonata reads frames at `start + k * dt` for `t < end`,
     so a window holds `(end - start) / dt` frames. Both ends are rounded to the nearest sample
@@ -916,76 +1124,52 @@ def _write_soma_report(
     last = min(round(end / dt), values.shape[1])
     values = values[:, first:last]
     string_dtype = h5py.special_dtype(vlen=str)
-    with h5py.File(output_path, "w") as h5f:
-        g = h5f.create_group(f"/report/{name}")
-        g.create_dataset("data", data=values.T / unit, dtype=np.float32).attrs.create(
-            "units", data=str(unit), dtype=string_dtype
-        )
-        mapping = h5f.create_group(f"/report/{name}/mapping")
-        mapping.create_dataset("node_ids", data=node_ids, dtype=np.uint64)
-        mapping.create_dataset(
-            "index_pointers", data=np.arange(values.shape[0] + 1), dtype=np.uint64
-        )
-        mapping.create_dataset("element_ids", data=np.zeros(values.shape[0]), dtype=np.uint32)
-        mapping.create_dataset(
-            "time", data=(first * dt, last * dt, dt), dtype=np.double
-        ).attrs.create("units", data="ms", dtype=string_dtype)
+    g = h5f.create_group(f"/report/{population_name}")
+    g.create_dataset("data", data=values.T / unit, dtype=np.float32).attrs.create(
+        "units", data=str(unit), dtype=string_dtype
+    )
+    mapping = h5f.create_group(f"/report/{population_name}/mapping")
+    mapping.create_dataset("node_ids", data=node_ids, dtype=np.uint64)
+    mapping.create_dataset("index_pointers", data=np.arange(values.shape[0] + 1), dtype=np.uint64)
+    mapping.create_dataset("element_ids", data=np.zeros(values.shape[0]), dtype=np.uint32)
+    mapping.create_dataset("time", data=(first * dt, last * dt, dt), dtype=np.double).attrs.create(
+        "units", data="ms", dtype=string_dtype
+    )
 
 
-def _write_reports(
-    simulation: bluepysnap.Simulation,
-    spike_monitor: brian2.SpikeMonitor,
-    state_monitor: brian2.StateMonitor | None,
-    report_id_mapping: np.ndarray,
-) -> None:
-    """Write all reports configured in `simulation`."""
+def _write_reports(simulation: bluepysnap.Simulation, net: Brian2Network) -> None:
+    """Write all reports configured in `simulation`, one group per population in each file."""
     L.debug("Writing reports")
     output_dir = Path(simulation.output.output_dir)
     output_dir.mkdir(exist_ok=True, parents=True)
 
-    L.info("Neurons spiked %d times", len(spike_monitor.i[:]))
+    L.info("Neurons spiked %d times", sum(len(m.i[:]) for m in net.spike_monitors.values()))
     Path(simulation.output.spikes_file).parent.mkdir(exist_ok=True, parents=True)
     _write_spikes(
         filepath=simulation.output.spikes_file,
-        population_name=_get_single_node_population(simulation.circuit),
-        timestamps=spike_monitor.t[:] / brian2.units.ms,
-        node_ids=spike_monitor.i[:],
+        spikes={
+            name: (monitor.t[:] / brian2.units.ms, monitor.i[:])
+            for name, monitor in net.spike_monitors.items()
+        },
     )
 
-    if state_monitor is None:
-        return
-
-    node_sets = simulation.node_sets.to_libsonata
-    population_name = _get_single_node_population(simulation.circuit)
-    population = simulation.circuit.nodes[population_name].to_libsonata
-
-    for report in simulation.reports.values():
-        if not isinstance(report, bluepysnap.frame_report.SomaReport):
-            continue
-
-        config = report.to_libsonata
-        if not config.enabled:
-            continue
-
-        if node_set := config.cells or simulation.to_libsonata.node_set:
-            selection = node_sets.materialize(node_set, population)
-        else:
-            selection = population.select_all()
-
-        ids = np.sort(selection.flatten())
-
+    for config in _soma_reports(simulation).values():
         Path(config.file_name).parent.mkdir(exist_ok=True, parents=True)
-
-        _write_soma_report(
-            config.file_name,
-            population_name,
-            ids,
-            state_monitor.v[report_id_mapping[ids], :],
-            unit=brian2.units.mV,
-            start=config.start_time,
-            end=min(config.end_time, simulation.run.tstop),
-            dt=simulation.run.dt,
-        )
+        with h5py.File(config.file_name, "w") as h5f:
+            for population_name, monitor in net.state_monitors.items():
+                ids = _report_node_ids(simulation, config, population_name)
+                if not ids.size:
+                    continue
+                _write_soma_report(
+                    h5f,
+                    population_name,
+                    ids,
+                    monitor.v[net.report_id_mappings[population_name][ids], :],
+                    unit=brian2.units.mV,
+                    start=config.start_time,
+                    end=min(config.end_time, simulation.run.tstop),
+                    dt=simulation.run.dt,
+                )
 
 
 class SimulationProgress:
@@ -1041,18 +1225,18 @@ class SimulationProgress:
 def run_sonata_brian2_trial(
     simulation_config_path: Path, *, profile: bool = False
 ) -> Brian2Network:
-    """Returns the path to the spikes file."""
+    """Run the simulation of `simulation_config_path`, write its outputs, return the network."""
     simulation = bluepysnap.Simulation(simulation_config_path)
 
     brian2.start_scope()
     net = _build_brian2_network(simulation)
 
     network = brian2.Network(
-        net.neurons,
-        net.synapses,
-        net.spike_monitor,
+        *net.neurons.values(),
+        *(s.synapses for s in net.synapses),
+        *net.spike_monitors.values(),
         *net.inputs,
-        *([] if net.state_monitor is None else [net.state_monitor]),
+        *net.state_monitors.values(),
     )
 
     L.info(
@@ -1085,7 +1269,7 @@ def run_sonata_brian2_trial(
             if ops.remove:
                 network.remove(*ops.remove)
 
-    _write_reports(simulation, net.spike_monitor, net.state_monitor, net.report_id_mapping)
+    _write_reports(simulation, net)
 
     if profile:
         print(brian2.profiling_summary(net=network))  # ruff: ignore[print]

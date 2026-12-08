@@ -347,6 +347,7 @@ class IonChannelFittingTask(Task):
                     mechanisms_dirs=[mechanisms_dir],
                     simulation_backend=SimulationBackend.neurodamus,
                     cache_dir=self.shared_cache.mechanisms_dir if self.shared_cache else None,
+                    coreneuron=False,
                 ).libnrnmech_path,
                 mech_suffix=mech_suffix,
                 # current is defined like this in mod file, see

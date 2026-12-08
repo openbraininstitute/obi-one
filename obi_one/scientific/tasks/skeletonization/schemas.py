@@ -15,7 +15,7 @@ class Metadata(BaseModel):
     """Metadata describing the morphology, protocol, and biological context."""
 
     cell_morphology_name: str
-    cell_morphology_description: str
+    dense_reconstruction_cell_id: int | None = None
     cell_morphology_protocol_name: str
     cell_morphology_protocol_description: str
     subject: models.Subject
@@ -29,8 +29,6 @@ class ProcessParameters(BaseModel):
     mesh_path: Path
     segment_spines: bool
     neuron_voxel_size: float
-    spines_voxel_size: float
-    write_raw_spines: bool
     repair_slicing_artifacts: bool = False
 
 

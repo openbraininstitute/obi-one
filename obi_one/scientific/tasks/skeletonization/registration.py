@@ -69,7 +69,7 @@ def _get_or_create_protocol(
 
 
 def register_output_resource(
-    client: Client, metadata: Metadata, outputs: SkeletonizationOutputs
+    client: Client, metadata: Metadata, outputs: SkeletonizationOutputs, description: str
 ) -> models.CellMorphology:
     """Register the generated cell morphology and upload associated assets.
 
@@ -94,6 +94,7 @@ def register_output_resource(
         metadata: Metadata describing the morphology, protocol, subject,
             brain region, and EM dataset context.
         outputs: Paths to the generated morphology files.
+        description: Description of the morphology.
 
     Returns:
         The registered CellMorphology entity.
@@ -107,7 +108,7 @@ def register_output_resource(
 
     morphology = models.CellMorphology(
         name=metadata.cell_morphology_name,
-        description=metadata.cell_morphology_description,
+        description=description,
         has_segmented_spines=outputs.h5_combined_morphology_file is not None,
         cell_morphology_protocol=protocol,
         brain_region=metadata.brain_region,

@@ -24,7 +24,6 @@ from obi_one.core.task import Task
 from obi_one.db_sdk import circuit as circuit_db_sdk
 from obi_one.db_sdk.registration import circuit as circuit_registration
 from obi_one.scientific.library.circuit import Circuit
-from obi_one.scientific.library.simulation.neuron import process
 from obi_one.scientific.library.sonata_circuit_helpers import (
     write_circuit_node_set_file,
 )
@@ -37,7 +36,6 @@ from obi_one.scientific.tasks.circuit_simplification.algorithms.models import (
 from obi_one.scientific.tasks.circuit_simplification.config import (
     CircuitSimplificationSingleConfig,
 )
-from obi_one.types import SimulationBackend
 
 L = logging.getLogger(__name__)
 
@@ -336,14 +334,6 @@ class CircuitSimplificationTask(Task):
 
             algorithm_block = self.config.algorithm
             algorithm_name = algorithm_block.algorithm_name
-
-            if algorithm_name == "single_compartment":
-                mechanisms_dirs = sorted(set(process.get_mechanisms_dirs(input_circuit_path)))
-                process.compile_mechanisms(
-                    output_dir=Path(),
-                    mechanisms_dirs=mechanisms_dirs,
-                    simulation_backend=SimulationBackend.bluecellulab,
-                )
 
             # Import sonata_simplify lazily (heavy dependencies, optional private package)
             SimplificationPipeline = getattr(  # ruff: ignore[non-lowercase-variable-in-function, get-attr-with-constant]

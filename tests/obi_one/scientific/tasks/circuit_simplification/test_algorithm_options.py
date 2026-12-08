@@ -126,7 +126,6 @@ class TestTargetNeuronSet:
     def test_execute_passes_target_set_to_pipeline(
         self,
         mock_pipeline,
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
     ):
         config = TestTaskExecution._make_config(tmp_path)
@@ -144,7 +143,6 @@ class TestExecuteOptions:
     def test_execute_forwards_filter_options(
         self,
         mock_pipeline,
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
     ):
         config = TestTaskExecution._make_config(tmp_path)

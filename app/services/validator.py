@@ -14,7 +14,7 @@ from entitysdk.models import Simulation
 
 from obi_one.core.run_tasks import run_tasks_for_generated_scan
 from obi_one.core.scan_config import ScanConfig
-from obi_one.core.scan_generation import GridScanGenerationTask
+from obi_one.core.scan_generation import ScanGenerationTask
 
 
 class _WriteInterceptingClient:
@@ -52,16 +52,16 @@ class _WriteInterceptingClient:
         return getattr(self._real_client, name)
 
 
-def run_grid_scan_validation(
+def run_scan_validation(
     config: ScanConfig,
     db_client: Client,
     *,
     execute_single_config_task: bool,
 ) -> str | None:
-    """Run the standard grid scan validation flow.
+    """Run the standard scan validation flow, for the scan type the config names.
 
     This mirrors what the /generated/* endpoints do:
-    1. GridScanGenerationTask.execute() — always
+    1. ScanGenerationTask.from_config(config).execute() — always
     2. run_tasks_for_generated_scan() — only if execute_single_config_task=True
 
     Returns an error string or None if valid.
@@ -70,15 +70,15 @@ def run_grid_scan_validation(
         mock_client = _WriteInterceptingClient(db_client)
 
         with tempfile.TemporaryDirectory() as tdir:
-            grid_scan = GridScanGenerationTask(
-                form=config,
+            scan = ScanGenerationTask.from_config(
+                config,
                 output_root=tdir,
                 coordinate_directory_option="ZERO_INDEX",
             )
-            grid_scan.execute(db_client=mock_client)  # ty:ignore[invalid-argument-type]
+            scan.execute(db_client=mock_client)  # ty:ignore[invalid-argument-type]
 
             if execute_single_config_task:
-                run_tasks_for_generated_scan(grid_scan, db_client=mock_client, entity_cache=True)  # ty:ignore[invalid-argument-type]
+                run_tasks_for_generated_scan(scan, db_client=mock_client, entity_cache=True)  # ty:ignore[invalid-argument-type]
 
         # Sanity check: register_entity and upload_file must have been called
         if mock_client.register_call_count == 0 or mock_client.upload_call_count == 0:

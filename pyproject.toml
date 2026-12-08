@@ -44,7 +44,7 @@ dependencies = [
     "morph_spines>=1.1.0",
     "morph-tool",
     "neurom",
-    "libsonata>=0.2.4",  # NEST circuits since 0.2.3
+    "libsonata>=0.3.1",  # NEST circuits since 0.2.3, Brian2 population checks since 0.3.1
     "obi-auth>=1.0.0",
     "psutil>=6.1.0",
     "pylmesh>=0.1.3",
@@ -72,11 +72,11 @@ emodel = ["bluepyemodel>=1.0.50", "bluecellulab>=2.6.113"]
 connectivity = ["connectome-analysis>=1.0.1", "networkx>=3.4.2"]
 
 # MESHING - optional, private dependency needed for skeletonization and mesh LOD generation
-meshing = ["ultraliser>=2.1.9"]
+meshing = ["ultraliser>=3.0.6"]
 
 # SIMPLIFICATION - optional, private dependency needed to run circuit simplification.
 # sonata-simplify already depends on bluecellulab.
-simplification = ["sonata-simplify[simulation,reduction]>=0.3.0"]
+simplification = ["sonata-simplify[simulation,reduction]>=0.4.0"]
 
 # NEST - optional, needed to convert/run NEST point-neuron SONATA-extension simulations.
 # libsonata and h5py are already core dependencies; only NEST and NESTML are task-scoped here.
@@ -114,7 +114,7 @@ all = ["obi-one[bluecellulab,brian2,circuit-extraction,connectivity,emodel,meshi
 
 # BLUERECORDING - optional, needed for extracellular recording array tasks.
 # neurodamus 4.2.8 frees the memory of the cells built in each batch.
-bluerecording = ["bluerecording>=0.7.0", "neurodamus>=4.2.11"]
+bluerecording = ["bluerecording>=0.7.0", "neurodamus>=4.4.1"]
 
 [dependency-groups]
 dev = [
