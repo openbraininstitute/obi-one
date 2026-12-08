@@ -1,6 +1,5 @@
 import inspect
 import json
-import pathlib
 import sys
 import uuid
 from http import HTTPStatus
@@ -81,48 +80,6 @@ def mock_template_and_functions(monkeypatch):
 
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]
 def mock_io_for_test(monkeypatch):
-    mock_file_handle = MagicMock()
-    mock_file_handle.name = "/mock/temp_uploaded_file.swc"
-    mock_file_handle.__enter__.return_value = mock_file_handle
-    mock_file_handle.write.return_value = 100
-
-    monkeypatch.setattr(
-        "app.endpoints.morphology_metrics_calculation.tempfile.NamedTemporaryFile",
-        lambda *_args, **_kwargs: mock_file_handle,
-    )
-
-    real_path = pathlib.Path
-
-    def _make_mock_path(path_str):
-        real = real_path(path_str)
-        mock_inst = MagicMock()
-
-        mock_inst.unlink.return_value = None
-        mock_inst.exists.return_value = True
-        mock_inst.is_file.return_value = True
-        mock_inst.suffix = real.suffix
-        mock_inst.stem = real.stem
-        mock_inst.name = real.name
-        mock_inst.__str__ = lambda _self: str(real)
-
-        mock_inst.__truediv__.side_effect = lambda other: _make_mock_path(str(real / other))
-
-        mock_inst.parent = MagicMock()
-        mock_inst.parent.__truediv__.side_effect = lambda other: _make_mock_path(
-            str(real.parent / other)
-        )
-        mock_inst.parent.__str__ = lambda _self: str(real.parent)
-
-        mock_inst.read_text.return_value = '{"data": []}'
-        mock_inst.read_bytes.return_value = b"{}"
-
-        return mock_inst
-
-    monkeypatch.setattr(
-        "app.endpoints.morphology_metrics_calculation.pathlib.Path", _make_mock_path
-    )
-    monkeypatch.setattr("app.endpoints.morphology_metrics_calculation.Path", _make_mock_path)
-
     monkeypatch.setattr(
         "app.endpoints.morphology_metrics_calculation.register_morphology",
         lambda _client, **_kwargs: MagicMock(id=str(uuid.uuid4())),

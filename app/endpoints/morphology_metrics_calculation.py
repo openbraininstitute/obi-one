@@ -1,9 +1,8 @@
 import json
 import logging
 import pathlib
-import tempfile
 import traceback
-from contextlib import ExitStack, suppress
+from contextlib import suppress
 from http import HTTPStatus
 from pathlib import Path
 from typing import Annotated, Final
@@ -23,10 +22,10 @@ from entitysdk.models import (
 from entitysdk.models.core import Identifiable
 from entitysdk.types import EntityLifecycleStatus
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.concurrency import run_in_threadpool
 
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
+from app.dependencies.file import TempDirDep
 from app.schemas.morphology_registration import (
     MorphologyEntityPayload,
     MorphologyMetadata,
@@ -125,7 +124,7 @@ def _prepare_entity_payload(
     return MorphologyEntityPayload(**fields)
 
 
-async def _parse_file_and_metadata(
+def _parse_file_and_metadata(
     file: UploadFile, metadata_str: str
 ) -> tuple[str, str, bytes, MorphologyMetadata]:
     morphology_name = file.filename
@@ -133,7 +132,7 @@ async def _parse_file_and_metadata(
     if morphology_name is None:
         msg = "filename must not be None"
         raise AssertionError(msg)
-    content = await file.read()
+    content = file.file.read()
 
     if not content:
         _handle_empty_file(file)
@@ -266,8 +265,9 @@ def _register_disqualified_morphology(
     )
 
 
-async def _run_pipeline(
+def _run_pipeline(
     client: Client,
+    temp_dir: Path,
     morphology_name: str,
     file_extension: str,
     content: bytes,
@@ -276,77 +276,60 @@ async def _run_pipeline(
     *,
     store_if_invalid: bool = False,
 ) -> MorphologyRegistrationResponse:
-    with ExitStack() as stack:
-        temp_file_obj = stack.enter_context(
-            tempfile.NamedTemporaryFile(delete=False, suffix=file_extension)
+    input_file = temp_dir / f"input{file_extension}"
+    input_file.write_bytes(content)
+
+    try:
+        load_morphio_morphology(file_path=input_file, raise_warnings=False)
+        converted_files = convert_morphology(
+            input_file=input_file,
+            output_dir=temp_dir,
+            output_stem=Path(morphology_name).stem,
+            single_point_soma_by_ext=single_point_soma_by_ext,
         )
-        temp_file_path = temp_file_obj.name
-        temp_file_obj.write(content)
-        temp_file_obj.close()
-        stack.callback(pathlib.Path(temp_file_path).unlink, missing_ok=True)
-
-        # Registered before conversion: it raises mid-loop, so partial output needs cleanup too.
-        output_stem = Path(morphology_name).stem
-        output_dir = pathlib.Path(temp_file_path).parent
-        for ext in ALLOWED_EXTENSIONS:
-            stack.callback((output_dir / f"{output_stem}{ext}").unlink, missing_ok=True)
-
-        try:
-            await run_in_threadpool(
-                load_morphio_morphology,
-                file_path=pathlib.Path(temp_file_path),
-                raise_warnings=False,
-            )
-            converted_files: MorphologyFiles = await run_in_threadpool(
-                convert_morphology,
-                input_file=pathlib.Path(temp_file_path),
-                output_dir=output_dir,
-                output_stem=output_stem,
-                single_point_soma_by_ext=single_point_soma_by_ext,
-            )
-        except MorphologyFileError as err:
-            # The file cannot be parsed or converted. With the opt-in, keep it as disqualified;
-            # otherwise reject it as a validation error. Server-side failures (OSError, e.g. a
-            # full disk) are not caught here and fall through to the 500 handler below.
-            if not store_if_invalid:
-                raise HTTPException(
-                    status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
-                    detail={"code": "INVALID_REQUEST", "detail": str(err)},
-                ) from err
-            return _register_disqualified_morphology(
-                client=client,
-                morphology_name=morphology_name,
-                content=content,
-                entity_payload=entity_payload,
-                validation_error=str(err),
-            )
-
-        analysis_path = _get_h5_analysis_path(
-            original_file_path=temp_file_path,
-            file_extension=file_extension,
-            converted_files=converted_files,
-        )
-        measurement_list = run_morphology_analysis(analysis_path)
-
-        data = _register_morphology(client, entity_payload)
-        entity_uuid = UUID(str(data.id))
-        try:
-            upload_morphology_content(client, entity_uuid, morphology_name, content)
-            _upload_converted_morphology_assets(client, entity_uuid, converted_files)
-        except EntitySDKError as err:
-            _raise_entitysdk_failure("registration", err)
-        try:
-            measurement_annotation = register_morphometrics(client, entity_uuid, measurement_list)
-        except EntitySDKError as err:
-            _raise_entitysdk_failure("registration", err)
-
-        return MorphologyRegistrationResponse(
-            entity_id=str(entity_uuid),
-            measurement_entity_id=str(measurement_annotation.id),
+    except MorphologyFileError as err:
+        # The file cannot be parsed or converted. With the opt-in, keep it as disqualified;
+        # otherwise reject it as a validation error. Server-side failures (OSError, e.g. a
+        # full disk) are not caught here and fall through to the 500 handler below.
+        if not store_if_invalid:
+            raise HTTPException(
+                status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+                detail={"code": "INVALID_REQUEST", "detail": str(err)},
+            ) from err
+        return _register_disqualified_morphology(
+            client=client,
             morphology_name=morphology_name,
-            lifecycle_status=EntityLifecycleStatus.active,
-            validation_error=None,
+            content=content,
+            entity_payload=entity_payload,
+            validation_error=str(err),
         )
+
+    analysis_path = _get_h5_analysis_path(
+        original_file_path=str(input_file),
+        file_extension=file_extension,
+        converted_files=converted_files,
+    )
+    measurement_list = run_morphology_analysis(analysis_path)
+
+    data = _register_morphology(client, entity_payload)
+    entity_uuid = UUID(str(data.id))
+    try:
+        upload_morphology_content(client, entity_uuid, morphology_name, content)
+        _upload_converted_morphology_assets(client, entity_uuid, converted_files)
+    except EntitySDKError as err:
+        _raise_entitysdk_failure("registration", err)
+    try:
+        measurement_annotation = register_morphometrics(client, entity_uuid, measurement_list)
+    except EntitySDKError as err:
+        _raise_entitysdk_failure("registration", err)
+
+    return MorphologyRegistrationResponse(
+        entity_id=str(entity_uuid),
+        measurement_entity_id=str(measurement_annotation.id),
+        morphology_name=morphology_name,
+        lifecycle_status=EntityLifecycleStatus.active,
+        validation_error=None,
+    )
 
 
 @router.post(
@@ -357,9 +340,10 @@ async def _run_pipeline(
         "assets, and measurements."
     ),
 )
-async def morphology_metrics_calculation(
+def morphology_metrics_calculation(
     file: Annotated[UploadFile, File(description="Neuron file to upload (.swc, .h5, or .asc)")],
     client: Annotated[entitysdk.client.Client, Depends(get_client)],
+    temp_dir: TempDirDep,
     metadata: Annotated[str, Form()] = "{}",
 ) -> MorphologyRegistrationResponse:
     (
@@ -367,7 +351,7 @@ async def morphology_metrics_calculation(
         file_extension,
         content,
         metadata_obj,
-    ) = await _parse_file_and_metadata(file, metadata)
+    ) = _parse_file_and_metadata(file, metadata)
 
     entity_payload = _prepare_entity_payload(metadata_obj, morphology_name)
     single_point_soma_by_ext = (
@@ -375,8 +359,9 @@ async def morphology_metrics_calculation(
         or DEFAULT_SINGLE_POINT_SOMA_BY_EXT
     )
     try:
-        return await _run_pipeline(
+        return _run_pipeline(
             client=client,
+            temp_dir=temp_dir,
             morphology_name=morphology_name,
             file_extension=file_extension,
             content=content,
