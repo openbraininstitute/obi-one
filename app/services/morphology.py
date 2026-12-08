@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
@@ -8,10 +8,11 @@ import morph_tool.exceptions
 import morphio
 import neurom
 import neurom.check.morphology_checks as morph_checks
+from entitysdk.models.measurement_annotation import MeasurementKind
 from neurom.check.runner import CheckRunner
 from neurom.exceptions import NeuroMError
-from pydantic import BaseModel
 
+from app.schemas.morphology_format import MORPHOLOGY_EXTENSIONS, MorphologyExtension
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 
 
@@ -23,12 +24,12 @@ class MorphologyFileError(ValueError):
     """
 
 
-DEFAULT_SINGLE_POINT_SOMA_BY_EXT: dict[str, bool] = {
+DEFAULT_SINGLE_POINT_SOMA_BY_EXT: dict[MorphologyExtension, bool] = {
     ".h5": False,
     ".swc": True,
     ".asc": False,
 }
-ALLOWED_EXTENSIONS = set(DEFAULT_SINGLE_POINT_SOMA_BY_EXT)
+ALLOWED_EXTENSIONS: set[str] = set(MORPHOLOGY_EXTENSIONS)
 SOMA_RADIUS_THRESHOLD = 100.0
 
 L = logging.getLogger(__name__)
@@ -59,15 +60,6 @@ _QUALITY_CHECK_CONFIG: Final[dict] = {
 }
 
 _quality_check_runner = CheckRunner(_QUALITY_CHECK_CONFIG)
-
-
-class MorphologyFiles(BaseModel):
-    swc: Path | None = None
-    hdf5: Path | None = None
-    asc: Path | None = None
-
-    def paths(self) -> list[Path]:
-        return [p for p in (self.swc, self.hdf5, self.asc) if p is not None]
 
 
 def run_quality_checks(file_path: Path) -> dict[str, Any]:
@@ -162,11 +154,14 @@ def convert_morphology(
     input_file: Path,
     *,
     output_dir: Path,
-    single_point_soma_by_ext: dict[str, bool],
-    target_exts: Iterable[str] | None = None,
+    single_point_soma_by_ext: Mapping[MorphologyExtension, bool],
+    target_exts: Iterable[MorphologyExtension] | None = None,
     output_stem: str | None = None,
-) -> MorphologyFiles:
-    """Convert a morphology to every target extension.
+) -> dict[MorphologyExtension, Path]:
+    """Convert a morphology to every target extension, by default every other supported one.
+
+    Returns:
+        The converted files, by extension.
 
     Raises:
         MorphologyFileError: when the file loads but cannot be converted (bad structure).
@@ -175,9 +170,9 @@ def convert_morphology(
     """
     file_extension = input_file.suffix
     output_stem = output_stem or input_file.stem
-    target_exts = target_exts or ALLOWED_EXTENSIONS - {file_extension}
+    target_exts = target_exts or sorted(MORPHOLOGY_EXTENSIONS - {file_extension})
 
-    output_paths = {}
+    output_paths: dict[MorphologyExtension, Path] = {}
     for ext in target_exts:
         output_file = output_dir / f"{output_stem}{ext}"
         single_point_soma = single_point_soma_by_ext.get(ext, False)
@@ -199,17 +194,12 @@ def convert_morphology(
             # server. Any other exception is unexpected and propagates unchanged.
             msg = f"Failed to convert the file: {e!s}"
             raise MorphologyFileError(msg) from e
-        if ext == ".swc":
-            output_paths["swc"] = output_file
-        elif ext == ".h5":
-            output_paths["hdf5"] = output_file
-        elif ext == ".asc":
-            output_paths["asc"] = output_file
+        output_paths[ext] = output_file
 
-    return MorphologyFiles(**output_paths)
+    return output_paths
 
 
-def run_morphology_analysis(morphology_path: Path) -> list[dict[str, Any]]:
+def run_morphology_analysis(morphology_path: Path) -> list[MeasurementKind]:
     """Compute the morphometrics of a morphology file.
 
     Raises:
@@ -217,10 +207,11 @@ def run_morphology_analysis(morphology_path: Path) -> list[dict[str, Any]]:
             server-side failure and propagates unchanged.
     """
     try:
-        return compute_morphometrics(morphology_path)
+        measurement_kinds = compute_morphometrics(morphology_path)
     except (NeuroMError, morphio.MorphioError) as e:
         msg = f"Morphology analysis failed: {e!s}"
         raise MorphologyFileError(msg) from e
+    return [MeasurementKind.model_validate(kind) for kind in measurement_kinds]
 
 
 def load_neurom_morphology(morphology_path: Path) -> neurom.core.Morphology:

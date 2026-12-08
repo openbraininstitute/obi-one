@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, Query
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
 from app.dependencies.file import TempDirDep
+from app.schemas.morphology_format import MorphologyFormat
 from app.schemas.morphology_metrics import (
-    MorphologyFormat,
     MorphologyMeasurementKindsPreview,
     MorphologyMetric,
     MorphologyMetricsRegistration,

@@ -22,6 +22,7 @@ from entitysdk.models import (
     License,
     Subject,
 )
+from entitysdk.models.cell_morphology_protocol import PlaceholderCellMorphologyProtocol
 from entitysdk.types import EntityLifecycleStatus
 
 from app.dependencies.entitysdk import get_client
@@ -36,21 +37,26 @@ SERVICE = "app.services.morphology_registration"
 PROTOCOL_ID = str(uuid.uuid4())
 ALL_EXTENSIONS = {".swc", ".h5", ".asc"}
 REGISTER = "obi_one.db_sdk.registration.morphology.register"
-SDK_CALLS = {
-    "register_morphology": f"{SERVICE}.register_morphology",
+# The calls made after the morphology is registered, patched with the spy methods of the same name.
+SDK_CALLS_AFTER_REGISTRATION = {
     "upload_original": f"{SERVICE}.upload_morphology_file",
     "upload_morphology_file": f"{REGISTER}.upload_morphology_file",
     "register_morphometrics": f"{SERVICE}.register_morphometrics",
 }
-SDK_CALLS_AFTER_REGISTRATION = [name for name in SDK_CALLS if name != "register_morphology"]
 VALIDATION_ERROR = "Validation error"
 
 
 class SdkSpy:
-    """Records the entitysdk-facing calls made by the endpoint."""
+    """Records the entitysdk-facing calls made by the endpoint.
+
+    Referenced entities are found unless their type is added to ``missing``; the entity found for
+    each type is kept in ``found``.
+    """
 
     def __init__(self):
         self.entity_id = uuid.uuid4()
+        self.missing: set[type] = set()
+        self.found: dict[type, object] = {}
         self.registered: list[tuple[dict, EntityLifecycleStatus]] = []  # (fields, lifecycle status)
         self.content_uploads: list[tuple[str, bytes]] = []
         self.file_uploads: list[tuple[str, int]] = []  # (file name, size)
@@ -58,12 +64,35 @@ class SdkSpy:
         self.upload_dirs: set[Path] = set()
         self.morphometrics: list[list] = []
         self.db_client = MagicMock(entitysdk.client.Client)
+        self.db_client.search_entity.side_effect = self.search_entity
+        self.db_client.register_entity.side_effect = self.register_entity
 
-    def register_morphology(
-        self, _client, *, lifecycle_status=EntityLifecycleStatus.active, **fields
-    ):
-        self.registered.append((fields, lifecycle_status))
-        return MagicMock(id=self.entity_id)
+    def search_entity(self, *, entity_type, query):
+        found = None
+        if entity_type not in self.missing:
+            model = (
+                PlaceholderCellMorphologyProtocol
+                if entity_type is CellMorphologyProtocol
+                else entity_type
+            )
+            found = self.found[entity_type] = model.model_construct(id=query["id"])
+        return MagicMock(one_or_none=MagicMock(return_value=found))
+
+    def register_entity(self, *, entity):
+        fields = {
+            "name": entity.name,
+            "description": entity.description,
+            "authorized_public": entity.authorized_public,
+            "brain_location": entity.location,
+            "published_in": entity.published_in,
+            "repair_pipeline_state": entity.repair_pipeline_state,
+            "cell_morphology_protocol": entity.cell_morphology_protocol,
+            "subject": entity.subject,
+            "brain_region": entity.brain_region,
+            "license": entity.license,
+        }
+        self.registered.append((fields, entity.lifecycle_status))
+        return entity.model_copy(update={"id": self.entity_id})
 
     def upload_original(self, _client, _entity_id, file_path, *, file_name, **_kwargs):
         self.content_uploads.append((file_name, Path(file_path).read_bytes()))
@@ -89,7 +118,7 @@ class SdkSpy:
 @pytest.fixture
 def sdk(client, monkeypatch):
     spy = SdkSpy()
-    for name, target in SDK_CALLS.items():
+    for name, target in SDK_CALLS_AFTER_REGISTRATION.items():
         monkeypatch.setattr(target, getattr(spy, name))
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: spy.db_client)
 
@@ -212,8 +241,6 @@ def test_referenced_entities_are_fetched_by_id(client, sdk):
         "brain_region_id": str(uuid.uuid4()),
         "license_id": str(uuid.uuid4()),
     }
-    found = sdk.db_client.search_entity.return_value.one_or_none.return_value
-
     post(client, "cell.swc", read_morphology(".swc"), ids)
 
     searches = {
@@ -227,8 +254,10 @@ def test_referenced_entities_are_fetched_by_id(client, sdk):
         (License, ids["license_id"]),
     }
     fields = sdk.registered[0][0]
-    for name in ("cell_morphology_protocol", "subject", "brain_region", "license"):
-        assert fields[name] is found
+    assert fields["cell_morphology_protocol"] is sdk.found[CellMorphologyProtocol]
+    assert fields["subject"] is sdk.found[Subject]
+    assert fields["brain_region"] is sdk.found[BrainRegion]
+    assert fields["license"] is sdk.found[License]
 
 
 def test_unreferenced_entities_are_not_fetched(client, sdk):
@@ -252,7 +281,7 @@ def test_missing_protocol_id_is_rejected(client, sdk, temp_root):
 
 
 def test_unknown_protocol_is_rejected_before_processing_the_file(client, sdk, monkeypatch):
-    sdk.db_client.search_entity.return_value.one_or_none.return_value = None
+    sdk.missing.add(CellMorphologyProtocol)
     convert = MagicMock()
     monkeypatch.setattr(f"{SERVICE}.convert_morphology", convert)
 
@@ -271,13 +300,7 @@ def test_unknown_protocol_is_rejected_before_processing_the_file(client, sdk, mo
 def test_unknown_reference_is_rejected_before_processing_the_file(
     client, sdk, monkeypatch, field, entity_type
 ):
-    missing_type = entity_type
-
-    def search_entity(*, entity_type, **_kwargs):
-        found = None if entity_type is missing_type else MagicMock()
-        return MagicMock(one_or_none=MagicMock(return_value=found))
-
-    sdk.db_client.search_entity.side_effect = search_entity
+    sdk.missing.add(entity_type)
     convert = MagicMock()
     monkeypatch.setattr(f"{SERVICE}.convert_morphology", convert)
     entity_id = str(uuid.uuid4())
@@ -410,10 +433,8 @@ def test_system_error_during_conversion_is_not_a_file_error(client, sdk, monkeyp
 
 
 @pytest.mark.usefixtures("sdk")
-def test_unexpected_error_removes_the_files(client, temp_root, monkeypatch):
-    monkeypatch.setattr(
-        f"{SERVICE}.register_morphology", MagicMock(side_effect=RuntimeError("unexpected"))
-    )
+def test_unexpected_error_removes_the_files(client, sdk, temp_root):
+    sdk.db_client.register_entity.side_effect = RuntimeError("unexpected")
 
     with pytest.raises(RuntimeError, match="unexpected"):
         post(client, "cell.swc", read_morphology(".swc"))
@@ -427,7 +448,8 @@ class TestFailureAfterRegistration:
     @pytest.mark.parametrize("failing_call", SDK_CALLS_AFTER_REGISTRATION)
     def test_registered_entity_is_deleted(self, client, sdk, temp_root, monkeypatch, failing_call):
         monkeypatch.setattr(
-            SDK_CALLS[failing_call], MagicMock(side_effect=EntitySDKError("failed"))
+            SDK_CALLS_AFTER_REGISTRATION[failing_call],
+            MagicMock(side_effect=EntitySDKError("failed")),
         )
 
         response = post(client, "cell.swc", read_morphology(".swc"))
@@ -451,10 +473,8 @@ class TestFailureAfterRegistration:
         assert response.json()["error_code"] == ApiErrorCode.ENTITYSDK_API_FAILURE
         assert response.json()["details"]["entity_id"] == str(sdk.entity_id)
 
-    def test_nothing_is_deleted_when_registration_itself_fails(self, client, sdk, monkeypatch):
-        monkeypatch.setattr(
-            f"{SERVICE}.register_morphology", MagicMock(side_effect=EntitySDKError("failed"))
-        )
+    def test_nothing_is_deleted_when_registration_itself_fails(self, client, sdk):
+        sdk.db_client.register_entity.side_effect = EntitySDKError("failed")
 
         response = post(client, "cell.swc", read_morphology(".swc"))
 
