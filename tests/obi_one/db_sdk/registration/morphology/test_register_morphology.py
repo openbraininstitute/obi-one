@@ -83,3 +83,9 @@ def test_registration_error_is_propagated():
         register_morphology(
             client, name="morphology", description="", cell_morphology_protocol=PROTOCOL
         )
+
+
+def test_disqualified_status_is_supported_by_entitysdk():
+    """Guard the contract the disqualified registration depends on across entitysdk upgrades."""
+    assert EntityLifecycleStatus.disqualified.value == "disqualified"
+    assert "lifecycle_status" in CellMorphology.model_fields

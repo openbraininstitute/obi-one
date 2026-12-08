@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
+from app.dependencies.file import TempDirDep
 from app.schemas.morphology_metrics import (
     MorphologyFormat,
     MorphologyMeasurementKindsPreview,
@@ -45,13 +46,14 @@ def neuron_morphology_metrics_endpoint(
 def preview_morphology_measurement_kinds(
     cell_morphology_id: UUID,
     db_client: Annotated[entitysdk.client.Client, Depends(get_client)],
+    temp_dir: TempDirDep,
     morphology_format: Annotated[
         MorphologyFormat,
         Query(description="Morphology asset format to use for computation"),
     ] = "swc",
 ) -> MorphologyMeasurementKindsPreview:
     return morphology_metrics_service.preview_measurement_kinds(
-        cell_morphology_id, db_client, morphology_format
+        cell_morphology_id, db_client, temp_dir, morphology_format
     )
 
 
@@ -62,5 +64,8 @@ def preview_morphology_measurement_kinds(
 def register_morphology_metrics(
     cell_morphology_id: UUID,
     db_client: Annotated[entitysdk.client.Client, Depends(get_client)],
+    temp_dir: TempDirDep,
 ) -> MorphologyMetricsRegistration:
-    return morphology_metrics_service.register_measurement_kinds(cell_morphology_id, db_client)
+    return morphology_metrics_service.register_measurement_kinds(
+        cell_morphology_id, db_client, temp_dir
+    )

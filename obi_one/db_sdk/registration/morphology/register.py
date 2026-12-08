@@ -2,6 +2,7 @@
 
 import logging
 import pathlib
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -61,6 +62,20 @@ def upload_morphology_file(
         file_content_type=content_type,
         asset_label=asset_label,
     )
+
+
+def upload_morphology_files(
+    client: Client,
+    entity_id: UUID,
+    file_paths: Iterable[Path],
+    *,
+    asset_label: AssetLabel = AssetLabel.morphology,
+) -> list[Asset]:
+    """Upload several morphology files as assets on the given entity."""
+    return [
+        upload_morphology_file(client, entity_id, file_path, asset_label=asset_label)
+        for file_path in file_paths
+    ]
 
 
 def upload_morphology_content(
@@ -149,8 +164,7 @@ def register_morphology_with_assets_and_metrics(
         msg = "Registered morphology entity has no id"
         raise RuntimeError(msg)
 
-    for file_path in morphology_files.values():
-        upload_morphology_file(client, entity_id, file_path)
+    upload_morphology_files(client, entity_id, morphology_files.values())
 
     if extra_assets:
         for asset_label, file_path in extra_assets.items():
