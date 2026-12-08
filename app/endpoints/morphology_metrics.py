@@ -27,6 +27,7 @@ router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(
 def neuron_morphology_metrics_endpoint(
     cell_morphology_id: UUID,
     db_client: Annotated[entitysdk.client.Client, Depends(get_client)],
+    temp_dir: TempDirDep,
     requested_metrics: Annotated[
         list[MorphologyMetric] | None,
         Query(
@@ -35,7 +36,7 @@ def neuron_morphology_metrics_endpoint(
     ] = None,
 ) -> MorphologyMetricsOutput:
     return morphology_metrics_service.calculate_morphology_metrics(
-        cell_morphology_id, db_client, requested_metrics
+        cell_morphology_id, db_client, temp_dir, requested_metrics
     )
 
 

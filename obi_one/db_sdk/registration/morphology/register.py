@@ -51,15 +51,21 @@ def upload_morphology_file(
     entity_id: UUID,
     file_path: Path,
     *,
+    file_name: str | None = None,
     asset_label: AssetLabel = AssetLabel.morphology,
 ) -> Asset:
-    """Upload a morphology file as an asset on the given entity."""
+    """Upload a morphology file as an asset on the given entity.
+
+    The asset is named ``file_name``, or after the file if it is not given. The content type is
+    taken from the extension of the file.
+    """
     content_type = _get_content_type(file_path.suffix)
     return client.upload_file(
         entity_id=entity_id,
         entity_type=CellMorphology,
         file_path=file_path,
         file_content_type=content_type,
+        file_name=file_name,
         asset_label=asset_label,
     )
 
@@ -121,7 +127,7 @@ def register_morphology(
     *,
     name: str,
     description: str,
-    cell_morphology_protocol: CellMorphologyProtocol | None,
+    cell_morphology_protocol: CellMorphologyProtocol,
     subject: Subject | None = None,
     brain_region: BrainRegion | None = None,
     license: License | None = None,
