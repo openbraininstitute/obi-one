@@ -1,7 +1,8 @@
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
+from entitysdk.models.measurement_annotation import MeasurementKind
 from pydantic import BeforeValidator
 
 from app.schemas.base import Schema
@@ -18,11 +19,11 @@ MorphologyMetric = StrEnum("MorphologyMetric", {m: m for m in MORPHOLOGY_METRICS
 class MorphologyMeasurementKindsPreview(Schema):
     cell_morphology_id: UUID
     morphology_format: MorphologyFormat
-    measurement_kinds: list[dict[str, Any]]
+    measurement_kinds: list[MeasurementKind]
     status: Literal["success"] = "success"
 
 
 class MorphologyMetricsRegistration(Schema):
-    measurement_entity_id: str
-    measurement_kinds: list[dict[str, Any]]
+    measurement_entity_id: UUID
+    measurement_kinds: list[MeasurementKind]
     status: Literal["success"] = "success"

@@ -1,11 +1,9 @@
-from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import morph_tool.exceptions
 import morphio
 import pytest
-from fastapi import HTTPException
 from neurom.exceptions import NeuroMError
 
 from app.services.morphology import (
@@ -15,6 +13,7 @@ from app.services.morphology import (
     _check_warnings,
     convert_morphology,
     load_morphio_morphology,
+    load_neurom_morphology,
     run_morphology_analysis,
     run_quality_checks,
     validate_soma_diameter,
@@ -410,7 +409,7 @@ def test_run_morphology_analysis_success(monkeypatch):
         dict,
     )
 
-    result = run_morphology_analysis("some/path.h5")
+    result = run_morphology_analysis(Path("some/path.h5"))
     assert len(result) == 1
 
 
@@ -449,21 +448,30 @@ def test_run_morphology_analysis_filters_none_values(monkeypatch):
         dict,
     )
 
-    result = run_morphology_analysis("some/path.h5")
+    result = run_morphology_analysis(Path("some/path.h5"))
     assert len(result) == 1
     assert result[0]["pref_label"] == "valid_metric"
 
 
-def test_run_morphology_analysis_exception(monkeypatch):
-    monkeypatch.setattr(
-        "neurom.load_morphology",
-        MagicMock(side_effect=RuntimeError("neurom crash")),
-    )
-    monkeypatch.setattr(
-        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_analysis_dict",
-        dict,
-    )
-    with pytest.raises(HTTPException) as exc_info:
-        run_morphology_analysis("bad/path.h5")
-    assert exc_info.value.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-    assert exc_info.value.detail["code"] == "MORPHOLOGY_ANALYSIS_ERROR"
+@pytest.mark.parametrize("error", [NeuroMError("bad"), morphio.RawDataError("bad")])
+def test_run_morphology_analysis_library_error_is_a_file_error(monkeypatch, error):
+    monkeypatch.setattr("neurom.load_morphology", MagicMock(side_effect=error))
+
+    with pytest.raises(MorphologyFileError, match="Morphology analysis failed: bad"):
+        run_morphology_analysis(Path("bad/path.h5"))
+
+
+@pytest.mark.parametrize("error", [RuntimeError("crash"), OSError(28, "No space left")])
+def test_run_morphology_analysis_other_errors_propagate(monkeypatch, error):
+    monkeypatch.setattr("neurom.load_morphology", MagicMock(side_effect=error))
+
+    with pytest.raises(type(error)):
+        run_morphology_analysis(Path("bad/path.h5"))
+
+
+def test_load_neurom_morphology_library_error_is_a_file_error(tmp_path):
+    path = tmp_path / "bad.swc"
+    path.write_text("garbage (((")
+
+    with pytest.raises(MorphologyFileError, match="Morphology could not be loaded"):
+        load_neurom_morphology(path)

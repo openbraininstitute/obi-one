@@ -1,6 +1,5 @@
 import logging
 from collections.abc import Iterable
-from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Final
 
@@ -9,7 +8,6 @@ import morph_tool.exceptions
 import morphio
 import neurom
 import neurom.check.morphology_checks as morph_checks
-from fastapi import HTTPException
 from neurom.check.runner import CheckRunner
 from neurom.exceptions import NeuroMError
 from pydantic import BaseModel
@@ -18,7 +16,7 @@ from obi_one.scientific.library.morphology_measurement_annotation import compute
 
 
 class MorphologyFileError(ValueError):
-    """The uploaded file itself is the problem: it cannot be parsed or converted.
+    """The morphology file itself is the problem: it cannot be parsed, converted or analysed.
 
     This is a property of the file, so callers may surface it as a validation error or, with
     the opt-in, keep the morphology as disqualified.
@@ -211,19 +209,28 @@ def convert_morphology(
     return MorphologyFiles(**output_paths)
 
 
-def run_morphology_analysis(morphology_path: str) -> list[dict[str, Any]]:
+def run_morphology_analysis(morphology_path: Path) -> list[dict[str, Any]]:
     """Compute the morphometrics of a morphology file.
 
     Raises:
-        HTTPException: 500 when the analysis fails.
+        MorphologyFileError: when NeuroM or morphio cannot analyse the file. Any other error is a
+            server-side failure and propagates unchanged.
     """
     try:
         return compute_morphometrics(morphology_path)
-    except Exception as e:
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail={
-                "code": "MORPHOLOGY_ANALYSIS_ERROR",
-                "detail": f"Error during morphology analysis: {e!s}",
-            },
-        ) from e
+    except (NeuroMError, morphio.MorphioError) as e:
+        msg = f"Morphology analysis failed: {e!s}"
+        raise MorphologyFileError(msg) from e
+
+
+def load_neurom_morphology(morphology_path: Path) -> neurom.core.Morphology:
+    """Load a morphology with NeuroM.
+
+    Raises:
+        MorphologyFileError: when NeuroM or morphio cannot load the file.
+    """
+    try:
+        return neurom.load_morphology(morphology_path)
+    except (NeuroMError, morphio.MorphioError) as e:
+        msg = f"Morphology could not be loaded: {e!s}"
+        raise MorphologyFileError(msg) from e
