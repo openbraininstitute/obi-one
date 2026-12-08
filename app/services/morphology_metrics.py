@@ -1,5 +1,5 @@
-import tempfile
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -63,21 +63,16 @@ def calculate_morphology_metrics(
     )
 
 
-def _run_analysis_with_temp_file(
-    content: bytes,
-    suffix: str,
-) -> list[dict[str, Any]]:
-    with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
-        tmp.write(content)
-        tmp.flush()
-        return run_morphology_analysis(tmp.name)
-
-
 def compute_measurement_kinds(
     cell_morphology_id: UUID,
     db_client: entitysdk.client.Client,
+    temp_dir: Path,
     morphology_format: MorphologyFormat = "h5",
 ) -> list[dict[str, Any]]:
+    """Compute the measurement kinds of the morphology asset in the given format.
+
+    The asset is downloaded to ``temp_dir``, which the caller is responsible for removing.
+    """
     morphology = db_client.get_entity(
         entity_id=cell_morphology_id,
         entity_type=CellMorphology,
@@ -97,23 +92,26 @@ def compute_measurement_kinds(
             ),
         )
 
-    content = db_client.download_content(
+    morphology_file = db_client.download_file(
         entity_id=cell_morphology_id,
         entity_type=CellMorphology,
         asset_id=asset.id,
+        output_path=temp_dir / f"morphology.{morphology_format}",
     )
-    return _run_analysis_with_temp_file(content, f".{morphology_format}")
+    return run_morphology_analysis(str(morphology_file))
 
 
 def preview_measurement_kinds(
     cell_morphology_id: UUID,
     db_client: entitysdk.client.Client,
+    temp_dir: Path,
     morphology_format: MorphologyFormat,
 ) -> MorphologyMeasurementKindsPreview:
     """Compute the measurement kinds of a morphology without registering them."""
     measurement_kinds = compute_measurement_kinds(
         cell_morphology_id,
         db_client,
+        temp_dir,
         morphology_format=morphology_format,
     )
     return MorphologyMeasurementKindsPreview(
@@ -126,11 +124,13 @@ def preview_measurement_kinds(
 def register_measurement_kinds(
     cell_morphology_id: UUID,
     db_client: entitysdk.client.Client,
+    temp_dir: Path,
 ) -> MorphologyMetricsRegistration:
     """Compute the measurement kinds of a morphology from its h5 asset and register them."""
     measurement_kinds = compute_measurement_kinds(
         cell_morphology_id,
         db_client,
+        temp_dir,
         morphology_format="h5",
     )
     try:

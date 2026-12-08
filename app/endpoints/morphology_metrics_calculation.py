@@ -1,335 +1,17 @@
-import json
-import logging
-import pathlib
-import traceback
-from contextlib import suppress
-from http import HTTPStatus
-from pathlib import Path
-from typing import Annotated, Final
-from uuid import UUID
+from typing import Annotated
 
 import entitysdk
-from entitysdk import Client
-from entitysdk.exception import EntitySDKError
-from entitysdk.models import (
-    BrainLocation,
-    BrainRegion,
-    CellMorphology,
-    CellMorphologyProtocol,
-    License,
-    Subject,
-)
-from entitysdk.models.core import Identifiable
-from entitysdk.types import EntityLifecycleStatus
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from pydantic import Json
 
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
 from app.dependencies.file import TempDirDep
-from app.schemas.morphology_registration import (
-    MorphologyEntityPayload,
-    MorphologyMetadata,
-    MorphologyRegistrationResponse,
-)
-from app.services.morphology import (
-    DEFAULT_SINGLE_POINT_SOMA_BY_EXT,
-    MorphologyFileError,
-    MorphologyFiles,
-    convert_morphology,
-    load_morphio_morphology,
-    run_morphology_analysis,
-)
-from obi_one.db_sdk.registration.morphology import (
-    register_morphometrics,
-    upload_morphology_content,
-    upload_morphology_file,
-)
-from obi_one.db_sdk.registration.morphology.register import register_morphology
-
-L = logging.getLogger(__name__)
-
-
-class ApiErrorCode:
-    BAD_REQUEST = "BAD_REQUEST"
-    ENTITYSDK_API_FAILURE = "ENTITYSDK_API_FAILURE"
-
-
-ALLOWED_EXTENSIONS: Final[set[str]] = {".swc", ".h5", ".asc"}
-ALLOWED_EXT_STR: Final[str] = ", ".join(ALLOWED_EXTENSIONS)
-
-BRAIN_LOCATION_MIN_DIMENSIONS: Final[int] = 3
-
+from app.schemas.morphology_registration import MorphologyMetadata, MorphologyRegistrationResponse
+from app.services import file as file_service, morphology_registration as registration_service
+from app.services.morphology import ALLOWED_EXTENSIONS, DEFAULT_SINGLE_POINT_SOMA_BY_EXT
 
 router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(user_verified)])
-
-
-def _handle_empty_file(file: UploadFile) -> None:
-    raise HTTPException(
-        status_code=HTTPStatus.BAD_REQUEST,
-        detail={
-            "code": ApiErrorCode.BAD_REQUEST,
-            "detail": f"Uploaded file '{file.filename}' is empty",
-        },
-    )
-
-
-def _validate_file_extension(filename: str | None) -> str:
-    if not filename:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail={
-                "code": ApiErrorCode.BAD_REQUEST,
-                "detail": f"File name is missing. Must be one of {ALLOWED_EXT_STR}",
-            },
-        )
-
-    file_extension = pathlib.Path(filename).suffix.lower()
-
-    if file_extension not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail={
-                "code": ApiErrorCode.BAD_REQUEST,
-                "detail": (
-                    f"Invalid file extension '{file_extension}'. Must be one of {ALLOWED_EXT_STR}"
-                ),
-            },
-        )
-    return file_extension
-
-
-def _get_h5_analysis_path(
-    original_file_path: str,
-    file_extension: str,
-    converted_files: MorphologyFiles,
-) -> str:
-    if file_extension == ".h5":
-        return original_file_path
-
-    if converted_files.hdf5 and converted_files.hdf5.exists():
-        return str(converted_files.hdf5)
-
-    return original_file_path
-
-
-def _prepare_entity_payload(
-    metadata: MorphologyMetadata, original_filename: str
-) -> MorphologyEntityPayload:
-    """Build the payload, naming the morphology after the file unless a name was given."""
-    fields = metadata.model_dump(
-        exclude_none=True, include=set(MorphologyEntityPayload.model_fields)
-    )
-    if fields.get("name") in {None, "test"}:
-        fields["name"] = f"Morphology: {pathlib.Path(original_filename).stem}"
-    return MorphologyEntityPayload(**fields)
-
-
-def _parse_file_and_metadata(
-    file: UploadFile, metadata_str: str
-) -> tuple[str, str, bytes, MorphologyMetadata]:
-    morphology_name = file.filename
-    file_extension = _validate_file_extension(morphology_name)
-    if morphology_name is None:
-        msg = "filename must not be None"
-        raise AssertionError(msg)
-    content = file.file.read()
-
-    if not content:
-        _handle_empty_file(file)
-
-    try:
-        metadata_dict = json.loads(metadata_str) if metadata_str != "{}" else {}
-        metadata_obj = MorphologyMetadata(**metadata_dict)
-    except (json.JSONDecodeError, ValueError) as e:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail={"code": "INVALID_METADATA", "detail": f"Invalid metadata: {e}"},
-        ) from e
-
-    return morphology_name, file_extension, content, metadata_obj
-
-
-def _raise_entitysdk_failure(operation: str, error: EntitySDKError) -> None:
-    raise HTTPException(
-        status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-        detail={
-            "code": ApiErrorCode.ENTITYSDK_API_FAILURE,
-            "detail": f"Entity {operation} failed: {error}",
-        },
-    ) from error
-
-
-def _to_brain_location(position: object) -> BrainLocation | None:
-    """Convert an [x, y, z] position to a BrainLocation, ignoring unusable values."""
-    if not isinstance(position, list) or len(position) < BRAIN_LOCATION_MIN_DIMENSIONS:
-        return None
-    with suppress(TypeError, ValueError):
-        return BrainLocation(x=float(position[0]), y=float(position[1]), z=float(position[2]))
-    return None
-
-
-def _get_entity[T: Identifiable](
-    client: Client, entity_class: type[T], entity_id: str | None
-) -> T | None:
-    if entity_id is None:
-        return None
-    return client.search_entity(entity_type=entity_class, query={"id": entity_id}).one_or_none()
-
-
-def _register_morphology(
-    client: Client,
-    payload: MorphologyEntityPayload,
-    *,
-    lifecycle_status: EntityLifecycleStatus = EntityLifecycleStatus.active,
-) -> CellMorphology:
-    return register_morphology(
-        client,
-        name=payload.name,
-        description=payload.description,
-        authorized_public=payload.authorized_public,
-        brain_location=_to_brain_location(payload.brain_location),
-        cell_morphology_protocol=_get_entity(
-            client, CellMorphologyProtocol, payload.cell_morphology_protocol_id
-        ),
-        subject=_get_entity(client, Subject, payload.subject_id),
-        brain_region=_get_entity(client, BrainRegion, payload.brain_region_id),
-        license=_get_entity(client, License, payload.license_id),
-        repair_pipeline_state=payload.repair_pipeline_state,
-        published_in=payload.published_in,
-        lifecycle_status=lifecycle_status,
-    )
-
-
-def _upload_converted_morphology_assets(
-    client: Client,
-    entity_uuid: UUID,
-    converted_files: MorphologyFiles,
-) -> None:
-    """Upload every converted morphology variant (.swc, .h5, .asc) that exists.
-
-    The .asc variant is required by the simulator (bluecellulab), so it must be
-    registered alongside the .swc and .h5 variants.
-    """
-    for file_path in (converted_files.swc, converted_files.hdf5, converted_files.asc):
-        if file_path and file_path.exists():
-            upload_morphology_file(client, entity_uuid, file_path)
-
-
-def _register_disqualified_morphology(
-    client: Client,
-    morphology_name: str,
-    content: bytes,
-    entity_payload: MorphologyEntityPayload,
-    validation_error: str,
-) -> MorphologyRegistrationResponse:
-    """Register a morphology that failed validation, keeping the original upload.
-
-    Applies when the file cannot be parsed or cannot be converted. Conversion and morphometrics
-    are skipped, since neither can run on a file that could not be processed.
-    """
-    L.warning(
-        "Morphology '%s' failed validation, registering as disqualified: %s",
-        morphology_name,
-        validation_error,
-    )
-    data = _register_morphology(
-        client, entity_payload, lifecycle_status=EntityLifecycleStatus.disqualified
-    )
-    entity_uuid = UUID(str(data.id))
-    try:
-        upload_morphology_content(client, entity_uuid, morphology_name, content)
-    except EntitySDKError as err:
-        # An entity with no file is unusable, so roll the registration back.
-        orphan_id = None
-        try:
-            client.delete_entity(entity_id=entity_uuid, entity_type=CellMorphology)
-        except EntitySDKError:
-            L.exception("Could not remove morphology %s after a failed upload", entity_uuid)
-            orphan_id = str(entity_uuid)
-
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail={
-                "code": ApiErrorCode.ENTITYSDK_API_FAILURE,
-                "detail": f"Could not attach the original file to the morphology: {err}",
-                "entity_id": orphan_id,
-            },
-        ) from err
-
-    return MorphologyRegistrationResponse(
-        entity_id=str(entity_uuid),
-        measurement_entity_id=None,
-        morphology_name=morphology_name,
-        lifecycle_status=EntityLifecycleStatus.disqualified,
-        validation_error=validation_error,
-    )
-
-
-def _run_pipeline(
-    client: Client,
-    temp_dir: Path,
-    morphology_name: str,
-    file_extension: str,
-    content: bytes,
-    entity_payload: MorphologyEntityPayload,
-    single_point_soma_by_ext: dict[str, bool],
-    *,
-    store_if_invalid: bool = False,
-) -> MorphologyRegistrationResponse:
-    input_file = temp_dir / f"input{file_extension}"
-    input_file.write_bytes(content)
-
-    try:
-        load_morphio_morphology(file_path=input_file, raise_warnings=False)
-        converted_files = convert_morphology(
-            input_file=input_file,
-            output_dir=temp_dir,
-            output_stem=Path(morphology_name).stem,
-            single_point_soma_by_ext=single_point_soma_by_ext,
-        )
-    except MorphologyFileError as err:
-        # The file cannot be parsed or converted. With the opt-in, keep it as disqualified;
-        # otherwise reject it as a validation error. Server-side failures (OSError, e.g. a
-        # full disk) are not caught here and fall through to the 500 handler below.
-        if not store_if_invalid:
-            raise HTTPException(
-                status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
-                detail={"code": "INVALID_REQUEST", "detail": str(err)},
-            ) from err
-        return _register_disqualified_morphology(
-            client=client,
-            morphology_name=morphology_name,
-            content=content,
-            entity_payload=entity_payload,
-            validation_error=str(err),
-        )
-
-    analysis_path = _get_h5_analysis_path(
-        original_file_path=str(input_file),
-        file_extension=file_extension,
-        converted_files=converted_files,
-    )
-    measurement_list = run_morphology_analysis(analysis_path)
-
-    data = _register_morphology(client, entity_payload)
-    entity_uuid = UUID(str(data.id))
-    try:
-        upload_morphology_content(client, entity_uuid, morphology_name, content)
-        _upload_converted_morphology_assets(client, entity_uuid, converted_files)
-    except EntitySDKError as err:
-        _raise_entitysdk_failure("registration", err)
-    try:
-        measurement_annotation = register_morphometrics(client, entity_uuid, measurement_list)
-    except EntitySDKError as err:
-        _raise_entitysdk_failure("registration", err)
-
-    return MorphologyRegistrationResponse(
-        entity_id=str(entity_uuid),
-        measurement_entity_id=str(measurement_annotation.id),
-        morphology_name=morphology_name,
-        lifecycle_status=EntityLifecycleStatus.active,
-        validation_error=None,
-    )
 
 
 @router.post(
@@ -344,39 +26,24 @@ def morphology_metrics_calculation(
     file: Annotated[UploadFile, File(description="Neuron file to upload (.swc, .h5, or .asc)")],
     client: Annotated[entitysdk.client.Client, Depends(get_client)],
     temp_dir: TempDirDep,
-    metadata: Annotated[str, Form()] = "{}",
+    # The default is parsed like a submitted value.
+    metadata: Annotated[Json[MorphologyMetadata], Form(validate_default=True)] = "{}",  # ty: ignore[invalid-parameter-default]
 ) -> MorphologyRegistrationResponse:
-    (
-        morphology_name,
-        file_extension,
-        content,
-        metadata_obj,
-    ) = _parse_file_and_metadata(file, metadata)
-
-    entity_payload = _prepare_entity_payload(metadata_obj, morphology_name)
-    single_point_soma_by_ext = (
-        metadata_obj.model_dump().get("single_point_soma_by_ext")
-        or DEFAULT_SINGLE_POINT_SOMA_BY_EXT
+    input_file = file_service.save_upload_file(
+        upload_file=file,
+        output_dir=temp_dir,
+        output_stem="input",
+        allowed_extensions=ALLOWED_EXTENSIONS,
+        force_lower_case=True,
     )
-    try:
-        return _run_pipeline(
-            client=client,
-            temp_dir=temp_dir,
-            morphology_name=morphology_name,
-            file_extension=file_extension,
-            content=content,
-            entity_payload=entity_payload,
-            single_point_soma_by_ext=single_point_soma_by_ext,
-            store_if_invalid=metadata_obj.store_if_invalid,
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        traceback.print_exc()
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail={
-                "code": "UNEXPECTED_ERROR",
-                "detail": f"Pipeline failed: {type(e).__name__} - {e!s}",
-            },
-        ) from e
+    morphology_name = file.filename or input_file.name
+    return registration_service.register_morphology_file(
+        client,
+        input_file,
+        morphology_name=morphology_name,
+        payload=registration_service.prepare_entity_payload(metadata, morphology_name),
+        single_point_soma_by_ext=(
+            metadata.single_point_soma_by_ext or DEFAULT_SINGLE_POINT_SOMA_BY_EXT
+        ),
+        store_if_invalid=metadata.store_if_invalid,
+    )

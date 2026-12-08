@@ -1,6 +1,7 @@
 import json
 import uuid
 from http import HTTPStatus
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import entitysdk.client
@@ -22,10 +23,19 @@ ROUTE = "/declared/neuron-morphology-metrics"
 KINDS = [{"pref_label": "metric1"}, {"pref_label": "metric2"}]
 
 
+def fake_download(content: bytes = b"content"):
+    def download_file(*, output_path, **_kwargs):
+        output_path.write_bytes(content)
+        return output_path
+
+    return download_file
+
+
 def make_sdk_client() -> MagicMock:
-    """Mock client that keeps the real asset selection."""
+    """Mock client that keeps the real asset selection and writes downloaded assets to disk."""
     client = MagicMock(entitysdk.client.Client)
     client.select_assets = entitysdk.client.Client.select_assets
+    client.download_file.side_effect = fake_download()
     return client
 
 
@@ -127,7 +137,6 @@ def test_register_morphology_metrics_success(client, morphology_json, monkeypatc
 
     entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
-    entitysdk_client_mock.download_content.return_value = b"dummy h5 content"
 
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
 
@@ -184,9 +193,7 @@ def test_preview_normalizes_the_morphology_format(client, morphology_json, monke
     entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
-    monkeypatch.setattr(
-        "app.services.morphology_metrics._run_analysis_with_temp_file", lambda *_: KINDS
-    )
+    monkeypatch.setattr("app.services.morphology_metrics.run_morphology_analysis", lambda _: KINDS)
 
     response = client.get(
         f"{ROUTE}/{uuid.uuid4()}/measurement-kinds", params={"morphology_format": " SWC "}
@@ -205,7 +212,7 @@ def test_preview_rejects_unsupported_morphology_format(client):
 
 
 def test_compute_measurement_kinds_prefers_morphology_h5_over_spiny_h5(
-    morphology_json, monkeypatch
+    morphology_json, tmp_path, monkeypatch
 ):
     entity_id = uuid.uuid4()
 
@@ -219,26 +226,31 @@ def test_compute_measurement_kinds_prefers_morphology_h5_over_spiny_h5(
 
     entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
-    entitysdk_client_mock.download_content.return_value = b"standard h5 content"
+    entitysdk_client_mock.download_file.side_effect = fake_download(b"standard h5 content")
 
-    mock_run = MagicMock(return_value=KINDS[:1])
-    monkeypatch.setattr(
-        "app.services.morphology_metrics._run_analysis_with_temp_file",
-        mock_run,
+    analyzed = []
+
+    def run_analysis(path):
+        analyzed.append((Path(path), Path(path).read_bytes()))
+        return KINDS[:1]
+
+    monkeypatch.setattr("app.services.morphology_metrics.run_morphology_analysis", run_analysis)
+
+    result = compute_measurement_kinds(
+        entity_id, entitysdk_client_mock, tmp_path, morphology_format="h5"
     )
 
-    result = compute_measurement_kinds(entity_id, entitysdk_client_mock, morphology_format="h5")
-
     assert result == KINDS[:1]
-    entitysdk_client_mock.download_content.assert_called_once_with(
+    entitysdk_client_mock.download_file.assert_called_once_with(
         entity_id=entity_id,
         entity_type=CellMorphology,
         asset_id=h5_asset.id,
+        output_path=tmp_path / "morphology.h5",
     )
-    mock_run.assert_called_once_with(b"standard h5 content", ".h5")
+    assert analyzed == [(tmp_path / "morphology.h5", b"standard h5 content")]
 
 
-def test_compute_measurement_kinds_ignores_spiny_h5_asset(morphology_json):
+def test_compute_measurement_kinds_ignores_spiny_h5_asset(morphology_json, tmp_path):
     entity_id = uuid.uuid4()
 
     spiny_asset = make_asset(
@@ -251,13 +263,15 @@ def test_compute_measurement_kinds_ignores_spiny_h5_asset(morphology_json):
     entitysdk_client_mock.get_entity.return_value = morphology
 
     with pytest.raises(HTTPException) as exc:
-        compute_measurement_kinds(entity_id, entitysdk_client_mock, morphology_format="h5")
+        compute_measurement_kinds(
+            entity_id, entitysdk_client_mock, tmp_path, morphology_format="h5"
+        )
 
     assert exc.value.status_code == HTTPStatus.BAD_REQUEST
     assert exc.value.detail == (
         "No H5 asset on morphology (expected content type: application/x-hdf5)"
     )
-    entitysdk_client_mock.download_content.assert_not_called()
+    entitysdk_client_mock.download_file.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -284,7 +298,7 @@ def test_preview_morphology_measurement_kinds_formats(
 
     entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = morphology
-    entitysdk_client_mock.download_content.return_value = b"dummy content"
+    entitysdk_client_mock.download_file.side_effect = fake_download(b"dummy content")
 
     monkeypatch.setitem(
         client.app.dependency_overrides,
@@ -292,14 +306,13 @@ def test_preview_morphology_measurement_kinds_formats(
         lambda: entitysdk_client_mock,
     )
 
-    def mock_run_analysis_with_temp_file(content, suffix):
-        assert content == b"dummy content"
-        assert suffix == expected_suffix
+    def mock_run_analysis(path):
+        assert Path(path).suffix == expected_suffix
+        assert Path(path).read_bytes() == b"dummy content"
         return KINDS
 
     monkeypatch.setattr(
-        "app.services.morphology_metrics._run_analysis_with_temp_file",
-        mock_run_analysis_with_temp_file,
+        "app.services.morphology_metrics.run_morphology_analysis", mock_run_analysis
     )
 
     response = client.get(
