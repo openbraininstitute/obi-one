@@ -49,6 +49,8 @@ OBI_ONE_PACKAGE = "obi-one"
 # (``<name>.override`` next to ``<name>.in``). Owned by the maintainers of the
 # launch-system images, not by task developers.
 OVERRIDE_SUFFIX = ".override"
+# An exact pin of a plain release, e.g. ``libsonata==0.3.1`` (no dev/local/pre-release part).
+RELEASE_PIN_LINE_REGEX = re.compile(r"[A-Za-z0-9._-]+==\d+(\.\d+)*")
 
 # Always kept at latest, mirroring the project lock file (``make compile-deps``).
 ALWAYS_LATEST_PACKAGE = "entitysdk"
@@ -181,6 +183,23 @@ def read_override_requirements(in_file: Path) -> list[str]:
         msg = f"{override_file}: no requirement found; delete the file instead"
         raise SystemExit(msg)
     return lines
+
+
+def release_pin_constraints(override_lines: list[str]) -> str:
+    """Return the override pins that name a published release, as constraints.
+
+    Passing them to the resolver makes a pin that conflicts with obi-one's own
+    requirements (e.g. ``libsonata==0.3.0`` vs ``libsonata>=0.3.1``) fail at compile time.
+    Dev/local builds (e.g. the NEURON dev build) are not on any index, so they are skipped.
+    """
+    return "".join(f"{line}\n" for line in override_lines if RELEASE_PIN_LINE_REGEX.fullmatch(line))
+
+
+def _write_temp(content: str) -> Path:
+    fd, name = tempfile.mkstemp(suffix=".txt")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(content)
+    return Path(name)
 
 
 def needs_private_index(in_file: Path) -> bool:
@@ -371,6 +390,7 @@ def compile_in_file(
     tmp_out = Path(out_name)
     in_fd, in_name = tempfile.mkstemp(suffix=".in")
     tmp_in = Path(in_name)
+    tmp_constraints = _write_temp(release_pin_constraints(override_lines))
     with os.fdopen(in_fd, "w", encoding="utf-8") as tmp_in_f:
         tmp_in_f.write(resolve_input)
     try:
@@ -397,6 +417,8 @@ def compile_in_file(
             "--no-annotate",
             "--upgrade-package",
             ALWAYS_LATEST_PACKAGE,
+            "--constraint",
+            str(tmp_constraints),
         ]
         if upgrade:
             cmd.append("--upgrade")
@@ -417,6 +439,7 @@ def compile_in_file(
     finally:
         tmp_out.unlink(missing_ok=True)
         tmp_in.unlink(missing_ok=True)
+        tmp_constraints.unlink(missing_ok=True)
 
     return _render_txt(
         in_file,

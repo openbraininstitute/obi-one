@@ -475,6 +475,22 @@ class TestCompileInFile:
         assert body == ["obi-one", "neuron==9.0.2.dev64", "numpy==2.0"]
         assert "# Pinned by reqs.override, not resolved:" in content
 
+    def test_release_override_pins_are_constraints(self, tmp_path, monkeypatch):
+        in_file = tmp_path / "reqs.in"
+        in_file.write_text("obi-one\n", encoding="utf-8")
+        in_file.with_suffix(".override").write_text(
+            "neuron==9.1.0.dev0+gabc\nlibsonata==0.3.1\n", encoding="utf-8"
+        )
+        constraints = []
+
+        def fake_run(cmd, **_):
+            constraints.append(Path(cmd[cmd.index("--constraint") + 1]).read_text(encoding="utf-8"))
+            Path(cmd[cmd.index("--output-file") + 1]).write_text("numpy==2.0\n", encoding="utf-8")
+
+        monkeypatch.setattr(launch_deps_compile.subprocess, "run", fake_run)
+        launch_deps_compile.compile_in_file(in_file)
+        assert constraints == ["libsonata==0.3.1\n"]
+
     def test_override_seed_excludes_overridden_pin(self, tmp_path, monkeypatch):
 
         in_file = tmp_path / "reqs.in"
