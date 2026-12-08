@@ -1,9 +1,4 @@
-"""Check that each launched task imports with only the optional packages its deps file provides.
-
-The test reads ``app/mappings.py`` to find each task's launch ``*.in`` file and the extras and
-packages it lists. It then imports the task's classes with every other optional package blocked.
-A task may still need a missing package when it runs, but importing it must work.
-"""
+"""Each launched task must import with only the optional packages its launch deps provide."""
 
 import ast
 import re
@@ -37,15 +32,13 @@ _EXTRA_IMPORT_NAMES: dict[str, frozenset[str]] = {
 
 _ALL_OPTIONAL_IMPORT_NAMES: frozenset[str] = frozenset().union(*_EXTRA_IMPORT_NAMES.values())
 
-# Import names of packages listed directly in a ``*.in`` file, when they differ from the
-# package name.
+# Import names of packages in ``*.in`` files that differ from their distribution name.
 _DIST_IMPORT_NAMES: dict[str, str] = {
     "connectome_utilities": "conntility",
     "connectome_analysis": "connalysis",
 }
 
-# Optional packages a task needs when it runs, not only when it is imported. For example,
-# sampling morphology locations needs conntility. The import test does not catch these.
+# Optional packages a task needs at run time but not at import, which the import test misses.
 _RUNTIME_OPTIONAL_IMPORTS: dict[TaskType, frozenset[str]] = {
     TaskType.circuit_single_build: frozenset({"conntility"}),
     TaskType.em_synapse_mapping: frozenset({"conntility"}),

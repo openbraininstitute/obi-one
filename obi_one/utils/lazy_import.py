@@ -1,9 +1,4 @@
-"""Import modules and classes only when they are first used.
-
-Registries refer to classes as ``(module, class name)`` pairs, so a class's module is imported
-only when the class is needed. ``import_optional`` does the same for optional dependencies:
-code that uses them still imports without the extra, and fails only when the feature runs.
-"""
+"""Import classes and optional-dependency modules only when they are first used."""
 
 from functools import cache
 from importlib import import_module
