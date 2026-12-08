@@ -12,7 +12,7 @@ from app.logger import L
 from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.run_tasks import run_tasks_for_generated_scan
 from obi_one.core.scan_config import ScanConfig
-from obi_one.core.scan_generation import GridScanGenerationTask
+from obi_one.core.scan_generation import ScanGenerationTask
 from obi_one.scientific.tasks.build_synaptome.config import (
     MEModelSynapticModelPlacementScanConfig,
 )
@@ -73,11 +73,11 @@ def _error_detail(exc: Exception) -> str:
 
 
 def _delete_registered_entities(
-    grid_scan: GridScanGenerationTask, db_client: entitysdk.client.Client
+    scan: ScanGenerationTask, db_client: entitysdk.client.Client
 ) -> None:
     """Take back what a failed generation registered, without masking why it failed."""
     try:
-        grid_scan.delete_registered_entities(db_client=db_client)
+        scan.delete_registered_entities(db_client=db_client)
     except OBIONEError:
         L.exception("Failed generation left entities behind")
 
@@ -89,7 +89,11 @@ def create_endpoint_for_scan_config(
     data_postprocessing_method: str,
     execute_single_config_task: bool = True,
 ) -> None:
-    """Create a FastAPI endpoint for generating grid scans based on an OBI ScanConfig model."""
+    """Create a FastAPI endpoint for generating scans based on an OBI ScanConfig model.
+
+    The endpoint keeps its `-grid` path for existing clients; the config's `scan_type` picks
+    grid or coupled.
+    """
     # model_name: model in lowercase with underscores between words and "Forms" removed (i.e.
     # 'morphology_metrics_example')
     model_base_name = model.__name__.removesuffix("Form")
@@ -106,7 +110,6 @@ def create_endpoint_for_scan_config(
         db_client: Annotated[entitysdk.client.Client, Depends(get_client)],
         form: model,  # ty:ignore[invalid-type-form]
     ) -> str:
-        L.info("generate_grid_scan")
         L.info(db_client)
 
         if model is SchemaExampleScanConfig:
@@ -115,23 +118,24 @@ def create_endpoint_for_scan_config(
 
         campaign = None
         with tempfile.TemporaryDirectory() as tdir:
-            grid_scan = GridScanGenerationTask(
-                form=form,
+            scan = ScanGenerationTask.from_config(
+                form,
                 # TODO: output_root=settings.OUTPUT_DIR / "fastapi_test" / model_name
                 #        / "grid_scan", => ERA001 Found commented-out code
                 output_root=tdir,
                 coordinate_directory_option="ZERO_INDEX",
             )
+            L.info("generate_scan: %s", scan.scan_type)
             try:
-                grid_scan.execute(db_client=db_client)
-                campaign = grid_scan.form.campaign
+                scan.execute(db_client=db_client)
+                campaign = scan.form.campaign
                 if execute_single_config_task:
-                    run_tasks_for_generated_scan(grid_scan, db_client=db_client, entity_cache=True)
+                    run_tasks_for_generated_scan(scan, db_client=db_client, entity_cache=True)
 
             except ConfigValidationError as e:
                 L.info("Rejected unrunnable config: %s", e)
 
-                _delete_registered_entities(grid_scan, db_client)
+                _delete_registered_entities(scan, db_client)
                 raise invalid_config_error(str(e)) from e
 
             except Exception as e:
@@ -139,11 +143,11 @@ def create_endpoint_for_scan_config(
 
                 L.error(error_msg)
 
-                _delete_registered_entities(grid_scan, db_client)
+                _delete_registered_entities(scan, db_client)
                 raise internal_error(error_msg) from e
 
             else:
-                L.info("Grid scan generated successfully")
+                L.info("Scan generated successfully")
                 if campaign is not None:
                     return str(campaign.id)
 

@@ -2,6 +2,7 @@
 
 import json
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -9,7 +10,7 @@ from app.dependencies.entitysdk import get_client
 from app.endpoints import scan_config
 from obi_one.core.exception import ConfigValidationError
 from obi_one.core.info import Info
-from obi_one.core.scan_generation import GridScanGenerationTask
+from obi_one.core.scan_generation import SCAN_GENERATION_TASKS, GridScanGenerationTask
 from obi_one.scientific.blocks.neuron_sets.predefined import (
     BiophysicalPopulationPredefinedNeuronSet,
 )
@@ -18,6 +19,7 @@ from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
     CircuitSimulationScanConfig,
 )
+from obi_one.types import ScanType
 
 from tests.utils import CIRCUIT_DIR
 
@@ -42,7 +44,7 @@ DEPRECATION_MESSAGE = (
 OVERSIZED_SWEEP = [float(i) for i in range(200)]
 
 
-def _payload(amplitude):
+def _payload(amplitude, duration=50.0):
     config = CircuitSimulationScanConfig.empty_config()
     config.set(
         Info(campaign_name="Test campaign", campaign_description="Test description"),
@@ -55,7 +57,7 @@ def _payload(amplitude):
     # Carries a reference, so a test can point that reference at nothing.
     config.add(
         ConstantCurrentClampSomaticStimulus(
-            neuron_set=neuron_set.ref, amplitude=amplitude, duration=50.0
+            neuron_set=neuron_set.ref, amplitude=amplitude, duration=duration
         ),
         name="stim",
     )
@@ -76,12 +78,16 @@ def payload():
     return _payload(0.1)
 
 
-_STUB_DB_CLIENT = object()
+@pytest.fixture
+def sweep_payload():
+    """Two scanned parameters of 3 values: 9 coordinates as a grid, 3 as a coupled scan."""
+    return _payload([0.1, 0.2, 0.3], duration=[10.0, 20.0, 30.0])
 
 
 @pytest.fixture
 def _stub_db_client(client, monkeypatch):
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: _STUB_DB_CLIENT)
+    """No database: generation registers nothing, so it runs without one."""
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: None)
 
 
 def assert_error_envelope(response, *, status, reason):
@@ -249,3 +255,80 @@ def test_a_successful_generation_deletes_nothing(client, monkeypatch, payload):
     assert response.status_code == 200, response.text
     assert response.json() == "campaign"
     assert db_client.deleted == []
+
+
+# The scan type travels in the config: absent (forms saved before it existed), unset, or named.
+COUPLED_FIELDS = {"scan_type": "coupled"}
+SCAN_TYPE_CASES = [
+    ({}, ScanType.grid),
+    ({"scan_type": None}, ScanType.grid),
+    ({"scan_type": "grid"}, ScanType.grid),
+    (COUPLED_FIELDS, ScanType.coupled),
+]
+COORDINATES = {ScanType.grid: 9, ScanType.coupled: 3}
+
+
+class TestScanType:
+    def test_every_generate_endpoint_takes_a_hidden_nullable_scan_type(self, client):
+        openapi = client.app.openapi()
+        schemas = openapi["components"]["schemas"]
+        bodies = [
+            operation["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+            for path, operation in openapi["paths"].items()
+            if path.startswith("/generated")
+        ]
+
+        assert bodies
+        for ref in bodies:
+            form = schemas[ref.rsplit("/", 1)[-1]]
+            scan_type = form["properties"]["scan_type"]
+            assert scan_type["ui_hidden"] is True, ref
+            assert {"type": "null"} in scan_type["anyOf"], ref
+            assert "scan_type" not in form.get("required", []), ref
+
+    @pytest.mark.parametrize(("fields", "scan_type"), SCAN_TYPE_CASES)
+    def test_coordinate_count_follows_the_scan_type(self, client, sweep_payload, fields, scan_type):
+        response = client.post(COUNT_ENDPOINT, json={**sweep_payload, **fields})
+
+        assert response.status_code == 200, response.text
+        assert response.json() == COORDINATES[scan_type]
+
+    @pytest.mark.parametrize("endpoint", BOTH_ENDPOINTS)
+    def test_coupled_lists_of_different_lengths_are_a_client_error(
+        self, client, monkeypatch, endpoint
+    ):
+        db_client = MagicMock()
+        monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: db_client)
+        payload = _payload([0.1, 0.2, 0.3], duration=[10.0, 20.0])
+
+        response = client.post(endpoint, json={**payload, **COUPLED_FIELDS})
+
+        body = assert_error_envelope(response, status=422, reason="different lengths")
+        assert "stimuli.stim.amplitude (3)" in body["message"]
+        assert "stimuli.stim.duration (2)" in body["message"]
+        assert db_client.method_calls == []
+
+    @pytest.mark.parametrize("endpoint", BOTH_ENDPOINTS)
+    def test_an_unknown_scan_type_is_a_client_error(self, client, payload, endpoint):
+        response = client.post(endpoint, json={**payload, "scan_type": "diagonal"})
+
+        assert_error_envelope(response, status=422, reason="Input should be 'grid' or 'coupled'")
+
+    @pytest.mark.usefixtures("_stub_db_client")
+    @pytest.mark.parametrize(("fields", "scan_type"), SCAN_TYPE_CASES)
+    def test_generation_runs_the_task_of_the_scan_type(
+        self, client, monkeypatch, sweep_payload, fields, scan_type
+    ):
+        generated = []
+        monkeypatch.setattr(
+            scan_config,
+            "run_tasks_for_generated_scan",
+            lambda scan, **_kwargs: generated.append(scan),
+        )
+        response = client.post(GENERATE_ENDPOINT, json={**sweep_payload, **fields})
+
+        assert response.status_code == 200, response.text
+        [scan] = generated
+        assert type(scan) is SCAN_GENERATION_TASKS[scan_type]
+        assert scan.form.scan_type == scan_type
+        assert len(scan.single_configs) == COORDINATES[scan_type]
