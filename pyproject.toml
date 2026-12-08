@@ -37,7 +37,7 @@ dependencies = [
     "pydantic>=2.10.6",
     # -- SCIENTIFIC
     "bluepyefe>=2.3.59",
-    "bluepysnap>=3.0.11",
+    "bluepysnap>=3.0.12",
     "caveclient>=7.11.0",
     "morph_spines>=1.1.0",
     "morph-tool",
