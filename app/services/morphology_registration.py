@@ -36,7 +36,7 @@ from app.services.morphology import (
 from obi_one.db_sdk.db_sdk import find_identifiable
 from obi_one.db_sdk.registration.morphology import (
     register_morphometrics,
-    upload_morphology_content,
+    upload_morphology_file,
 )
 from obi_one.db_sdk.registration.morphology.register import (
     register_morphology,
@@ -51,9 +51,30 @@ def prepare_entity_payload(
     fields = metadata.model_dump(
         exclude_none=True, include=set(MorphologyEntityPayload.model_fields)
     )
-    if fields.get("name") in {None, "test"}:
+    if fields.get("name") is None:
         fields["name"] = f"Morphology: {Path(original_filename).stem}"
     return MorphologyEntityPayload(**fields)
+
+
+def _find_reference[T: Identifiable](
+    client: Client, entity_class: type[T], entity_id: UUID, field: str
+) -> T:
+    """Return the referenced entity, failing the request with a 422 if it does not exist."""
+    entity = find_identifiable(
+        client=client, identifiable_id=entity_id, identifiable_type=entity_class
+    )
+    if entity is None:
+        msg = f"{field} {entity_id} not found."
+        raise invalid_config_error(msg)
+    return entity
+
+
+def _find_optional_reference[T: Identifiable](
+    client: Client, entity_class: type[T], entity_id: UUID | None, field: str
+) -> T | None:
+    if entity_id is None:
+        return None
+    return _find_reference(client, entity_class, entity_id, field)
 
 
 def _morphology_registrar(
@@ -68,17 +89,6 @@ def _morphology_registrar(
     if protocol_id is None:
         msg = "cell_morphology_protocol_id is required."
         raise invalid_config_error(msg)
-    protocol = find_identifiable(
-        client=client, identifiable_id=protocol_id, identifiable_type=CellMorphologyProtocol
-    )
-    if protocol is None:
-        msg = f"Cell morphology protocol {protocol_id} not found."
-        raise invalid_config_error(msg)
-
-    def find[T: Identifiable](entity_class: type[T], entity_id: str | None) -> T | None:
-        return find_identifiable(
-            client=client, identifiable_id=entity_id, identifiable_type=entity_class
-        )
 
     return functools.partial(
         register_morphology,
@@ -87,10 +97,14 @@ def _morphology_registrar(
         description=payload.description,
         authorized_public=payload.authorized_public,
         brain_location=payload.brain_location,
-        cell_morphology_protocol=protocol,
-        subject=find(Subject, payload.subject_id),
-        brain_region=find(BrainRegion, payload.brain_region_id),
-        license=find(License, payload.license_id),
+        cell_morphology_protocol=_find_reference(
+            client, CellMorphologyProtocol, protocol_id, "cell_morphology_protocol_id"
+        ),
+        subject=_find_optional_reference(client, Subject, payload.subject_id, "subject_id"),
+        brain_region=_find_optional_reference(
+            client, BrainRegion, payload.brain_region_id, "brain_region_id"
+        ),
+        license=_find_optional_reference(client, License, payload.license_id, "license_id"),
         repair_pipeline_state=payload.repair_pipeline_state,
         published_in=payload.published_in,
     )
@@ -122,14 +136,14 @@ def _delete_entity_on_error(client: Client, entity_id: UUID) -> Generator[None]:
 def _register_disqualified_morphology(
     client: Client,
     register: Callable[..., CellMorphology],
+    input_file: Path,
     morphology_name: str,
-    content: bytes,
     validation_error: str,
 ) -> MorphologyRegistrationResponse:
     """Register a morphology that failed validation, keeping the original upload.
 
-    Applies when the file cannot be parsed or cannot be converted. Conversion and morphometrics
-    are skipped, since neither can run on a file that could not be processed.
+    Applies when the file cannot be parsed, converted or analysed. Only the original file is
+    kept, without converted files or morphometrics.
     """
     L.warning(
         "Morphology '%s' failed validation, registering as disqualified: %s",
@@ -138,10 +152,10 @@ def _register_disqualified_morphology(
     )
     entity_id = register(lifecycle_status=EntityLifecycleStatus.disqualified).id
     with _delete_entity_on_error(client, entity_id):
-        upload_morphology_content(client, entity_id, morphology_name, content)
+        upload_morphology_file(client, entity_id, input_file, file_name=morphology_name)
 
     return MorphologyRegistrationResponse(
-        entity_id=str(entity_id),
+        entity_id=entity_id,
         measurement_entity_id=None,
         morphology_name=morphology_name,
         lifecycle_status=EntityLifecycleStatus.disqualified,
@@ -152,22 +166,22 @@ def _register_disqualified_morphology(
 def _register_valid_morphology(
     client: Client,
     register: Callable[..., CellMorphology],
+    input_file: Path,
     morphology_name: str,
-    content: bytes,
     converted_files: MorphologyFiles,
     measurements: list[dict[str, Any]],
 ) -> MorphologyRegistrationResponse:
     """Register a morphology with its original and converted files and its morphometrics."""
     entity_id = register().id
     with _delete_entity_on_error(client, entity_id):
-        upload_morphology_content(client, entity_id, morphology_name, content)
+        upload_morphology_file(client, entity_id, input_file, file_name=morphology_name)
         # The .asc variant is required by the simulator (bluecellulab).
         upload_morphology_files(client, entity_id, converted_files.paths())
         measurement_annotation = register_morphometrics(client, entity_id, measurements)
 
     return MorphologyRegistrationResponse(
-        entity_id=str(entity_id),
-        measurement_entity_id=str(measurement_annotation.id),
+        entity_id=entity_id,
+        measurement_entity_id=measurement_annotation.id,
         morphology_name=morphology_name,
         lifecycle_status=EntityLifecycleStatus.active,
         validation_error=None,
@@ -188,12 +202,11 @@ def register_morphology_file(
     Args:
         client: entitysdk client.
         input_file: uploaded morphology, with a lower case .swc, .h5 or .asc extension.
-        morphology_name: name of the uploaded file, used as the name of the original asset.
+        morphology_name: base name of the uploaded file, used as the name of the original asset.
         metadata: request metadata, with the fields of the entity to register and the controls
             of the registration.
     """
     register = _morphology_registrar(client, prepare_entity_payload(metadata, morphology_name))
-    content = input_file.read_bytes()
 
     try:
         load_morphio_morphology(file_path=input_file, raise_warnings=False)
@@ -201,20 +214,19 @@ def register_morphology_file(
             input_file=input_file,
             output_dir=input_file.parent,
             output_stem=Path(morphology_name).stem,
-            single_point_soma_by_ext=(
-                metadata.single_point_soma_by_ext or DEFAULT_SINGLE_POINT_SOMA_BY_EXT
-            ),
+            single_point_soma_by_ext=DEFAULT_SINGLE_POINT_SOMA_BY_EXT
+            | (metadata.single_point_soma_by_ext or {}),
         )
+        analysis_file = input_file if input_file.suffix == ".h5" else converted_files.hdf5
+        measurements = run_morphology_analysis(analysis_file or input_file)
     except MorphologyFileError as err:
         # Server-side failures (OSError, e.g. a full disk) are not file errors and propagate.
         if not metadata.store_if_invalid:
             raise invalid_config_error(str(err)) from err
         return _register_disqualified_morphology(
-            client, register, morphology_name, content, validation_error=str(err)
+            client, register, input_file, morphology_name, validation_error=str(err)
         )
 
-    analysis_file = input_file if input_file.suffix == ".h5" else converted_files.hdf5
-    measurements = run_morphology_analysis(str(analysis_file or input_file))
     return _register_valid_morphology(
-        client, register, morphology_name, content, converted_files, measurements
+        client, register, input_file, morphology_name, converted_files, measurements
     )

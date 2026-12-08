@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 from entitysdk.models import BrainLocation
 from pydantic import ValidationError
@@ -8,6 +10,8 @@ from app.schemas.morphology_registration import (
 )
 from app.services.morphology_registration import prepare_entity_payload
 
+SUBJECT_ID = uuid.uuid4()
+
 
 class TestPrepareEntityPayload:
     def test_default_name_is_taken_from_the_file(self):
@@ -16,16 +20,16 @@ class TestPrepareEntityPayload:
         assert payload.name == "Morphology: my_cell"
         assert payload.description == ""  # ruff: ignore[compare-to-empty-string]
 
-    @pytest.mark.parametrize("name", [None, "test"])
-    def test_placeholder_name_is_replaced(self, name):
-        payload = prepare_entity_payload(MorphologyMetadata(name=name), "neuron.asc")
+    def test_missing_name_is_replaced(self):
+        payload = prepare_entity_payload(MorphologyMetadata(name=None), "neuron.asc")
 
         assert payload.name == "Morphology: neuron"
 
-    def test_custom_name_is_kept(self):
-        payload = prepare_entity_payload(MorphologyMetadata(name="My morphology"), "my_cell.swc")
+    @pytest.mark.parametrize("name", ["My morphology", "test"])
+    def test_custom_name_is_kept(self, name):
+        payload = prepare_entity_payload(MorphologyMetadata(name=name), "my_cell.swc")
 
-        assert payload.name == "My morphology"
+        assert payload.name == name
 
     def test_request_controls_are_not_part_of_the_payload(self):
         metadata = MorphologyMetadata(
@@ -41,7 +45,7 @@ class TestPrepareEntityPayload:
         metadata = MorphologyMetadata(
             description="description",
             authorized_public=True,
-            subject_id="subject",
+            subject_id=SUBJECT_ID,
             brain_location=[1, 2, 3],
             published_in="a paper",
         )
@@ -54,7 +58,7 @@ class TestPrepareEntityPayload:
                 name="Morphology: cell",
                 description="description",
                 authorized_public=True,
-                subject_id="subject",
+                subject_id=SUBJECT_ID,
                 brain_location=[1, 2, 3],
                 published_in="a paper",
             ).model_dump()

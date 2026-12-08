@@ -1,4 +1,5 @@
-from typing import Annotated
+from pathlib import PureWindowsPath
+from typing import Annotated, cast
 
 import entitysdk
 from fastapi import APIRouter, Depends, File, Form, UploadFile
@@ -26,8 +27,7 @@ def morphology_metrics_calculation(
     file: Annotated[UploadFile, File(description="Neuron file to upload (.swc, .h5, or .asc)")],
     client: Annotated[entitysdk.client.Client, Depends(get_client)],
     temp_dir: TempDirDep,
-    # The default is parsed like a submitted value.
-    metadata: Annotated[Json[MorphologyMetadata], Form(validate_default=True)] = "{}",  # ty: ignore[invalid-parameter-default]
+    metadata: Annotated[Json[MorphologyMetadata], Form()] = "{}",  # ty: ignore[invalid-parameter-default]
 ) -> MorphologyRegistrationResponse:
     input_file = file_service.save_upload_file(
         upload_file=file,
@@ -39,6 +39,8 @@ def morphology_metrics_calculation(
     return registration_service.register_morphology_file(
         client,
         input_file,
-        morphology_name=file.filename or input_file.name,
+        # save_upload_file rejects an upload without a file name. Only the base name is kept,
+        # whether the client sent a POSIX or a Windows path.
+        morphology_name=PureWindowsPath(cast("str", file.filename)).name,
         metadata=metadata,
     )
