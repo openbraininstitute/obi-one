@@ -8,33 +8,19 @@ from typing import Any
 from uuid import UUID
 
 from entitysdk import Client
-from entitysdk.models import (
-    BrainLocation,
-    BrainRegion,
-    CellMorphology,
-    CellMorphologyProtocol,
-    License,
-    MeasurementAnnotation,
-    Subject,
-)
+from entitysdk.downloaders.cell_morphology import MORPHOLOGY_CONTENT_TYPES
+from entitysdk.models import CellMorphology, MeasurementAnnotation
 from entitysdk.models.asset import Asset
 from entitysdk.models.measurement_annotation import MeasurementKind
-from entitysdk.types import (
-    AssetLabel,
-    ContentType,
-    EntityLifecycleStatus,
-    MeasurableEntity,
-    RepairPipelineType,
-)
+from entitysdk.types import AssetLabel, ContentType, MeasurableEntity
 
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 
 L = logging.getLogger(__name__)
 
 EXTENSION_CONTENT_TYPE_MAP: dict[str, ContentType] = {
-    ".asc": ContentType.application_asc,
-    ".swc": ContentType.application_swc,
-    ".h5": ContentType.application_x_hdf5,
+    f".{file_format}": content_type
+    for file_format, content_type in MORPHOLOGY_CONTENT_TYPES.items()
 }
 
 
@@ -108,7 +94,7 @@ def upload_morphology_content(
 def register_morphometrics(
     client: Client,
     entity_id: UUID,
-    measurement_kinds: list[dict[str, Any]],
+    measurement_kinds: Iterable[MeasurementKind | dict[str, Any]],
 ) -> MeasurementAnnotation:
     """Register morphometric measurements for a CellMorphology entity."""
     measurement_annotation = MeasurementAnnotation(
@@ -120,39 +106,6 @@ def register_morphometrics(
         ],
     )
     return client.register_entity(entity=measurement_annotation)
-
-
-def register_morphology(
-    client: Client,
-    *,
-    name: str,
-    description: str,
-    cell_morphology_protocol: CellMorphologyProtocol,
-    subject: Subject | None = None,
-    brain_region: BrainRegion | None = None,
-    license: License | None = None,
-    brain_location: BrainLocation | None = None,
-    authorized_public: bool = False,
-    repair_pipeline_state: RepairPipelineType | None = None,
-    published_in: str | None = None,
-    lifecycle_status: EntityLifecycleStatus = EntityLifecycleStatus.active,
-) -> CellMorphology:
-    """Register a CellMorphology entity."""
-    morphology = CellMorphology(
-        cell_morphology_protocol=cell_morphology_protocol,
-        repair_pipeline_state=repair_pipeline_state,
-        name=name,
-        description=description,
-        subject=subject,
-        license=license,
-        brain_region=brain_region,
-        location=brain_location,
-        legacy_id=None,
-        authorized_public=authorized_public,
-        published_in=published_in,
-        lifecycle_status=lifecycle_status,
-    )
-    return client.register_entity(entity=morphology)
 
 
 def register_morphology_with_assets_and_metrics(

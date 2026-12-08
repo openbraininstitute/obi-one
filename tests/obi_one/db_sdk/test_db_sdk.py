@@ -111,17 +111,6 @@ def test_find_identifiable_returns_none_when_nothing_matches():
     assert result is None
 
 
-def test_find_identifiable_without_id_does_not_search():
-    client = Mock()
-
-    result = test_module.find_identifiable(
-        client=client, identifiable_id=None, identifiable_type=SimulationExecution
-    )
-
-    assert result is None
-    client.search_entity.assert_not_called()
-
-
 def test_get_entity_asset_by_label(client, mock_entity_with_assets):
     """Test successful retrieval of config asset"""
     result = test_module.get_entity_asset_by_label(

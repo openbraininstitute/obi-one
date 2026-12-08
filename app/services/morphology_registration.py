@@ -1,9 +1,7 @@
-import functools
-from collections.abc import Callable, Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
 from uuid import UUID
 
 from entitysdk import Client
@@ -16,19 +14,15 @@ from entitysdk.models import (
     Subject,
 )
 from entitysdk.models.core import Identifiable
+from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import EntityLifecycleStatus
 
 from app.errors import ApiError, ApiErrorCode, invalid_config_error
 from app.logger import L
-from app.schemas.morphology_registration import (
-    MorphologyEntityPayload,
-    MorphologyMetadata,
-    MorphologyRegistrationResponse,
-)
+from app.schemas.morphology_registration import MorphologyMetadata, MorphologyRegistrationResponse
 from app.services.morphology import (
     DEFAULT_SINGLE_POINT_SOMA_BY_EXT,
     MorphologyFileError,
-    MorphologyFiles,
     convert_morphology,
     load_morphio_morphology,
     run_morphology_analysis,
@@ -38,22 +32,7 @@ from obi_one.db_sdk.registration.morphology import (
     register_morphometrics,
     upload_morphology_file,
 )
-from obi_one.db_sdk.registration.morphology.register import (
-    register_morphology,
-    upload_morphology_files,
-)
-
-
-def prepare_entity_payload(
-    metadata: MorphologyMetadata, original_filename: str
-) -> MorphologyEntityPayload:
-    """Build the payload, naming the morphology after the file unless a name was given."""
-    fields = metadata.model_dump(
-        exclude_none=True, include=set(MorphologyEntityPayload.model_fields)
-    )
-    if fields.get("name") is None:
-        fields["name"] = f"Morphology: {Path(original_filename).stem}"
-    return MorphologyEntityPayload(**fields)
+from obi_one.db_sdk.registration.morphology.register import upload_morphology_files
 
 
 def _find_reference[T: Identifiable](
@@ -77,37 +56,47 @@ def _find_optional_reference[T: Identifiable](
     return _find_reference(client, entity_class, entity_id, field)
 
 
-def _morphology_registrar(
-    client: Client, payload: MorphologyEntityPayload
-) -> Callable[..., CellMorphology]:
-    """Resolve the entities referenced by the payload and return the function registering it.
+def build_morphology(
+    client: Client, metadata: MorphologyMetadata, morphology_name: str
+) -> CellMorphology:
+    """Build the CellMorphology to register, resolving the entities the metadata references.
 
     The lookups happen here, before any file is processed, so that a reference that cannot be
-    resolved fails the request early.
+    resolved fails the request early. Unless a name is given, the morphology is named after the
+    file.
     """
-    protocol_id = payload.cell_morphology_protocol_id
+    protocol_id = metadata.cell_morphology_protocol_id
     if protocol_id is None:
         msg = "cell_morphology_protocol_id is required."
         raise invalid_config_error(msg)
 
-    return functools.partial(
-        register_morphology,
-        client,
-        name=payload.name,
-        description=payload.description,
-        authorized_public=payload.authorized_public,
-        brain_location=payload.brain_location,
+    return CellMorphology(
+        name=(
+            metadata.name
+            if metadata.name is not None
+            else f"Morphology: {Path(morphology_name).stem}"
+        ),
+        description=metadata.description or "",
+        authorized_public=metadata.authorized_public,
+        location=metadata.brain_location,
         cell_morphology_protocol=_find_reference(
             client, CellMorphologyProtocol, protocol_id, "cell_morphology_protocol_id"
         ),
-        subject=_find_optional_reference(client, Subject, payload.subject_id, "subject_id"),
+        subject=_find_optional_reference(client, Subject, metadata.subject_id, "subject_id"),
         brain_region=_find_optional_reference(
-            client, BrainRegion, payload.brain_region_id, "brain_region_id"
+            client, BrainRegion, metadata.brain_region_id, "brain_region_id"
         ),
-        license=_find_optional_reference(client, License, payload.license_id, "license_id"),
-        repair_pipeline_state=payload.repair_pipeline_state,
-        published_in=payload.published_in,
+        license=_find_optional_reference(client, License, metadata.license_id, "license_id"),
+        repair_pipeline_state=metadata.repair_pipeline_state,
+        published_in=metadata.published_in,
+        legacy_id=None,
+        lifecycle_status=EntityLifecycleStatus.active,
     )
+
+
+def _register(client: Client, morphology: CellMorphology) -> UUID:
+    registered = client.register_entity(entity=morphology)
+    return registered.id
 
 
 @contextmanager
@@ -135,7 +124,7 @@ def _delete_entity_on_error(client: Client, entity_id: UUID) -> Generator[None]:
 
 def _register_disqualified_morphology(
     client: Client,
-    register: Callable[..., CellMorphology],
+    morphology: CellMorphology,
     input_file: Path,
     morphology_name: str,
     validation_error: str,
@@ -150,7 +139,10 @@ def _register_disqualified_morphology(
         morphology_name,
         validation_error,
     )
-    entity_id = register(lifecycle_status=EntityLifecycleStatus.disqualified).id
+    entity_id = _register(
+        client,
+        morphology.model_copy(update={"lifecycle_status": EntityLifecycleStatus.disqualified}),
+    )
     with _delete_entity_on_error(client, entity_id):
         upload_morphology_file(client, entity_id, input_file, file_name=morphology_name)
 
@@ -165,18 +157,18 @@ def _register_disqualified_morphology(
 
 def _register_valid_morphology(
     client: Client,
-    register: Callable[..., CellMorphology],
+    morphology: CellMorphology,
     input_file: Path,
     morphology_name: str,
-    converted_files: MorphologyFiles,
-    measurements: list[dict[str, Any]],
+    converted_files: Iterable[Path],
+    measurements: list[MeasurementKind],
 ) -> MorphologyRegistrationResponse:
     """Register a morphology with its original and converted files and its morphometrics."""
-    entity_id = register().id
+    entity_id = _register(client, morphology)
     with _delete_entity_on_error(client, entity_id):
         upload_morphology_file(client, entity_id, input_file, file_name=morphology_name)
         # The .asc variant is required by the simulator (bluecellulab).
-        upload_morphology_files(client, entity_id, converted_files.paths())
+        upload_morphology_files(client, entity_id, converted_files)
         measurement_annotation = register_morphometrics(client, entity_id, measurements)
 
     return MorphologyRegistrationResponse(
@@ -206,7 +198,7 @@ def register_morphology_file(
         metadata: request metadata, with the fields of the entity to register and the controls
             of the registration.
     """
-    register = _morphology_registrar(client, prepare_entity_payload(metadata, morphology_name))
+    morphology = build_morphology(client, metadata, morphology_name)
 
     try:
         load_morphio_morphology(file_path=input_file, raise_warnings=False)
@@ -217,16 +209,16 @@ def register_morphology_file(
             single_point_soma_by_ext=DEFAULT_SINGLE_POINT_SOMA_BY_EXT
             | (metadata.single_point_soma_by_ext or {}),
         )
-        analysis_file = input_file if input_file.suffix == ".h5" else converted_files.hdf5
-        measurements = run_morphology_analysis(analysis_file or input_file)
+        # The morphometrics are computed on the .h5 file, which is the input when none was made.
+        measurements = run_morphology_analysis(converted_files.get(".h5", input_file))
     except MorphologyFileError as err:
         # Server-side failures (OSError, e.g. a full disk) are not file errors and propagate.
         if not metadata.store_if_invalid:
             raise invalid_config_error(str(err)) from err
         return _register_disqualified_morphology(
-            client, register, input_file, morphology_name, validation_error=str(err)
+            client, morphology, input_file, morphology_name, validation_error=str(err)
         )
 
     return _register_valid_morphology(
-        client, register, input_file, morphology_name, converted_files, measurements
+        client, morphology, input_file, morphology_name, converted_files.values(), measurements
     )

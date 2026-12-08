@@ -1,68 +1,89 @@
 import uuid
+from unittest.mock import MagicMock
 
 import pytest
-from entitysdk.models import BrainLocation
+from entitysdk.models import BrainLocation, CellMorphologyProtocol, Subject
+from entitysdk.models.cell_morphology_protocol import PlaceholderCellMorphologyProtocol
+from entitysdk.types import EntityLifecycleStatus
 from pydantic import ValidationError
 
-from app.schemas.morphology_registration import (
-    MorphologyEntityPayload,
-    MorphologyMetadata,
-)
-from app.services.morphology_registration import prepare_entity_payload
+from app.errors import ApiError
+from app.schemas.morphology_registration import MorphologyMetadata
+from app.services.morphology_registration import build_morphology
 
+PROTOCOL_ID = uuid.uuid4()
 SUBJECT_ID = uuid.uuid4()
 
 
-class TestPrepareEntityPayload:
-    def test_default_name_is_taken_from_the_file(self):
-        payload = prepare_entity_payload(MorphologyMetadata(), "my_cell.swc")
+@pytest.fixture
+def client():
+    """Client finding every referenced entity."""
 
-        assert payload.name == "Morphology: my_cell"
-        assert payload.description == ""  # ruff: ignore[compare-to-empty-string]
+    def search_entity(*, entity_type, query):
+        model = (
+            PlaceholderCellMorphologyProtocol
+            if entity_type is CellMorphologyProtocol
+            else entity_type
+        )
+        return MagicMock(one_or_none=MagicMock(return_value=model.model_construct(id=query["id"])))
 
-    def test_missing_name_is_replaced(self):
-        payload = prepare_entity_payload(MorphologyMetadata(name=None), "neuron.asc")
+    client = MagicMock()
+    client.search_entity.side_effect = search_entity
+    return client
 
-        assert payload.name == "Morphology: neuron"
+
+def metadata(**fields):
+    return MorphologyMetadata(cell_morphology_protocol_id=PROTOCOL_ID, **fields)
+
+
+class TestBuildMorphology:
+    def test_default_name_is_taken_from_the_file(self, client):
+        morphology = build_morphology(client, metadata(), "my_cell.swc")
+
+        assert morphology.name == "Morphology: my_cell"
+        assert morphology.description == ""  # ruff: ignore[compare-to-empty-string]
 
     @pytest.mark.parametrize("name", ["My morphology", "test"])
-    def test_custom_name_is_kept(self, name):
-        payload = prepare_entity_payload(MorphologyMetadata(name=name), "my_cell.swc")
+    def test_custom_name_is_kept(self, client, name):
+        assert build_morphology(client, metadata(name=name), "my_cell.swc").name == name
 
-        assert payload.name == name
-
-    def test_request_controls_are_not_part_of_the_payload(self):
-        metadata = MorphologyMetadata(
-            store_if_invalid=True, single_point_soma_by_ext={".swc": True}
-        )
-
-        payload = prepare_entity_payload(metadata, "cell.swc")
-
-        assert not hasattr(payload, "store_if_invalid")
-        assert not hasattr(payload, "single_point_soma_by_ext")
-
-    def test_entity_fields_are_copied(self):
-        metadata = MorphologyMetadata(
-            description="description",
-            authorized_public=True,
-            subject_id=SUBJECT_ID,
-            brain_location=[1, 2, 3],
-            published_in="a paper",
-        )
-
-        payload = prepare_entity_payload(metadata, "cell.swc")
-
-        assert (
-            payload.model_dump()
-            == MorphologyEntityPayload(
-                name="Morphology: cell",
+    def test_entity_fields_are_copied(self, client):
+        morphology = build_morphology(
+            client,
+            metadata(
                 description="description",
                 authorized_public=True,
                 subject_id=SUBJECT_ID,
                 brain_location=[1, 2, 3],
                 published_in="a paper",
-            ).model_dump()
+                repair_pipeline_state="raw",
+            ),
+            "cell.swc",
         )
+
+        assert morphology.description == "description"
+        assert morphology.authorized_public is True
+        assert morphology.location == BrainLocation(x=1, y=2, z=3)
+        assert morphology.published_in == "a paper"
+        assert morphology.repair_pipeline_state == "raw"
+        assert morphology.cell_morphology_protocol.id == PROTOCOL_ID
+        assert isinstance(morphology.subject, Subject)
+        assert morphology.subject.id == SUBJECT_ID
+        assert morphology.brain_region is None
+        assert morphology.license is None
+
+    def test_morphology_is_active_and_unregistered(self, client):
+        morphology = build_morphology(client, metadata(), "cell.swc")
+
+        assert morphology.lifecycle_status == EntityLifecycleStatus.active
+        assert morphology.id is None
+        client.register_entity.assert_not_called()
+
+    def test_missing_protocol_is_rejected_without_a_lookup(self, client):
+        with pytest.raises(ApiError, match="cell_morphology_protocol_id is required"):
+            build_morphology(client, MorphologyMetadata(), "cell.swc")
+
+        client.search_entity.assert_not_called()
 
 
 class TestBrainLocation:
@@ -82,3 +103,9 @@ class TestBrainLocation:
 
     def test_brain_location_is_optional(self):
         assert MorphologyMetadata().brain_location is None
+        assert MorphologyMetadata(brain_location=None).brain_location is None
+
+    def test_brain_location_object_is_accepted(self):
+        metadata = MorphologyMetadata(brain_location={"x": 1, "y": 2, "z": 3})
+
+        assert metadata.brain_location == BrainLocation(x=1, y=2, z=3)

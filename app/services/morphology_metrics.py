@@ -2,17 +2,17 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
 from uuid import UUID
 
 import entitysdk.client
 from entitysdk.downloaders.cell_morphology import MORPHOLOGY_CONTENT_TYPES
 from entitysdk.models.cell_morphology import CellMorphology
+from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import AssetLabel
 
 from app.errors import ApiError, ApiErrorCode, invalid_config_error
+from app.schemas.morphology_format import MorphologyFormat
 from app.schemas.morphology_metrics import (
-    MorphologyFormat,
     MorphologyMeasurementKindsPreview,
     MorphologyMetric,
     MorphologyMetricsRegistration,
@@ -99,7 +99,7 @@ def compute_measurement_kinds(
     db_client: entitysdk.client.Client,
     temp_dir: Path,
     morphology_format: MorphologyFormat = "h5",
-) -> list[dict[str, Any]]:
+) -> list[MeasurementKind]:
     """Compute the measurement kinds of the morphology asset in the given format."""
     morphology_file = fetch_morphology_asset(
         cell_morphology_id, db_client, temp_dir, morphology_format
@@ -121,12 +121,10 @@ def preview_measurement_kinds(
         temp_dir,
         morphology_format=morphology_format,
     )
-    return MorphologyMeasurementKindsPreview.model_validate(
-        {
-            "cell_morphology_id": cell_morphology_id,
-            "morphology_format": morphology_format,
-            "measurement_kinds": measurement_kinds,
-        }
+    return MorphologyMeasurementKindsPreview(
+        cell_morphology_id=cell_morphology_id,
+        morphology_format=morphology_format,
+        measurement_kinds=measurement_kinds,
     )
 
 
@@ -143,6 +141,6 @@ def register_measurement_kinds(
         morphology_format="h5",
     )
     registered = register_morphometrics(db_client, cell_morphology_id, measurement_kinds)
-    return MorphologyMetricsRegistration.model_validate(
-        {"measurement_entity_id": registered.id, "measurement_kinds": measurement_kinds}
+    return MorphologyMetricsRegistration(
+        measurement_entity_id=registered.id, measurement_kinds=measurement_kinds
     )

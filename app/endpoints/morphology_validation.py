@@ -62,7 +62,7 @@ def validate_neuron_file(
 
     zip_file = temp_dir / "morph_archive.zip"
     file_service.create_zip_file(
-        input_files=morphology.paths(), output_file=zip_file, delete_input=True
+        input_files=morphology.values(), output_file=zip_file, delete_input=True
     )
 
     return FileResponse(

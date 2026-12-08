@@ -1,4 +1,4 @@
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from uuid import UUID
 
 from entitysdk.models import BrainLocation
@@ -6,6 +6,7 @@ from entitysdk.types import EntityLifecycleStatus, RepairPipelineType
 from pydantic import BeforeValidator
 
 from app.schemas.base import Schema
+from app.schemas.morphology_format import MorphologyExtension
 
 
 def _position_to_brain_location(value: Any) -> Any:
@@ -19,8 +20,6 @@ def _position_to_brain_location(value: Any) -> Any:
     return value
 
 
-MorphologyExtension = Literal[".swc", ".h5", ".asc"]
-
 BrainLocationInput = Annotated[BrainLocation | None, BeforeValidator(_position_to_brain_location)]
 
 
@@ -32,12 +31,13 @@ class MorphologyRegistrationResponse(Schema):
     validation_error: str | None
 
 
-class MorphologyEntityFields(Schema):
-    """The CellMorphology fields that can be set when registering a morphology.
+class MorphologyMetadata(Schema):
+    """The request metadata: the fields of the entity to register and the registration controls.
 
     Unknown fields are rejected, so that a misspelled field is not silently ignored.
     """
 
+    name: str | None = None
     description: str | None = None
     authorized_public: bool = False
     brain_location: BrainLocationInput = None
@@ -47,19 +47,6 @@ class MorphologyEntityFields(Schema):
     cell_morphology_protocol_id: UUID | None = None
     repair_pipeline_state: RepairPipelineType | None = None
     published_in: str | None = None
-
-
-class MorphologyMetadata(MorphologyEntityFields):
-    """The request metadata: the entity fields and the controls of the registration."""
-
-    name: str | None = None
     # Merged over DEFAULT_SINGLE_POINT_SOMA_BY_EXT.
     single_point_soma_by_ext: dict[MorphologyExtension, bool] | None = None
     store_if_invalid: bool = False
-
-
-class MorphologyEntityPayload(MorphologyEntityFields):
-    """The CellMorphology fields to register, built from the request metadata."""
-
-    name: str
-    description: str = ""

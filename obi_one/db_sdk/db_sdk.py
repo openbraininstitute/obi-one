@@ -40,11 +40,9 @@ def get_identifiable[T: Identifiable](
 
 
 def find_identifiable[T: Identifiable](
-    *, client: Client, identifiable_id: UUID | str | None, identifiable_type: type[T]
+    *, client: Client, identifiable_id: UUID | str, identifiable_type: type[T]
 ) -> T | None:
-    """Return the entity with the given id, or None if no id is given or none matches."""
-    if identifiable_id is None:
-        return None
+    """Return the entity with the given id, or None if none matches."""
     return client.search_entity(
         entity_type=identifiable_type, query={"id": identifiable_id}
     ).one_or_none()
