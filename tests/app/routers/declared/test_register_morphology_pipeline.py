@@ -48,6 +48,7 @@ class SdkSpy:
         self.content_uploads: list[tuple[str, bytes]] = []
         self.file_uploads: list[tuple[str, int]] = []  # (file name, size)
         self.analyzed_suffixes: list[str] = []
+        self.upload_dirs: set[Path] = set()
         self.morphometrics: list[list] = []
         self.db_client = MagicMock(entitysdk.client.Client)
 
@@ -63,6 +64,7 @@ class SdkSpy:
     def upload_morphology_file(self, _client, _entity_id, file_path):
         # The file is removed after the request, so record what is needed while it exists.
         self.file_uploads.append((Path(file_path).name, Path(file_path).stat().st_size))
+        self.upload_dirs.add(Path(file_path).parent)
 
     def register_morphometrics(self, _client, entity_id, measurements):
         self.morphometrics.append(measurements)
@@ -144,6 +146,13 @@ def test_registers_original_and_converted_files(client, sdk, temp_root, extensio
     assert sdk.morphometrics[0]
     assert sdk.registered[0][1] == EntityLifecycleStatus.active
     assert list(temp_root.iterdir()) == []
+
+
+def test_converted_files_are_written_in_a_private_directory(client, sdk, temp_root):
+    post(client, "cell.swc", read_morphology(".swc"))
+
+    assert sdk.upload_dirs
+    assert all(directory.parent == temp_root for directory in sdk.upload_dirs)
 
 
 def test_extension_is_case_insensitive(client, sdk, temp_root):
