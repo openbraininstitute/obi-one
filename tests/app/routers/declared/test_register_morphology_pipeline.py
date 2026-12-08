@@ -25,6 +25,7 @@ from entitysdk.models import (
 from entitysdk.types import EntityLifecycleStatus
 
 from app.dependencies.entitysdk import get_client
+from app.services import morphology as morphology_service
 
 from tests.utils import DATA_DIR
 
@@ -45,7 +46,8 @@ class SdkSpy:
         self.entity_id = uuid.uuid4()
         self.registered: list[tuple[dict, EntityLifecycleStatus]] = []  # (fields, lifecycle status)
         self.content_uploads: list[tuple[str, bytes]] = []
-        self.file_uploads: list[tuple[str, int]] = []
+        self.file_uploads: list[tuple[str, int]] = []  # (file name, size)
+        self.analyzed_suffixes: list[str] = []
         self.morphometrics: list[list] = []
         self.db_client = MagicMock(entitysdk.client.Client)
 
@@ -60,7 +62,7 @@ class SdkSpy:
 
     def upload_morphology_file(self, _client, _entity_id, file_path):
         # The file is removed after the request, so record what is needed while it exists.
-        self.file_uploads.append((Path(file_path).suffix, Path(file_path).stat().st_size))
+        self.file_uploads.append((Path(file_path).name, Path(file_path).stat().st_size))
 
     def register_morphometrics(self, _client, entity_id, measurements):
         self.morphometrics.append(measurements)
@@ -68,7 +70,11 @@ class SdkSpy:
 
     @property
     def uploaded_suffixes(self) -> set[str]:
-        return {suffix for suffix, _ in self.file_uploads}
+        return {Path(name).suffix for name, _ in self.file_uploads}
+
+    @property
+    def uploaded_names(self) -> set[str]:
+        return {name for name, _ in self.file_uploads}
 
 
 @pytest.fixture
@@ -82,6 +88,14 @@ def sdk(client, monkeypatch):
     ):
         monkeypatch.setattr(f"{ENDPOINT}.{name}", getattr(spy, name))
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: spy.db_client)
+
+    real_analysis = morphology_service.run_morphology_analysis
+
+    def analysis(path):
+        spy.analyzed_suffixes.append(Path(path).suffix)
+        return real_analysis(path)
+
+    monkeypatch.setattr(f"{ENDPOINT}.run_morphology_analysis", analysis)
     return spy
 
 
@@ -123,6 +137,8 @@ def test_registers_original_and_converted_files(client, sdk, temp_root, extensio
     }
     assert sdk.content_uploads == [(f"cell{extension}", content)]
     assert sdk.uploaded_suffixes == ALL_EXTENSIONS - {extension}
+    assert sdk.uploaded_names == {f"cell{ext}" for ext in ALL_EXTENSIONS - {extension}}
+    assert sdk.analyzed_suffixes == [".h5"]
     assert all(size > 0 for _, size in sdk.file_uploads)
     assert len(sdk.morphometrics) == 1
     assert sdk.morphometrics[0]
@@ -211,24 +227,68 @@ def test_incomplete_brain_location_is_ignored(client, sdk, brain_location):
 
 
 @pytest.mark.parametrize(
-    ("filename", "content", "metadata", "status"),
+    ("filename", "content", "metadata", "status", "code", "detail"),
     [
-        ("cell.txt", b"content", "{}", HTTPStatus.BAD_REQUEST),
-        ("cell", b"content", "{}", HTTPStatus.BAD_REQUEST),
-        ("cell.swc", b"", "{}", HTTPStatus.BAD_REQUEST),
-        ("cell.swc", b"content", "{not json", HTTPStatus.BAD_REQUEST),
-        ("cell.swc", b"content", '{"authorized_public": "maybe"}', HTTPStatus.BAD_REQUEST),
-        ("", b"content", "{}", HTTPStatus.UNPROCESSABLE_ENTITY),
+        (
+            "cell.txt",
+            b"content",
+            "{}",
+            HTTPStatus.BAD_REQUEST,
+            "BAD_REQUEST",
+            "Invalid file extension '.txt'. Must be one of ",
+        ),
+        (
+            "cell",
+            b"content",
+            "{}",
+            HTTPStatus.BAD_REQUEST,
+            "BAD_REQUEST",
+            "Invalid file extension ''. Must be one of ",
+        ),
+        (
+            "cell.swc",
+            b"",
+            "{}",
+            HTTPStatus.BAD_REQUEST,
+            "BAD_REQUEST",
+            "Uploaded file 'cell.swc' is empty",
+        ),
+        (
+            "cell.swc",
+            b"content",
+            "{not json",
+            HTTPStatus.BAD_REQUEST,
+            "INVALID_METADATA",
+            "Invalid metadata: ",
+        ),
+        (
+            "cell.swc",
+            b"content",
+            '{"authorized_public": "maybe"}',
+            HTTPStatus.BAD_REQUEST,
+            "INVALID_METADATA",
+            "Invalid metadata: ",
+        ),
     ],
 )
 def test_invalid_request_registers_nothing(
-    client, sdk, temp_root, filename, content, metadata, status
+    client, sdk, temp_root, filename, content, metadata, status, code, detail
 ):
     response = client.post(ROUTE, data={"metadata": metadata}, files={"file": (filename, content)})
 
     assert response.status_code == status
+    assert response.json()["details"]["code"] == code
+    assert response.json()["details"]["detail"].startswith(detail)
     assert sdk.registered == []
     assert sdk.content_uploads == []
+    assert list(temp_root.iterdir()) == []
+
+
+def test_missing_filename_is_a_validation_error(client, sdk, temp_root):
+    response = client.post(ROUTE, data={"metadata": "{}"}, files={"file": ("", b"content")})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert sdk.registered == []
     assert list(temp_root.iterdir()) == []
 
 
