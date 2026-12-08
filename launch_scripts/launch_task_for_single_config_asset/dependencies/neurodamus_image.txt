@@ -5,9 +5,9 @@
 obi-one[bluerecording,bluecellulab]==2026.12.5
 # Pinned by neurodamus_image.override, not resolved:
 neuron==9.1.0.dev0+g1a6d545679d19d5223e3f0158186f41a315e5f6f
-neurodamus==4.4.1
+neurodamus==4.4.2
 h5py==3.16.0
-libsonata==0.3.0
+libsonata==0.3.1
 mpi4py==4.1.2
 annotated-types==0.8.0
 anyio==4.15.1
