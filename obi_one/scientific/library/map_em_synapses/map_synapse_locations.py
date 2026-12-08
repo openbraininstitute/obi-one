@@ -1,6 +1,7 @@
 import numpy  # ruff: ignore[unconventional-import-alias]
 import pandas  # ruff: ignore[unconventional-import-alias]
 from caveclient import CAVEclient
+from conntility.subcellular import MorphologyPathDistanceCalculator
 from morph_spines import MorphologyWithSpines
 from neurom.core import Morphology
 from scipy.spatial import KDTree
@@ -27,7 +28,6 @@ from obi_one.scientific.library.map_em_synapses.constants import (
     V_FALLBACK,
     WITH_DIR,
 )
-from obi_one.utils.lazy_import import import_optional
 
 
 def find_nearest_mesh_points(
@@ -205,8 +205,7 @@ def _map_points_to_segs_df(segs: pandas.DataFrame, pts: numpy.ndarray) -> pandas
 def calc_section_offset(
     syns: pandas.DataFrame, morph: Morphology, prefix: str = ""
 ) -> numpy.ndarray:
-    subcellular = import_optional("conntility.subcellular", extra="connectivity")
-    pd_calc = subcellular.MorphologyPathDistanceCalculator(morph.to_morphio())
+    pd_calc = MorphologyPathDistanceCalculator(morph.to_morphio())
     all_sec_l = numpy.array([sec.length for sec in morph.sections])
     is_not_on_neurite = syns[prefix + STR_SEC_ID] < 1
 

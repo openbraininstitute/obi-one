@@ -9,7 +9,6 @@ from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.find_afferent_synapses import (
     morphology_and_pathdistance_calculator,
 )
-from obi_one.scientific.library.map_em_synapses.map_synapse_locations import calc_section_offset
 from obi_one.scientific.library.morphology_locations import (
     load_optimized_morphology_path_distance_calculator,
 )
@@ -43,7 +42,6 @@ class TestConnectivityInstallHint:
                 lambda: morphology_and_pathdistance_calculator(None, "pop", 0),
                 id="find_afferent_synapses",
             ),
-            pytest.param(lambda: calc_section_offset(None, None), id="map_synapse_locations"),
             pytest.param(
                 lambda: run_basic_connectivity_plots(None, "edges", None), id="utils_circuit"
             ),
