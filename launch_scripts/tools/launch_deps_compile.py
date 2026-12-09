@@ -202,14 +202,6 @@ def release_pin_constraints(override_lines: list[str]) -> str:
     )
 
 
-def write_temp(content: str) -> Path:
-    """Write ``content`` to a new temporary ``.txt`` file and return its path."""
-    fd, name = tempfile.mkstemp(suffix=".txt")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(content)
-    return Path(name)
-
-
 def needs_private_index(in_file: Path) -> bool:
     """Return True if ``in_file`` requires a package from ``PRIVATE_PACKAGES``.
 
@@ -376,6 +368,50 @@ def _render_txt(
     return "".join(blocks)
 
 
+def uv_compile_command(
+    *,
+    tmp_in: Path,
+    tmp_out: Path,
+    tmp_constraints: Path,
+    override_names: frozenset[str],
+    emit_obi_one: bool,
+    upgrade: bool,
+    extra_index: str | None,
+) -> list[str]:
+    """Return the ``uv pip compile`` command resolving ``tmp_in`` into ``tmp_out``."""
+    cmd = [
+        uv_executable(),
+        "pip",
+        "compile",
+        str(tmp_in),
+        "--output-file",
+        str(tmp_out),
+        "--python-platform",
+        PYTHON_PLATFORM,
+        "--python-version",
+        _python_floor_version(),
+        "--no-header",  # we write our own header
+        # "# via" annotations reference the temporary input path (non-reproducible).
+        "--no-annotate",
+        "--upgrade-package",
+        ALWAYS_LATEST_PACKAGE,
+        "--constraint",
+        str(tmp_constraints),
+    ]
+    if upgrade:
+        cmd.append("--upgrade")
+    if extra_index is not None:
+        cmd += ["--extra-index-url", extra_index]
+    # Discover obi-one's closure from the local project but do not emit obi-one
+    # itself: its line is written from the .in with the release pin. Overridden
+    # packages are likewise written from the .override, with the image's version.
+    for name in sorted(override_names):
+        cmd += ["--no-emit-package", name]
+    if emit_obi_one:
+        cmd += ["--no-emit-package", OBI_ONE_PACKAGE]
+    return cmd
+
+
 def compile_in_file(
     in_file: Path,
     *,
@@ -394,64 +430,31 @@ def compile_in_file(
     resolve_input, obi_one_lines = _build_resolve_input(in_file)
     override_lines = read_override_requirements(in_file)
     override_names = frozenset(requirement_name(line) for line in override_lines)
-    out_file = in_file.with_suffix(".txt")
 
-    tmp_out = tmp_in = tmp_constraints = None
-    try:
-        out_fd, out_name = tempfile.mkstemp(suffix=".txt")
-        tmp_out = Path(out_name)
-        os.close(out_fd)
-        in_fd, in_name = tempfile.mkstemp(suffix=".in")
-        tmp_in = Path(in_name)
-        with os.fdopen(in_fd, "w", encoding="utf-8") as tmp_in_f:
-            tmp_in_f.write(resolve_input)
-        tmp_constraints = write_temp(release_pin_constraints(override_lines))
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_in = Path(tmp) / "resolve.in"
+        tmp_out = Path(tmp) / "resolved.txt"
+        tmp_constraints = Path(tmp) / "constraints.txt"
+        tmp_in.write_text(resolve_input, encoding="utf-8")
+        tmp_constraints.write_text(release_pin_constraints(override_lines), encoding="utf-8")
         # Seed the output with the current pins so uv preserves them, unless
         # upgrading everything.
-        if not upgrade:
-            seed = _existing_pins(out_file, override_names)
-            if seed:
-                tmp_out.write_text(seed, encoding="utf-8")
+        seed = "" if upgrade else _existing_pins(in_file.with_suffix(".txt"), override_names)
+        tmp_out.write_text(seed, encoding="utf-8")
 
-        cmd = [
-            uv_executable(),
-            "pip",
-            "compile",
-            str(tmp_in),
-            "--output-file",
-            str(tmp_out),
-            "--python-platform",
-            PYTHON_PLATFORM,
-            "--python-version",
-            _python_floor_version(),
-            "--no-header",  # we write our own header
-            # "# via" annotations reference the temporary input path (non-reproducible).
-            "--no-annotate",
-            "--upgrade-package",
-            ALWAYS_LATEST_PACKAGE,
-            "--constraint",
-            str(tmp_constraints),
-        ]
-        if upgrade:
-            cmd.append("--upgrade")
-        if extra_index is not None:
-            cmd += ["--extra-index-url", extra_index]
-        # Discover obi-one's closure from the local project but do not emit obi-one
-        # itself: its line is written from the .in with the release pin. Overridden
-        # packages are likewise written from the .override, with the image's version.
-        for name in sorted(override_names):
-            cmd += ["--no-emit-package", name]
-        if obi_one_lines:
-            cmd += ["--no-emit-package", OBI_ONE_PACKAGE]
-
+        cmd = uv_compile_command(
+            tmp_in=tmp_in,
+            tmp_out=tmp_out,
+            tmp_constraints=tmp_constraints,
+            override_names=override_names,
+            emit_obi_one=bool(obi_one_lines),
+            upgrade=upgrade,
+            extra_index=extra_index,
+        )
         # Output is captured so that parallel compiles do not interleave; on failure
         # it is available as CalledProcessError.stderr.
         subprocess.run(cmd, check=True, cwd=REPO_ROOT, capture_output=True, text=True)
         compiled = tmp_out.read_text(encoding="utf-8")
-    finally:
-        for tmp in (tmp_out, tmp_in, tmp_constraints):
-            if tmp is not None:
-                tmp.unlink(missing_ok=True)
 
     return _render_txt(
         in_file,

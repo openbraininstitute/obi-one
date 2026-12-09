@@ -509,27 +509,20 @@ class TestCompileInFile:
         launch_deps_compile.compile_in_file(in_file)
         assert constraints == [expected]
 
-    def test_temp_files_removed_when_setup_fails(self, tmp_path, monkeypatch):
+    def test_temp_dir_removed_when_uv_fails(self, tmp_path, monkeypatch):
         in_file = tmp_path / "reqs.in"
         in_file.write_text("obi-one\n", encoding="utf-8")
-        created = []
-        real_mkstemp = launch_deps_compile.tempfile.mkstemp
+        tmp_dirs = []
 
-        def tracking_mkstemp(*args, **kwargs):
-            fd, name = real_mkstemp(*args, **kwargs)
-            created.append(Path(name))
-            return fd, name
+        def fake_run(cmd, **_):
+            tmp_dirs.append(Path(cmd[cmd.index("--output-file") + 1]).parent)
+            raise launch_deps_compile.subprocess.CalledProcessError(1, cmd)
 
-        def failing_write(_content):
-            msg = "disk full"
-            raise OSError(msg)
-
-        monkeypatch.setattr(launch_deps_compile.tempfile, "mkstemp", tracking_mkstemp)
-        monkeypatch.setattr(launch_deps_compile, "write_temp", failing_write)
-        with pytest.raises(OSError, match="disk full"):
+        monkeypatch.setattr(launch_deps_compile.subprocess, "run", fake_run)
+        with pytest.raises(launch_deps_compile.subprocess.CalledProcessError):
             launch_deps_compile.compile_in_file(in_file)
-        assert created
-        assert not any(p.exists() for p in created)
+        assert tmp_dirs
+        assert not tmp_dirs[0].exists()
 
     def test_override_seed_excludes_overridden_pin(self, tmp_path, monkeypatch):
 
