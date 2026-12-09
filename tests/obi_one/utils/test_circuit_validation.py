@@ -68,10 +68,19 @@ def set_population_type(circuit_dir: Path, population: str, node_type: str) -> P
     return config_path
 
 
+# The example tiny circuits, except the config-only one, which has no data files
+EXAMPLE_TINY_CIRCUITS = sorted(
+    path.parent.name
+    for path in CIRCUIT_DIR.glob("*/circuit_config.json")
+    if not path.parent.name.endswith("__config_only")
+)
+
+
 class TestRunValidation:
-    def test_valid_circuit(self):
-        """Validation passes for a valid circuit."""
-        circuit_path = str(CIRCUIT_DIR / "N_10__top_nodes_dim6" / "circuit_config.json")
+    @pytest.mark.parametrize("circuit_name", EXAMPLE_TINY_CIRCUITS)
+    def test_valid_circuit(self, circuit_name):
+        """Validation passes for every example tiny circuit."""
+        circuit_path = str(CIRCUIT_DIR / circuit_name / "circuit_config.json")
         fatals, warnings = run_validation(circuit_path)
         assert fatals == []
         assert isinstance(warnings, list)
