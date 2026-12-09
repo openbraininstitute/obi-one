@@ -179,10 +179,11 @@ def _register_draft_from_uploads(  # ruff: ignore[too-many-arguments]
             overview_image_path=overview_image_path,
             sim_designer_image_path=sim_designer_image_path,
             dry_run=dry_run,
-            # Draft carries no generated assets: compressed circuit, connectivity matrices/plots,
-            # and overview/sim-designer images are produced by the post-validation asset job, so a
-            # circuit disqualified in validation never ends up with them. A user-uploaded image is
-            # the exception and is attached synchronously by register_circuit.
+            # Generated assets (compressed circuit, connectivity matrices/plots, overview image)
+            # are produced by the post-validation asset job, so a circuit disqualified in
+            # validation never ends up with them. User-uploaded images (overview and
+            # sim-designer) are the exception and are attached synchronously by
+            # register_circuit. A sim-designer image is never generated.
             skip_additional_assets=True,
         )
     except (OSError, tarfile.TarError) as e:
@@ -401,8 +402,9 @@ def generate_assets_endpoint(
     """Trigger asset generation for an active circuit.
 
     Re-launchable: generates the compressed circuit, connectivity matrices and plots,
-    and the overview / sim-designer images (skipping any image the user uploaded, which
-    is attached at registration time). Does not affect readiness_status.
+    and the overview image (skipped if the user uploaded one, which is attached at
+    registration time). A sim-designer image is only ever the one the user uploaded.
+    Does not affect readiness_status.
 
     Returns ``job_id`` so clients can follow progress and logs via
     ``GET /declared/task/{job_id}`` and ``GET /declared/task/{job_id}/stream``.

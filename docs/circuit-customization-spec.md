@@ -30,7 +30,7 @@ User uploads overrides
 │     • Create derivation link (circuit_customization)    │
 │     • Upload merged dir as sonata_circuit asset         │
 │     • Generate sync assets (node_stats, network_stats,  │
-│       circuit_visualization, simulation_designer_image) │
+│       circuit_visualization)                            │
 │     • No compressed archive: staged tree is symlinks,   │
 │       so the asset job builds it from a full copy       │
 │  5. Submit validation job to launch-system              │

@@ -1,10 +1,10 @@
 """Launch script for circuit asset generation task.
 
 Runs on ECS. Stages the circuit and generates the compressed circuit, connectivity
-matrices, connectivity plots, and the overview / sim-designer images. Any image the
-user uploaded at registration time is already attached and is left untouched (skipped
-rather than overwritten). Best-effort: failures are logged but do not affect circuit
-status.
+matrices, connectivity plots, and the overview image. A sim-designer image is never
+generated. Any image the user uploaded at registration time is already attached and is
+left untouched (skipped rather than overwritten). Best-effort: failures are logged but
+do not affect circuit status.
 
 Environment Variables Required:
     PERSISTENT_TOKEN_ID: Persistent authentication token.

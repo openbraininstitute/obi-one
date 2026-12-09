@@ -4,12 +4,12 @@ from obi_one.db_sdk.registration.circuit.assets import (
     register_sonata_circuit_asset,
 )
 from obi_one.db_sdk.registration.circuit.generate import (
+    add_sim_designer_image_asset,
     generate_additional_circuit_assets,
     generate_compressed_circuit_asset,
     generate_connectivity_matrix_asset,
     generate_connectivity_plot_assets,
     generate_overview_image_asset,
-    generate_sim_designer_image_asset,
 )
 from obi_one.db_sdk.registration.circuit.launch_jobs import (
     submit_circuit_asset_generation_job,
@@ -46,6 +46,7 @@ from obi_one.db_sdk.registration.circuit.resolve import (
 )
 
 __all__ = [
+    "add_sim_designer_image_asset",
     "check_hierarchy_species",
     "check_if_circuit_exists",
     "find_agent",
@@ -55,7 +56,6 @@ __all__ = [
     "generate_connectivity_matrix_asset",
     "generate_connectivity_plot_assets",
     "generate_overview_image_asset",
-    "generate_sim_designer_image_asset",
     "get_brain_region",
     "get_brain_region_hierarchy",
     "get_circuit",
