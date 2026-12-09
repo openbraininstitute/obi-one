@@ -5,13 +5,16 @@
 # Maps compound name -> (base_algorithm, exporter_name or None).
 # Brian2 currently supports AdEx; other point-neuron algorithms use NEST.
 # "nest:<model>" exporters write the SONATA-extension NEST format (see exporter_kwargs in task.py).
+# LIF and GLIF use the conductance-based NEST models: the current-based ones (iaf_psc_alpha,
+# glif_psc) need each conductance turned into a current at the resting potential, which
+# overestimates excitation and underestimates inhibition near threshold.
 ALGORITHM_EXPORT_MAP: dict[str, tuple[str, str | None]] = {
     "single_compartment": ("single_compartment", None),
-    "lif_nest": ("lif", "nest:iaf_psc_alpha"),
+    "lif_nest": ("lif", "nest:iaf_cond_alpha"),
     "adex_nest": ("adex", "nest:aeif_cond_alpha"),
     "adex_brian2": ("adex", "brian2:adex"),
     "izhikevich_nest": ("izhikevich", "nest:izhikevich"),
-    "glif_nest": ("glif", "nest:glif_psc"),
+    "glif_nest": ("glif", "nest:glif_cond"),
     "gif_nest": ("gif", "nest:gif_cond_exp"),
     "neuron_reduce": ("neuron_reduce", None),
     "neat_reduction": ("neat_reduction", None),

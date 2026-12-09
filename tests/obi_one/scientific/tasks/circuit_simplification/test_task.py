@@ -107,10 +107,17 @@ class TestApiCompatibility:
     def test_recipe_accepts_nest_format(self):
         """Recipe.from_mode should accept the NEST output format the task requests."""
         recipe_mod = pytest.importorskip("sonata_simplify.recipe")
-        recipe = recipe_mod.Recipe.from_mode(
-            "lif", exporter="nest:iaf_psc_alpha", **exporter_kwargs("nest:iaf_psc_alpha")
-        )
+        _, exporter = ALGORITHM_EXPORT_MAP["lif_nest"]
+        recipe = recipe_mod.Recipe.from_mode("lif", exporter=exporter, **exporter_kwargs(exporter))
         assert recipe.targets[0].nest_format == "sonata-extension"
+
+    def test_export_map_exporters_are_registered(self):
+        """Every exporter in ALGORITHM_EXPORT_MAP exists in the installed sonata-simplify."""
+        exporters = pytest.importorskip("sonata_simplify.exporters")
+        registered = set(exporters.list_exporters())
+        for name, (_, exporter) in ALGORITHM_EXPORT_MAP.items():
+            if exporter is not None:
+                assert exporter in registered, f"{name} → {exporter}"
 
     def test_build_simulation_config_exists(self):
         """CircuitSimplificationTask should have _build_simulation_config."""
@@ -882,7 +889,7 @@ class TestTaskInternals:
                 db_client=MagicMock(),
                 circuit_path=circuit_path,
                 algorithm_name="lif_nest",
-                export_suffix="_nest_iaf_psc_alpha",
+                export_suffix="_nest_iaf_cond_alpha",
             )
 
         kwargs = register_circuit.call_args.kwargs
@@ -951,7 +958,7 @@ class TestExporterKwargs:
     @pytest.mark.parametrize(
         ("algorithm", "expected_kwargs"),
         [
-            ("lif_nest", {"exporter": "nest:iaf_psc_alpha", "nest_format": "sonata-extension"}),
+            ("lif_nest", {"exporter": "nest:iaf_cond_alpha", "nest_format": "sonata-extension"}),
             ("adex_brian2", {"exporter": "brian2:adex"}),
         ],
     )
