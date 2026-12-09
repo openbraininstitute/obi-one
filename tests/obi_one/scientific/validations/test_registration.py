@@ -391,6 +391,46 @@ class TestDescription:
         assert isinstance(entity.description, str)
         assert not entity.description
 
+    def test_update_without_description_keeps_the_existing_one(
+        self, mock_client, sample_test_result, tmp_path
+    ):
+        self._search_returns(mock_client, [MagicMock(id="existing-id")])
+        mock_client.get_entity_assets.return_value.all.return_value = []
+
+        register_outcome(
+            client=mock_client,
+            test_result=sample_test_result,
+            validated_entity_id=self.validated_entity_id,
+            out_dir=tmp_path,
+            overwrite_existing=True,
+        )
+
+        attrs = mock_client.update_entity.call_args.kwargs["attrs_or_entity"]
+        assert "description" not in attrs
+
+    def test_batch_update_only_sends_known_descriptions(self, mock_client, tmp_path):
+        self._search_returns(mock_client, [MagicMock(id="existing-id")])
+        mock_client.get_entity_assets.return_value.all.return_value = []
+        test_results = [
+            TestResult(name="A", passed=True, details=""),
+            TestResult(name="B", passed=False, details=""),
+        ]
+
+        register_outcomes(
+            client=mock_client,
+            test_results=test_results,
+            validated_entity_id=self.validated_entity_id,
+            out_dir=tmp_path,
+            overwrite_existing=True,
+            descriptions={"A": "Describes A."},
+        )
+
+        updates = [
+            call.kwargs["attrs_or_entity"] for call in mock_client.update_entity.call_args_list
+        ]
+        assert updates[0]["description"] == "Describes A."
+        assert "description" not in updates[1]
+
     def test_descriptions_are_matched_by_result_name(self, mock_client, tmp_path):
         self._search_returns(mock_client, [])
         mock_client.register_entity.return_value = MagicMock(id="new-id")

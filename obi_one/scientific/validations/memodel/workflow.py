@@ -264,6 +264,8 @@ class MEModelValidationWorkflow(ValidationWorkflow[MEModelWorkflowContext]):
     Attributes:
         output_dir: Base directory for validation output (figures, details).
         custom_tests: Additional tests to run beyond the selected profile.
+            Each must be describable (see ``describe_test``), otherwise ``run()``
+            raises ``UndescribedValidationTestError`` before simulating anything.
         validation_profile: Policy that provides context requirements and tests.
     """
 
@@ -278,7 +280,11 @@ class MEModelValidationWorkflow(ValidationWorkflow[MEModelWorkflowContext]):
 
         Args:
             output_dir: Base directory for validation output.
-            custom_tests: Additional tests to run beyond the selected profile.
+            custom_tests: Additional tests to run beyond the selected profile. Each
+                must be a parametric validation with a known protocol and criterion,
+                or provide a ``description`` (a ``ValidationDescription`` or a string,
+                or ``describe()`` via ``DescribedValidationTest``). Otherwise ``run()``
+                raises ``UndescribedValidationTestError`` before simulating anything.
             validation_profile: A registered profile name or a custom profile
                 instance. The default profile is used when omitted.
         """

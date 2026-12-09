@@ -180,7 +180,7 @@ def _update_existing(
     test_result: TestResult,
     validated_entity_id: UUID,
     out_dir: Path | None,
-    description: str,
+    description: str | None,
 ) -> UUID:
     """Update a result in place and replace its validation artifacts.
 
@@ -195,8 +195,10 @@ def _update_existing(
         "name": test_result.name,
         "passed": test_result.passed,
         "validated_entity_id": validated_entity_id,
-        "description": description,
     }
+    # Without a new description the existing one is kept rather than cleared.
+    if description is not None:
+        attrs["description"] = description
     try:
         client.update_entity(
             entity_id=entity_id,
@@ -230,7 +232,7 @@ def register_outcome(
     *,
     out_dir: Path | None = None,
     overwrite_existing: bool = False,
-    description: str = "",
+    description: str | None = None,
 ) -> RegisteredResult:
     """Register or optionally update a single TestResult.
 
@@ -241,8 +243,9 @@ def register_outcome(
         out_dir: Directory for writing temporary detail files.
         overwrite_existing: If False, skip a matching result. If True, update the
             matching result in place while preserving its platform ID.
-        description: Plain-text description of what the test ran. Empty when the
-            caller has none.
+        description: Plain-text description of what the test ran. When None, a new
+            result gets an empty description and an updated one keeps its existing
+            description.
 
     Returns:
         A RegisteredResult indicating whether the result was created, updated, or skipped.
@@ -292,7 +295,8 @@ def register_outcome(
     # Details are persisted as an asset via _upload_details, not as an entity field.
     validation_result = ValidationResult(
         name=test_result.name,
-        description=description,
+        # entitycore rejects a null description on create.
+        description=description or "",
         passed=test_result.passed,
         validated_entity_id=validated_entity_uuid,
     )
@@ -331,8 +335,9 @@ def register_outcomes(
         out_dir: Directory for writing temporary detail files.
         overwrite_existing: If False, skip matching results. If True, update matching
             results in place while preserving their platform IDs.
-        descriptions: Plain-text descriptions keyed by test result name. Results
-            without an entry get an empty description.
+        descriptions: Plain-text descriptions keyed by test result name. A new result
+            without an entry gets an empty description; an updated one keeps its
+            existing description.
 
     Returns:
         List of RegisteredResult objects.
@@ -349,7 +354,7 @@ def register_outcomes(
                 validated_entity_id,
                 out_dir=out_dir,
                 overwrite_existing=overwrite_existing,
-                description=(descriptions or {}).get(test_result.name, ""),
+                description=(descriptions or {}).get(test_result.name),
             )
             results.append(result)
         except ValidationResultAlreadyExistsError:
