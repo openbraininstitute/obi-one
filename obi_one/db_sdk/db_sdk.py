@@ -157,27 +157,43 @@ def fetch_recording_summary(
     client: Client,
     recording: ElectricalCellRecording,
 ) -> RecordingSummary | None:
-    """The recording's stored ``recording_summary`` asset, if any.
+    """The recording's stored ``recording_summary`` asset, if usable.
 
-    Returns ``None`` when the recording has no such asset or its content fails
-    validation. When several exist (entitycore does not prevent it), the last
-    one listed is used.
+    Returns ``None`` when the recording has no such asset, or when its content fails
+    validation or has no protocol (e.g. written from a file that could not be read):
+    callers then read the NWB file instead. When several exist (entitycore does not
+    prevent it), the newest one is used.
     """
     assets = [a for a in recording.assets or [] if a.label == AssetLabel.recording_summary]
     if not assets:
         return None
+    # Reversed: among assets with the same (or no) creation date, the last listed wins.
+    asset = max(reversed(assets), key=_creation_timestamp)
     if len(assets) > 1:
-        L.warning("Recording %s has %d recording summaries", recording.id, len(assets))
+        L.warning(
+            "Recording %s has %d recording summaries: using the newest, %s",
+            recording.id,
+            len(assets),
+            asset.id,
+        )
     content = client.fetch_content(
         entity_id=recording.id,
         entity_type=ElectricalCellRecording,
-        asset_or_id=assets[-1],
+        asset_or_id=asset,
     )
     try:
-        return RecordingSummary.model_validate_json(content)
+        summary = RecordingSummary.model_validate_json(content)
     except ValidationError as e:
-        L.warning("Invalid recording summary %s of %s: %s", assets[-1].id, recording.id, e)
+        L.warning("Invalid recording summary %s of %s: %s", asset.id, recording.id, e)
         return None
+    if not summary.protocols:
+        L.warning("Recording summary %s of %s has no protocol", asset.id, recording.id)
+        return None
+    return summary
+
+
+def _creation_timestamp(asset: Asset) -> float:
+    return asset.creation_date.timestamp() if asset.creation_date else float("-inf")
 
 
 def compute_recording_summary_from_nwb(
@@ -203,7 +219,7 @@ def get_recording_summary(
     client: Client,
     recording: ElectricalCellRecording,
 ) -> RecordingSummary | None:
-    """The recording's stored summary, else one computed from its NWB file."""
+    """The recording's stored summary, else (none, invalid or empty) one computed from its NWB."""
     summary = fetch_recording_summary(client, recording)
     if summary is None:
         summary = compute_recording_summary_from_nwb(client, recording)

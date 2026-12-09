@@ -205,15 +205,15 @@ def _build_files_metadata(
 def _warn_missing_rheobases(recordings: list[RecordingInput], settings: Settings) -> None:
     """Warn about recordings whose summary has no usable rheobase from the rheobase protocols.
 
-    The summaries' rheobases use eFEL's default spike threshold (-20 mV); bluepyefe
-    recomputes them with the configured one, so a recording can still get one (or lose
-    it). bluepyefe leaves a recording without rheobase out of every relative target
-    silently; :func:`_check_extraction` fails on that after extraction.
+    bluepyefe recomputes the rheobases with the configured eFEL settings, so a recording
+    whose summary used other ones (:func:`_warn_rheobase_settings_mismatch`) can still
+    get one (or lose it). bluepyefe leaves a recording without rheobase out of every
+    relative target silently; :func:`_check_extraction` fails on that after extraction.
     """
     missing = {
         recording.path.name: {
-            raw: value
-            for raw, value in recording.summary.rheobase.items()
+            raw: protocol.rheobase
+            for raw, protocol in recording.summary.protocols.items()
             if protocol_class_name_for(raw) in settings.rheobase_protocols
         }
         for recording in recordings
@@ -229,6 +229,30 @@ def _warn_missing_rheobases(recordings: list[RecordingInput], settings: Settings
             " at 0 nA or below; extraction fails if bluepyefe finds none either.",
             ", ".join(settings.rheobase_protocols),
             details,
+        )
+
+
+def _warn_rheobase_settings_mismatch(recordings: list[RecordingInput], settings: Settings) -> None:
+    """Warn about recordings whose summary's rheobases used other eFEL settings.
+
+    bluepyefe recomputes each recording's rheobase with the configured global eFEL
+    settings, so it can differ from the stored one, and the relative amplitudes offered
+    from the stored rheobases may then match no sweep.
+    """
+    configured = settings.global_efel_settings()
+    differing = {
+        recording.path.name: recording.summary.rheobase_efel_settings
+        for recording in recordings
+        if recording.summary.rheobase_efel_settings != configured
+    }
+    if differing:
+        details = "; ".join(f"{name}: {stored}" for name, stored in differing.items())
+        L.warning(
+            "The rheobases in the summaries of %s were computed with other eFEL settings"
+            " than this extraction's %s. bluepyefe recomputes them with this extraction's,"
+            " so a relative amplitude chosen from the stored rheobases may match no sweep.",
+            details,
+            configured,
         )
 
 
@@ -482,7 +506,8 @@ class EModelEFeatureExtractionTask(Task):
         """Download each recording's NWB asset and get its summary and LJP.
 
         The summary is the recording's ``recording_summary`` asset, or, for a recording
-        without one, computed from the downloaded NWB file (not uploaded).
+        without a usable one (see ``fetch_recording_summary``), computed from the
+        downloaded NWB file with this extraction's global eFEL settings (not uploaded).
         """
         downloaded: list[RecordingInput] = []
         for recording in self.config.initialize.electrical_cell_recording:
@@ -496,7 +521,9 @@ class EModelEFeatureExtractionTask(Task):
             summary = fetch_recording_summary(db_client, entity)
             if summary is None:
                 L.info("Recording %s has no summary: computing it from %s", entity.id, path.name)
-                summary = compute_recording_summary(path)
+                summary = compute_recording_summary(
+                    path, efel_settings=self.config.settings.global_efel_settings()
+                )
             downloaded.append(
                 RecordingInput(
                     path=path, ljp=entity.ljp, summary=summary, recording_id=recording.id_str
@@ -512,9 +539,10 @@ class EModelEFeatureExtractionTask(Task):
         Amplitudes come from the per-protocol config; protocol names and stimulus timing
         per file from the recordings' summaries, so no NWB file is read here. In
         relative mode the ``rheobase_protocols`` become the configuration's
-        ``protocols_rheobase``, and recordings whose summary has no rheobase are
-        reported first (:func:`_warn_missing_rheobases`). Returns the configuration, the
-        target rows and the validation-protocol names.
+        ``protocols_rheobase``, and recordings whose summary has no rheobase or one
+        computed with other eFEL settings are reported first
+        (:func:`_warn_missing_rheobases`, :func:`_warn_rheobase_settings_mismatch`).
+        Returns the configuration, the target rows and the validation-protocol names.
         """
         from bluepyemodel.efeatures_extraction.targets_configuration import (  # ruff: ignore[import-outside-top-level]
             TargetsConfiguration,
@@ -538,6 +566,7 @@ class EModelEFeatureExtractionTask(Task):
 
         protocols_rheobase: list[str] = []
         if _is_relative(settings):
+            _warn_rheobase_settings_mismatch(recordings, settings)
             _warn_missing_rheobases(recordings, settings)
             protocols_rheobase = [_protocol_canonical_name(t) for t in settings.rheobase_protocols]
         files = _build_files_metadata(recordings, _used_protocols(selection, settings))

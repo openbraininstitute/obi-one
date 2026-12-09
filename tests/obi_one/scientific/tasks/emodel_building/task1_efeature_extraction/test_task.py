@@ -20,7 +20,11 @@ from obi_one.core.info import Info
 from obi_one.scientific.from_id.electrical_cell_recording_from_id import (
     ElectricalCellRecordingFromID,
 )
-from obi_one.scientific.library.recording_summary import ProtocolSummary, RecordingSummary
+from obi_one.scientific.library.recording_summary import (
+    RHEOBASE_EFEL_SETTINGS,
+    ProtocolSummary,
+    RecordingSummary,
+)
 from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.blocks.initialize import (
     ExtractionInitialize,
 )
@@ -139,7 +143,9 @@ class TestEModelEFeatureExtractionTask:
         ):
             downloaded = task._download_recordings(tmp_path / "ephys", mock_db_client)
 
-        compute.assert_called_once_with(dest)
+        compute.assert_called_once_with(
+            dest, efel_settings=task.config.settings.global_efel_settings()
+        )
         assert downloaded[0].summary is computed
 
     def test_execute_updates_activity_with_generated_entity(self, tmp_path, mock_db_client):
@@ -247,7 +253,14 @@ def _recording(
     return RecordingInput(
         path=Path(f"/data/{name}.nwb"),
         ljp=ljp,
-        summary=RecordingSummary(protocols=protocols, rheobase=rheobase or {}),
+        summary=RecordingSummary(
+            protocols={
+                raw: protocol.model_copy(update={"rheobase": rheobase[raw]})
+                if rheobase and raw in rheobase
+                else protocol.model_copy()
+                for raw, protocol in protocols.items()
+            }
+        ),
         recording_id=name,
     )
 
@@ -476,6 +489,42 @@ class TestBuildTargetsConfiguration:
         assert "No rheobase from IDThreshProtocol" in caplog.text
         assert "b.nwb: {'IDThreshold': None}" in caplog.text
 
+    def test_default_rheobase_settings_are_not_warned_about(self, tmp_path, caplog):
+        task = _make_task(tmp_path)
+        task.config.efeatures_by_protocol.selection = _relative_selection()
+        task.config.settings = _relative_settings()
+
+        modules, _ = _fake_targets_configuration_module()
+        with patch.dict(sys.modules, modules), caplog.at_level(logging.WARNING):
+            task._build_targets_configuration(_relative_recordings()[:1])
+        assert "other eFEL settings" not in caplog.text
+
+    def test_rheobases_computed_with_other_settings_are_warned_about(self, tmp_path, caplog):
+        """bluepyefe recomputes the rheobases with the configured threshold."""
+        task = _make_task(tmp_path)
+        task.config.efeatures_by_protocol.selection = _relative_selection()
+        task.config.settings = _relative_settings(spike_detection_threshold=-30.0)
+
+        modules, targets_configuration = _fake_targets_configuration_module()
+        with patch.dict(sys.modules, modules), caplog.at_level(logging.WARNING):
+            task._build_targets_configuration(_relative_recordings()[:1])
+        targets_configuration.assert_called_once()
+        assert "The rheobases in the summaries of a.nwb" in caplog.text
+        assert "'Threshold': -20.0" in caplog.text
+        assert "'Threshold': -30.0" in caplog.text
+
+    def test_rheobase_settings_are_not_checked_in_absolute_mode(self, tmp_path, caplog):
+        task = _make_task(tmp_path)
+        task.config.efeatures_by_protocol.selection = SelectEFeaturesByProtocol(
+            protocols=(IDRestProtocol(extraction_amplitudes=((0.3, False),)),)
+        )
+        task.config.settings = Settings(spike_detection_threshold=-30.0)
+
+        modules, _ = _fake_targets_configuration_module()
+        with patch.dict(sys.modules, modules), caplog.at_level(logging.WARNING):
+            task._build_targets_configuration(_relative_recordings())
+        assert "other eFEL settings" not in caplog.text
+
     def test_another_rheobase_protocol_can_rescue_a_recording(self, tmp_path):
         task = _make_task(tmp_path)
         task.config.efeatures_by_protocol.selection = _relative_selection()
@@ -483,7 +532,7 @@ class TestBuildTargetsConfiguration:
             rheobase_protocols=("IDThreshProtocol", "IDRestProtocol")
         )
         recordings = _relative_recordings()
-        recordings[1].summary.rheobase["IDRest"] = 0.3
+        recordings[1].summary.protocols["IDRest"].rheobase = 0.3
 
         modules, targets_configuration = _fake_targets_configuration_module()
         with patch.dict(sys.modules, modules):
@@ -493,6 +542,11 @@ class TestBuildTargetsConfiguration:
             "IDthresh",
             "IDrest",
         ]
+
+
+def test_default_rheobase_settings_are_the_extraction_defaults():
+    """Stored rheobases are, by default, the ones extraction recomputes."""
+    assert Settings().global_efel_settings() == RHEOBASE_EFEL_SETTINGS
 
 
 class TestBuildTargets:

@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from obi_one.scientific.library import recording_summary as summary_module
 from obi_one.scientific.library.recording_summary import (
+    RHEOBASE_EFEL_SETTINGS,
     ProtocolSummary,
     RecordingSummary,
     compute_recording_summary,
@@ -106,14 +107,30 @@ def _write_bbp_nwb(path, traces: list, *, ecode: str = "Step", neurodata_type=No
 def _summary() -> RecordingSummary:
     return RecordingSummary(
         protocols={
-            "IDrest": ProtocolSummary(amp=[0.1, 0.3], ton=[200.0], toff=[800.0]),
+            "IDrest": ProtocolSummary(amp=[0.1, 0.3], ton=[200.0], toff=[800.0], rheobase=0.2),
+            "IV": ProtocolSummary(amp=[-0.1, 0.0], rheobase=None),
             "sAHP": ProtocolSummary(
                 amp=[0.3], long_amp=[0.08], ton=[25.0], tmid=[520.0], tmid2=[720.0], toff=[2720.0]
             ),
             "HyperDePol": ProtocolSummary(amp=[-0.16], amp2=[0.3]),
         },
-        rheobase={"IDrest": 0.2, "IV": None},
     )
+
+
+def _with_rheobases(
+    rheobases: dict[str, float | None],
+    protocols: dict[str, ProtocolSummary] | None = None,
+) -> RecordingSummary:
+    """A summary whose step protocols ``rheobases`` have those rheobases.
+
+    A rheobase protocol not in ``protocols`` gets a single sweep at its rheobase (or at
+    0.1 nA when it has none).
+    """
+    merged = dict(protocols or {})
+    for name, value in rheobases.items():
+        base = merged.get(name, ProtocolSummary(amp=[0.1 if value is None else value]))
+        merged[name] = base.model_copy(update={"rheobase": value})
+    return RecordingSummary(protocols=merged)
 
 
 class TestRecordingSummary:
@@ -125,9 +142,21 @@ class TestRecordingSummary:
         data = json.loads(_summary().model_dump_json())
         jsonschema.validate(data, _SCHEMA)
         assert data["units"] == {"current": "nA", "time": "ms"}
-        assert data["protocols"]["IDrest"] == {"amp": [0.1, 0.3], "ton": [200.0], "toff": [800.0]}
+        assert data["rheobase_efel_settings"] == RHEOBASE_EFEL_SETTINGS
+        assert data["protocols"]["IDrest"] == {
+            "amp": [0.1, 0.3],
+            "ton": [200.0],
+            "toff": [800.0],
+            "rheobase": 0.2,
+        }
         assert data["protocols"]["HyperDePol"] == {"amp": [-0.16], "amp2": [0.3]}
-        assert data["rheobase"] == {"IDrest": 0.2, "IV": None}
+
+    def test_rheobase_is_null_when_no_sweep_fires_and_absent_when_not_computed(self):
+        data = json.loads(_summary().model_dump_json())
+        assert data["protocols"]["IV"] == {"amp": [-0.1, 0.0], "rheobase": None}
+        assert "rheobase" not in data["protocols"]["sAHP"]
+        round_trip = json.loads(RecordingSummary.model_validate(data).model_dump_json())
+        assert round_trip == data
 
     def test_empty_summary_keeps_required_keys(self):
         data = json.loads(RecordingSummary().model_dump_json())
@@ -135,8 +164,8 @@ class TestRecordingSummary:
         assert data == {
             "version": 1,
             "units": {"current": "nA", "time": "ms"},
+            "rheobase_efel_settings": RHEOBASE_EFEL_SETTINGS,
             "protocols": {},
-            "rheobase": {},
         }
 
     @pytest.mark.parametrize(
@@ -149,6 +178,9 @@ class TestRecordingSummary:
             {"version": 1, "protocols": {"IDrest": {"amp": [0.1], "secondary": [0.2]}}},
             {"version": 1, "protocols": {"IDrest": {"amp": [0.1], "ton": []}}},
             {"version": 1, "protocols": {}, "rheobase": 0.2},
+            {"version": 1, "protocols": {}, "rheobase": {"IDrest": 0.2}},
+            {"version": 1, "protocols": {"IDrest": {"amp": [0.1], "rheobase": "high"}}},
+            {"version": 1, "rheobase_efel_settings": {"Threshold": "high"}, "protocols": {}},
             {"version": 1, "protocols": {}, "rheobase_protocol": "IDthresh"},
         ],
     )
@@ -172,18 +204,18 @@ class TestSingleTiming:
 
 class TestRheobaseFor:
     def test_smallest_of_the_chosen_protocols(self):
-        summary = RecordingSummary(rheobase={"IDThreshold": 0.1, "IDrest": 0.08, "IV": None})
+        summary = _with_rheobases({"IDThreshold": 0.1, "IDrest": 0.08, "IV": None})
         assert summary.rheobase_for({"IDThreshProtocol"}) == pytest.approx(0.1)
         assert summary.rheobase_for({"IDThreshProtocol", "IDRestProtocol"}) == pytest.approx(0.08)
 
     def test_protocols_that_do_not_fire_are_ignored(self):
-        summary = RecordingSummary(rheobase={"IDthresh": 0.1, "IV": None})
+        summary = _with_rheobases({"IDthresh": 0.1, "IV": None})
         assert summary.rheobase_for({"IDThreshProtocol", "IVProtocol"}) == pytest.approx(0.1)
         assert summary.rheobase_for({"IVProtocol"}) is None
 
     def test_firing_without_current_makes_the_cell_unusable(self):
         """bluepyefe pools the protocols: a 0 nA firing sweep gives a 0 rheobase."""
-        summary = RecordingSummary(rheobase={"IDthresh": 0.1, "GenericStep": 0.0})
+        summary = _with_rheobases({"IDthresh": 0.1, "GenericStep": 0.0})
         assert summary.rheobase_for({"IDThreshProtocol"}) == pytest.approx(0.1)
         assert summary.rheobase_for({"IDThreshProtocol", "GenericStepProtocol"}) is None
 
@@ -195,32 +227,29 @@ class TestRelativeAmplitudesByClass:
     def test_each_recording_uses_its_own_rheobase(self):
         """0.3 nA at 0.2 nA rheobase and 0.6 nA at 0.4 nA are both 150%."""
         summaries = {
-            "a": RecordingSummary(
-                protocols={"IDrest": ProtocolSummary(amp=[0.1, 0.3])}, rheobase={"IDthresh": 0.2}
-            ),
-            "b": RecordingSummary(
-                protocols={"IDrest": ProtocolSummary(amp=[0.6])}, rheobase={"IDthresh": 0.4}
-            ),
+            "a": _with_rheobases({"IDthresh": 0.2}, {"IDrest": ProtocolSummary(amp=[0.1, 0.3])}),
+            "b": _with_rheobases({"IDthresh": 0.4}, {"IDrest": ProtocolSummary(amp=[0.6])}),
         }
         assert relative_amplitudes_by_class(summaries, ["IDThreshProtocol"]) == {
-            "IDRestProtocol": [50.0, 150.0]
+            "IDRestProtocol": [50.0, 150.0],
+            "IDThreshProtocol": [100.0],
         }
 
     def test_rheobase_protocols_are_applied(self):
         summaries = {
-            "a": RecordingSummary(
-                protocols={"IDrest": ProtocolSummary(amp=[0.3])},
-                rheobase={"IDthresh": 0.3, "IDrest": 0.15},
+            "a": _with_rheobases(
+                {"IDthresh": 0.3, "IDrest": 0.15}, {"IDrest": ProtocolSummary(amp=[0.3])}
             )
         }
         assert relative_amplitudes_by_class(summaries, ["IDRestProtocol"]) == {
-            "IDRestProtocol": [200.0]
+            "IDRestProtocol": [200.0],
+            "IDThreshProtocol": [200.0],
         }
 
     def test_recordings_without_rheobase_are_skipped(self):
         summaries = {
-            "without_rheobase": RecordingSummary(
-                protocols={"IDrest": ProtocolSummary(amp=[0.3])}, rheobase={"IDthresh": None}
+            "without_rheobase": _with_rheobases(
+                {"IDthresh": None}, {"IDrest": ProtocolSummary(amp=[0.3])}
             ),
             "not_computed": None,
         }
@@ -228,17 +257,17 @@ class TestRelativeAmplitudesByClass:
 
     def test_unknown_protocols_are_dropped(self):
         summaries = {
-            "a": RecordingSummary(
-                protocols={"NotAProtocol": ProtocolSummary(amp=[0.3])}, rheobase={"IDthresh": 0.2}
-            )
+            "a": _with_rheobases({"IDthresh": 0.2}, {"NotAProtocol": ProtocolSummary(amp=[0.3])})
         }
-        assert relative_amplitudes_by_class(summaries, ["IDThreshProtocol"]) == {}
+        assert relative_amplitudes_by_class(summaries, ["IDThreshProtocol"]) == {
+            "IDThreshProtocol": [100.0]
+        }
 
 
 def test_rheobase_protocol_classes_have_a_positive_rheobase_somewhere():
     summaries = {
-        "a": RecordingSummary(rheobase={"IDThreshold": 0.1, "IV": None, "GenericStep": 0.0}),
-        "b": RecordingSummary(rheobase={"IDrest": 0.2}),
+        "a": _with_rheobases({"IDThreshold": 0.1, "IV": None, "GenericStep": 0.0}),
+        "b": _with_rheobases({"IDrest": 0.2}),
         "c": None,
     }
     assert rheobase_protocol_classes(summaries) == ["IDRestProtocol", "IDThreshProtocol"]
@@ -270,9 +299,17 @@ class TestComputeRecordingSummary:
         path = tmp_path / "cell.nwb"
         _write_bbp_nwb(path, [_step_trace(-400.0), _step_trace(400.0)])
         summary = compute_recording_summary(path)
-        assert summary.protocols == {"Step": ProtocolSummary(amp=[-0.4, 0.4])}
-        assert summary.rheobase == {"Step": None}
-        jsonschema.validate(json.loads(summary.model_dump_json()), _SCHEMA)
+        data = json.loads(summary.model_dump_json())
+        assert data["protocols"] == {"Step": {"amp": [-0.4, 0.4], "rheobase": None}}
+        assert data["rheobase_efel_settings"] == RHEOBASE_EFEL_SETTINGS
+        jsonschema.validate(data, _SCHEMA)
+
+    def test_stores_the_efel_settings_of_the_rheobases(self, tmp_path):
+        path = tmp_path / "cell.nwb"
+        _write_bbp_nwb(path, [_step_trace(400.0)])
+        settings = {"Threshold": -30.0, "strict_stiminterval": True}
+        summary = compute_recording_summary(path, efel_settings=settings)
+        assert summary.rheobase_efel_settings == settings
 
     def test_step_timing_is_detected_from_the_sampling_rate(self, tmp_path):
         path = tmp_path / "cell.nwb"
@@ -296,6 +333,7 @@ class TestComputeRecordingSummary:
         assert sahp.amp == pytest.approx([0.6, 0.8], abs=1e-3)
         assert sahp.long_amp == pytest.approx([0.2], abs=1e-3)
         assert sahp.amp2 is None
+        assert "rheobase" not in sahp.model_dump()
 
     def test_sahp_timing(self, tmp_path):
         path = tmp_path / "cell.nwb"
@@ -347,7 +385,8 @@ class TestComputeRecordingSummary:
         summary = compute_recording_summary(path)
         data = json.loads(summary.model_dump_json())
         # Rounded to 1 pA: bluepyefe reports 0.2 as the float32 0.20000000298023224.
-        assert data["rheobase"] == {"IDrest": 0.2, "IDthresh": 0.25, "IV": None}
+        rheobases = {name: protocol["rheobase"] for name, protocol in data["protocols"].items()}
+        assert rheobases == {"IDrest": 0.2, "IDthresh": 0.25, "IV": None}
         assert summary.rheobase_for({"IDThreshProtocol"}) == pytest.approx(0.25)
         assert summary.rheobase_for({"IDThreshProtocol", "IDRestProtocol"}) == pytest.approx(0.2)
         jsonschema.validate(data, _SCHEMA)
@@ -373,7 +412,8 @@ class TestComputeRecordingSummary:
         with h5py.File(path, "a") as f:
             f["acquisition/GenericStep__0/data"][:] = firing_voltage
         summary = compute_recording_summary(path)
-        assert summary.rheobase == {"GenericStep": 0.0, "IDrest": pytest.approx(0.2)}
+        rheobases = {name: protocol.rheobase for name, protocol in summary.protocols.items()}
+        assert rheobases == {"GenericStep": 0.0, "IDrest": pytest.approx(0.2)}
         assert summary.rheobase_for({"IDRestProtocol"}) == pytest.approx(0.2)
         assert summary.rheobase_for({"IDRestProtocol", "GenericStepProtocol"}) is None
 

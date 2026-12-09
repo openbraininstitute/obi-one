@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ElectricalCellRecording recording_summary asset",
   "type": "object",
-  "required": ["version", "units", "protocols"],
+  "required": ["version", "units", "rheobase_efel_settings", "protocols"],
   "additionalProperties": false,
   "properties": {
     "version": { "const": 1 },
@@ -15,15 +15,15 @@
         "time": { "const": "ms", "description": "Unit of every ton, tmid, tmid2 and toff value." }
       }
     },
+    "rheobase_efel_settings": {
+      "type": "object",
+      "description": "The eFEL settings every rheobase was computed with, e.g. {\"Threshold\": -20.0, \"strict_stiminterval\": true, \"interp_step\": 0.025} (the e-feature extraction's global defaults). bluepyefe recomputes the rheobases during extraction with the extraction's own settings.",
+      "additionalProperties": { "type": ["number", "boolean"] }
+    },
     "protocols": {
       "type": "object",
       "description": "Keyed by protocol (eCode) name as written in the NWB file, e.g. \"IDrest\", \"sAHP\", \"GenericStep\". Current-clamp protocols only; voltage-clamp, conductance-clamp and extracellular stimuli are not included.",
       "additionalProperties": { "$ref": "#/$defs/Protocol" }
-    },
-    "rheobase": {
-      "type": "object",
-      "description": "Keyed by step protocol name as in protocols: the smallest amp whose sweep fires at least one spike, from that protocol's sweeps alone (bluepyefe 'absolute' strategy, read with the stored timing). null if no sweep fires; 0 or below if a sweep fires without current injected.",
-      "additionalProperties": { "type": ["number", "null"] }
     }
   },
   "$defs": {
@@ -51,7 +51,11 @@
         "ton": { "$ref": "#/$defs/Times" },
         "tmid": { "$ref": "#/$defs/Times" },
         "tmid2": { "$ref": "#/$defs/Times" },
-        "toff": { "$ref": "#/$defs/Times" }
+        "toff": { "$ref": "#/$defs/Times" },
+        "rheobase": {
+          "type": ["number", "null"],
+          "description": "Step protocols only (absent for any other): the smallest amp whose sweep fires at least one spike, from this protocol's sweeps alone (bluepyefe 'absolute' strategy with rheobase_efel_settings, read with the stored timing). null if no sweep fires; 0 or below if a sweep fires without current injected."
+        }
       }
     }
   }

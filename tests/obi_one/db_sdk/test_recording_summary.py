@@ -1,5 +1,6 @@
 """Tests for the recording-summary helpers in ``db_sdk``."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import UUID
@@ -24,17 +25,19 @@ _DB_SDK = "obi_one.db_sdk.db_sdk"
 def _summary() -> RecordingSummary:
     return RecordingSummary(
         protocols={
-            "IDrest": ProtocolSummary(amp=[0.1, 0.2, 0.3]),
-            "IDthresh": ProtocolSummary(amp=[0.15]),
+            "IDrest": ProtocolSummary(amp=[0.1, 0.2, 0.3], rheobase=0.2),
+            "IDthresh": ProtocolSummary(amp=[0.15], rheobase=0.15),
         },
-        rheobase={"IDrest": 0.2, "IDthresh": 0.15},
     )
 
 
-def _asset(label: AssetLabel, asset_id: str = "asset-1") -> Mock:
+def _asset(
+    label: AssetLabel, asset_id: str = "asset-1", creation_date: datetime | None = None
+) -> Mock:
     asset = Mock()
     asset.label = label
     asset.id = asset_id
+    asset.creation_date = creation_date
     return asset
 
 
@@ -67,7 +70,21 @@ class TestFetchRecordingSummary:
         client.fetch_content.return_value = b'{"version": 1, "amplitudes_na": []}'
         assert fetch_recording_summary(client, _recording(AssetLabel.recording_summary)) is None
 
-    def test_last_of_several_summaries_is_used(self):
+    def test_newest_of_several_summaries_is_used(self, caplog):
+        recording = _recording()
+        recording.assets = [
+            _asset(AssetLabel.recording_summary, "newer", datetime(2026, 12, 2, tzinfo=UTC)),
+            _asset(AssetLabel.recording_summary, "older", datetime(2026, 12, 1, tzinfo=UTC)),
+        ]
+        client = Mock()
+        client.fetch_content.return_value = _summary().model_dump_json().encode()
+
+        assert fetch_recording_summary(client, recording) == _summary()
+
+        assert client.fetch_content.call_args.kwargs["asset_or_id"].id == "newer"
+        assert "has 2 recording summaries: using the newest, newer" in caplog.text
+
+    def test_without_creation_dates_the_last_listed_is_used(self):
         recording = _recording(AssetLabel.recording_summary, AssetLabel.recording_summary)
         client = Mock()
         client.fetch_content.return_value = _summary().model_dump_json().encode()
@@ -75,6 +92,14 @@ class TestFetchRecordingSummary:
         fetch_recording_summary(client, recording)
 
         assert client.fetch_content.call_args.kwargs["asset_or_id"].id == "asset-1"
+
+    def test_empty_summary_returns_none(self, caplog):
+        """A summary written from a file that could not be read is not trusted."""
+        client = Mock()
+        client.fetch_content.return_value = RecordingSummary().model_dump_json().encode()
+
+        assert fetch_recording_summary(client, _recording(AssetLabel.recording_summary)) is None
+        assert "has no protocol" in caplog.text
 
 
 class TestComputeRecordingSummaryFromNwb:
@@ -111,6 +136,18 @@ class TestGetRecordingSummary:
 
         assert summary == _summary()
         compute.assert_called_once()
+
+    def test_empty_stored_summary_falls_back_to_the_nwb(self):
+        client = Mock()
+        client.fetch_content.return_value = RecordingSummary().model_dump_json().encode()
+        recording = _recording(AssetLabel.nwb, AssetLabel.recording_summary)
+        with patch(
+            f"{_DB_SDK}.compute_recording_summary_from_nwb", return_value=_summary()
+        ) as compute:
+            summary = get_recording_summary(client, recording)
+
+        assert summary == _summary()
+        compute.assert_called_once_with(client, recording)
 
 
 def test_amplitudes_by_protocol_class_unions_recordings():

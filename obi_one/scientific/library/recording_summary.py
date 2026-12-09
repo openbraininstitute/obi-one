@@ -23,7 +23,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 
 from obi_one.scientific.library.electrical_cell_recording_properties import (
     TIMING_KEYS,
@@ -36,8 +36,14 @@ L = logging.getLogger(__name__)
 
 RECORDING_SUMMARY_FILE_NAME = "recording_summary.json"
 
-# eFEL settings of the stored rheobases: the e-feature extraction defaults.
-RHEOBASE_EFEL_SETTINGS: dict[str, float | bool] = {"Threshold": -20.0, "strict_stiminterval": True}
+# Default eFEL settings of the rheobases: the e-feature extraction's global defaults
+# (``Settings().global_efel_settings()``), so that by default the stored rheobases are the
+# ones bluepyefe computes during extraction.
+RHEOBASE_EFEL_SETTINGS: dict[str, float | bool] = {
+    "Threshold": -20.0,
+    "strict_stiminterval": True,
+    "interp_step": 0.025,
+}
 
 # Key of the second step, per eCode with one.
 _SECOND_STEP_KEYS = {"SAHP": "long_amp", "HyperDePol": "amp2", "DeHyperPol": "amp2"}
@@ -78,6 +84,10 @@ class ProtocolSummary(BaseModel):
     0.001 nA; times are in ms from the start of the sweep. The lists are not paired
     sweep by sweep. A timing key is present when it was detected on at least one
     sweep; it has several values when the protocol's sweeps differ.
+
+    ``rheobase`` is set for step protocols only (see :func:`gives_rheobase`): it is
+    left out of the JSON for any other protocol, and ``null`` for a step protocol whose
+    sweeps never fire.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -98,6 +108,22 @@ class ProtocolSummary(BaseModel):
     tmid: list[float] | None = _times_field("Start of the second step (two-step eCodes).")
     tmid2: list[float] | None = _times_field("End of the short middle step (sAHP family).")
     toff: list[float] | None = _times_field("Stimulus end (not stored for ramps).")
+
+    rheobase: float | None = None
+    """Step protocols only: the cell's rheobase (nA) from this protocol's sweeps alone,
+    the smallest amplitude whose sweep fires at least one spike (bluepyefe ``absolute``
+    strategy, with :attr:`RecordingSummary.rheobase_efel_settings`, read with the stored
+    timing). ``None`` when no sweep fires; ``<= 0`` when a sweep fires without current
+    injected (bluepyefe then cannot use the cell)."""
+
+    # No return annotation: pydantic would then give the model a generic object schema.
+    @model_serializer(mode="wrap")
+    def _omit_unset_rheobase(self, handler: SerializerFunctionWrapHandler):  # ruff: ignore[missing-return-type-private-function]
+        """Leave ``rheobase`` out unless it was set, so that ``null`` means "no sweep fires"."""
+        data = handler(self)
+        if "rheobase" not in self.model_fields_set:
+            data.pop("rheobase", None)
+        return data
 
     def timing(self) -> dict[str, list[float]]:
         """The stored timing keys with their values."""
@@ -124,20 +150,21 @@ class RecordingSummary(BaseModel):
     """Versioned summary of one recording's current-clamp stimuli.
 
     Attributes:
-        protocols: raw file protocol name -> :class:`ProtocolSummary`.
-        rheobase: raw file protocol name -> rheobase (nA) of that protocol's sweeps
-            alone, for each step protocol: the smallest amplitude whose sweep fires at
-            least one spike (bluepyefe ``absolute`` strategy, read with the stored
-            timing). ``None`` when no sweep fires; ``<= 0`` when a sweep fires
-            without current injected (bluepyefe then cannot use the cell).
+        protocols: raw file protocol name -> :class:`ProtocolSummary`, with the
+            rheobase of each step protocol.
+        rheobase_efel_settings: the eFEL settings the rheobases were computed with
+            (default :data:`RHEOBASE_EFEL_SETTINGS`). Extraction compares them with its
+            own: bluepyefe recomputes the rheobases with those.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     version: Literal[1] = 1
     units: Units = Field(default_factory=Units)
+    rheobase_efel_settings: dict[str, float | bool] = Field(
+        default_factory=lambda: dict(RHEOBASE_EFEL_SETTINGS)
+    )
     protocols: dict[str, ProtocolSummary] = Field(default_factory=dict)
-    rheobase: dict[str, float | None] = Field(default_factory=dict)
 
     def rheobase_for(self, protocol_classes: Collection[str]) -> float | None:
         """The cell's rheobase (nA) when computed from the sweeps of ``protocol_classes``.
@@ -149,9 +176,9 @@ class RecordingSummary(BaseModel):
         cell from relative extraction.
         """
         values = [
-            value
-            for raw_name, value in self.rheobase.items()
-            if value is not None and _class_name(raw_name) in protocol_classes
+            protocol.rheobase
+            for raw_name, protocol in self.protocols.items()
+            if protocol.rheobase is not None and _class_name(raw_name) in protocol_classes
         ]
         if not values or min(values) <= 0:
             return None
@@ -203,8 +230,10 @@ def rheobase_protocol_classes(summaries: Mapping[str, RecordingSummary | None]) 
             class_name
             for summary in summaries.values()
             if summary is not None
-            for raw_name, value in summary.rheobase.items()
-            if value is not None and value > 0 and (class_name := _class_name(raw_name))
+            for raw_name, protocol in summary.protocols.items()
+            if protocol.rheobase is not None
+            and protocol.rheobase > 0
+            and (class_name := _class_name(raw_name))
         }
     )
 
@@ -361,7 +390,6 @@ def compute_recording_summary(
     }
     settings = RHEOBASE_EFEL_SETTINGS if efel_settings is None else efel_settings
     steps = set(step_protocols(protocols))
-    rheobase: dict[str, float | None] = {}
     for name, protocol in sorted(protocols.items()):
         timing = protocol.single_timing()
         if name not in steps and not timing:
@@ -370,5 +398,5 @@ def compute_recording_summary(
         if timing and recordings:
             _check_amplitudes(nwb_path, name, protocol.amp, recordings)
         if name in steps:
-            rheobase[name] = _absolute_rheobase(recordings, name) if recordings else None
-    return RecordingSummary(protocols=protocols, rheobase=rheobase)
+            protocol.rheobase = _absolute_rheobase(recordings, name) if recordings else None
+    return RecordingSummary(protocols=protocols, rheobase_efel_settings=dict(settings))

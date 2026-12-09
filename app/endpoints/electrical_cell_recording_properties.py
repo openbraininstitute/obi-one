@@ -1,3 +1,4 @@
+import logging
 from http import HTTPStatus
 from typing import Annotated
 from uuid import UUID
@@ -27,11 +28,28 @@ from obi_one.scientific.library.recording_summary import (
     timing_by_class,
 )
 
+L = logging.getLogger(__name__)
+
 # Rheobase protocol the % amplitudes are relative to unless the request names others:
 # the extraction settings' default.
 DEFAULT_RHEOBASE_PROTOCOLS = ["IDThreshProtocol"]
 
 router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(user_verified)])
+
+
+def _summary_or_none(
+    db_client: entitysdk.client.Client, recording: ElectricalCellRecording
+) -> RecordingSummary | None:
+    """The recording's summary, or ``None`` when it cannot be read or computed.
+
+    One recording whose NWB file cannot be downloaded or read must not fail the
+    request for the others: it is reported as having no summary.
+    """
+    try:
+        return get_recording_summary(db_client, recording)
+    except Exception:  # ruff: ignore[blind-except]
+        L.warning("No recording summary for recording %s", recording.id, exc_info=True)
+        return None
 
 
 @router.get(
@@ -47,7 +65,9 @@ router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(
         " % of it. With several rheobase protocols, a recording's rheobase is the smallest"
         " of theirs, as bluepyefe computes it; it is null when none fires, or one fires at"
         " 0 nA or below. Everything comes from each recording's ``recording_summary``"
-        " asset; a recording without one has its NWB file downloaded and parsed instead."
+        " asset; a recording without one (or with an empty one) has its NWB file downloaded"
+        " and parsed instead. A recording whose summary can be neither read nor computed"
+        " is reported without amplitudes and rheobase, rather than failing the request."
     ),
 )
 def mapped_electrical_cell_recording_properties_endpoint(
@@ -57,10 +77,6 @@ def mapped_electrical_cell_recording_properties_endpoint(
 ) -> dict:
     try:
         recordings = get_electrical_cell_recordings(recording_ids, db_client)
-        summaries = {
-            rid: get_recording_summary(db_client, recording)
-            for rid, recording in recordings.items()
-        }
     except entitysdk.exception.EntitySDKError as err:
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -80,6 +96,9 @@ def mapped_electrical_cell_recording_properties_endpoint(
             },
         ) from err
 
+    summaries = {
+        rid: _summary_or_none(db_client, recording) for rid, recording in recordings.items()
+    }
     by_recording = {
         rid: recording_protocol_classes(recording) for rid, recording in recordings.items()
     }
