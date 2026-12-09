@@ -2,11 +2,11 @@
 
 import json
 import logging
-import warnings
 from pathlib import Path
 from typing import ClassVar
 
 import entitysdk.client
+from conntility.connectivity import ConnectivityMatrix
 
 from obi_one.core.exception import OBIONEError
 from obi_one.core.task import Task
@@ -15,11 +15,6 @@ from obi_one.scientific.tasks.connectivity_matrix_extraction.config import (
 )
 
 L = logging.getLogger(__name__)
-
-try:
-    from conntility.connectivity import ConnectivityMatrix
-except ImportError:
-    warnings.warn("Connectome functionalities not available", UserWarning, stacklevel=1)
 
 
 class ConnectivityMatrixExtractionTask(Task):
