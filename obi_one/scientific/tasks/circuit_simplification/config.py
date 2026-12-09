@@ -57,9 +57,10 @@ class CircuitSimplificationScanConfig(InfoScanConfig):
     description: ClassVar[str] = (
         "Simplifies a SONATA circuit by reducing biophysical complexity while preserving"
         " network connectivity. Supports one target model per campaign (single-compartment,"
-        " LIF, AdEx, Izhikevich, GLIF, GIF, Neuron_Reduce, NEAT). Point-neuron models are"
-        " exported to NEST (or Brian2 for AdEx); single-compartment, Neuron_Reduce and"
-        " NEAT produce NEURON circuits."
+        " LIF, AdEx, Izhikevich, GLIF, GIF, Neuron_Reduce, NEAT, and the two Rössert models:"
+        " detailed cells with soma-corrected synapses, and fitted GIF point neurons)."
+        " Point-neuron models are exported to NEST (or Brian2 for AdEx); single-compartment,"
+        " Neuron_Reduce, NEAT and the Rössert models produce NEURON circuits."
     )
 
     default_target_neuron_set_name: ClassVar[str] = "Default: All Biophysical Neurons"
@@ -165,7 +166,8 @@ class CircuitSimplificationScanConfig(InfoScanConfig):
             title="Target neuron set",
             description=(
                 "Neuron set to simplify (e.g. by e-type or m-type). If empty, all biophysical"
-                " neurons are simplified. Only supported by the single-compartment algorithm."
+                " neurons are simplified. Only supported by the single-compartment and Rössert"
+                " algorithms."
             ),
             json_schema_extra={
                 SchemaKey.UI_ELEMENT: UIElement.REFERENCE,

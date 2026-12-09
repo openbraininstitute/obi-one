@@ -3,8 +3,9 @@
 Uses the sonata_simplify pipeline to transform biophysically-detailed circuits into
 simplified point-neuron, single-compartment or reduced multi-compartment circuits while
 preserving network connectivity. The selected algorithm registers exactly one circuit in
-its target simulator format: single_compartment, neuron_reduce and neat_reduction as
-NEURON, point-neuron NEST variants as NEST, and adex_brian2 as Brian2.
+its target simulator format: single_compartment, rossert_detailed, rossert_gif,
+neuron_reduce and neat_reduction as NEURON, point-neuron NEST variants as NEST, and
+adex_brian2 as Brian2.
 """
 
 import json
@@ -14,6 +15,7 @@ import tempfile
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
 import bluepysnap as snap
 from entitysdk import Client, models, types
@@ -53,10 +55,35 @@ SIMULATORS_WITHOUT_SONATA_VALIDATION: frozenset[types.TargetSimulator] = frozens
 
 
 def exporter_kwargs(exporter_name: str | None) -> dict[str, str]:
-    """Extra ``Recipe.from_mode`` arguments for an exporter: the NEST output format."""
+    """Extra recipe-target arguments for an exporter: the NEST output format."""
     if exporter_name is not None and exporter_name.startswith(NEST_EXPORTER_PREFIX):
         return {"nest_format": NEST_EXTENSION_FORMAT}
     return {}
+
+
+def simplification_recipe(
+    base_algorithm: str, exporter_name: str | None, params: dict[str, Any]
+) -> Any:
+    """Single-target sonata-simplify recipe for the base algorithm, its exporter and params.
+
+    ``Recipe.from_mode`` passes no algorithm parameters, so a target with parameters is built
+    directly.
+    """
+    recipe_module = import_module("sonata_simplify.recipe")
+    Recipe = getattr(recipe_module, "Recipe")  # ruff: ignore[non-lowercase-variable-in-function, get-attr-with-constant]
+    if not params:
+        return Recipe.from_mode(
+            base_algorithm, exporter=exporter_name, **exporter_kwargs(exporter_name)
+        )
+    RecipeTarget = getattr(recipe_module, "RecipeTarget")  # ruff: ignore[non-lowercase-variable-in-function, get-attr-with-constant]
+    target = RecipeTarget(
+        name=base_algorithm,
+        cell_reducer=base_algorithm,
+        exporter=exporter_name,
+        params=params,
+        **exporter_kwargs(exporter_name),
+    )
+    return Recipe(targets=[target])
 
 
 def simplification_worker_count() -> int:
@@ -341,7 +368,6 @@ class CircuitSimplificationTask(Task):
             SimplificationPipeline = getattr(  # ruff: ignore[non-lowercase-variable-in-function, get-attr-with-constant]
                 import_module("sonata_simplify.pipeline"), "SimplificationPipeline"
             )
-            Recipe = getattr(import_module("sonata_simplify.recipe"), "Recipe")  # ruff: ignore[non-lowercase-variable-in-function, get-attr-with-constant]
 
             L.info(f"Running simplification with algorithm: {algorithm_name}")
 
@@ -365,9 +391,9 @@ class CircuitSimplificationTask(Task):
                 **algorithm_block.pipeline_kwargs(),
             )
 
-            # Run the pipeline with a recipe that includes the exporter
-            recipe = Recipe.from_mode(
-                base_algorithm, exporter=exporter_name, **exporter_kwargs(exporter_name)
+            # Run the pipeline with a recipe that includes the exporter and recipe params
+            recipe = simplification_recipe(
+                base_algorithm, exporter_name, algorithm_block.recipe_params()
             )
             pipeline.run_recipe(recipe)
 

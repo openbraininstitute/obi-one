@@ -19,6 +19,8 @@ ALGORITHM_EXPORT_MAP: dict[str, tuple[str, str | None]] = {
     "gif_nest": ("gif", "nest:gif_cond_exp"),
     "neuron_reduce": ("neuron_reduce", None),
     "neat_reduction": ("neat_reduction", None),
+    "rossert_detailed": ("rossert_detailed", None),
+    "rossert_gif": ("rossert_gif", None),
 }
 
 _NMDA_LIMITATION = (
@@ -26,7 +28,7 @@ _NMDA_LIMITATION = (
     " (~40 % of excitatory charge at rest) is not represented."
 )
 
-# Base-algorithm titles and descriptions (from sonata_simplify 0.2.5).
+# Base-algorithm titles and descriptions (from sonata_simplify 0.4.1).
 BASE_ALGORITHM_TITLES: dict[str, str] = {
     "single_compartment": "Single-Compartment with Synapse Relocation",
     "lif": "Leaky Integrate-and-Fire (LIF)",
@@ -36,6 +38,8 @@ BASE_ALGORITHM_TITLES: dict[str, str] = {
     "gif": "Generalized Integrate-and-Fire (GIF)",
     "neuron_reduce": "Neuron_Reduce Impedance-Based Reduction",
     "neat_reduction": "NEAT Compartment Reduction (experimental)",
+    "rossert_detailed": "Rössert soma-corrected (detailed morphology)",
+    "rossert_gif": "Rössert GIF point neurons (fitted)",
 }
 
 BASE_ALGORITHM_DESCRIPTIONS: dict[str, str] = {
@@ -115,10 +119,35 @@ BASE_ALGORITHM_DESCRIPTIONS: dict[str, str] = {
         " (validate-then-shift) and recorded in a per-model manifest. Requires the"
         " optional 'reduction' extra (nest-neat + NEURON)."
     ),
+    "rossert_detailed": (
+        "Stage 1 of Rössert et al. 2017 (soma-corrected network). Cells keep their detailed"
+        " morphology, HOC templates, mechanisms and dynamics — only synapses are simplified:"
+        " every afferent synapse moves to the soma and carries the Rössert low-pass correction"
+        " filter (tau_corr/w_corr plus multi-pole fields) computed on the detailed cell at its"
+        " own holding current. Per-edge filter_status/filter_rms metadata records fit quality."
+        " At runtime the bundled ProbFilt*.mod mechanisms apply the filter; a template"
+        " simulation config with modoverride is written. Filters run in NEURON via"
+        " BlueCelluLab. Best for: validating the synaptic correction in isolation before"
+        " committing to a point-neuron model (see rossert_gif)."
+    ),
+    "rossert_gif": (
+        "Stage 2 of Rössert et al. 2017: each detailed cell is replaced by a GIF point neuron"
+        " (Pozzorini et al. 2015) FITTED to somatic traces recorded at the rossert_detailed"
+        " operating point (holding current + depolarised levels, optional TTX subthreshold"
+        " traces and Poisson projection replay). Synapses get the same soma relocation +"
+        " correction filters as rossert_detailed. The fitted 20-parameter GIF vector is baked"
+        " into per-node GifPoint_<gid>.hoc templates (passive sphere + GifCurrent2) and stored"
+        " in dynamics_params; gif_fit_report.json records metrics. Backends: 'in_package'"
+        " (built-in scipy fitter) or 'external' (pre-fitted per-node HDF5/JSON vectors). Fit"
+        " failures follow failure_policy: 'error' (default), 'etype_fallback' or"
+        " 'report_only' — never silently templated. Best for: the paper's full simplification"
+        " — large speedup while keeping stochastic spiking, adaptation and filtered synaptic"
+        " input."
+    ),
 }
 
 # Base algorithms that can simplify only a node set (sonata_simplify capability).
-NODE_SELECTION_ALGORITHMS = frozenset({"single_compartment"})
+NODE_SELECTION_ALGORITHMS = frozenset({"single_compartment", "rossert_detailed", "rossert_gif"})
 
 # Base algorithms that convert each neuron with the simplified model of its e-type
 # (sonata_simplify capability needs_simplified_params).

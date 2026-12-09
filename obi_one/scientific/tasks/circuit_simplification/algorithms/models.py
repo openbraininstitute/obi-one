@@ -16,12 +16,8 @@ MAX_FILTER_POLES = 4
 FilterPoles = Annotated[int, Field(ge=1, le=MAX_FILTER_POLES)]
 
 
-class SingleCompartmentAlgorithm(SimplificationAlgorithm):
-    title: ClassVar[str] = ALGORITHM_EXPORT_TITLES["single_compartment"]
-    algorithm_name: ClassVar[str] = "single_compartment"
-    model_config = ConfigDict(
-        json_schema_extra={"description": ALGORITHM_EXPORT_DESCRIPTIONS["single_compartment"]}
-    )
+class FilterAlgorithm(SimplificationAlgorithm):
+    """Algorithm that computes Rössert synaptic correction filters on the detailed cells."""
 
     filter_poles: FilterPoles | list[FilterPoles] = Field(
         default=1,
@@ -59,6 +55,46 @@ class SingleCompartmentAlgorithm(SimplificationAlgorithm):
             "filter_method": self.filter_method,
             "strict_filters": self.strict_filters,
         }
+
+
+class SingleCompartmentAlgorithm(FilterAlgorithm):
+    title: ClassVar[str] = ALGORITHM_EXPORT_TITLES["single_compartment"]
+    algorithm_name: ClassVar[str] = "single_compartment"
+    model_config = ConfigDict(
+        json_schema_extra={"description": ALGORITHM_EXPORT_DESCRIPTIONS["single_compartment"]}
+    )
+
+
+class RossertDetailedAlgorithm(FilterAlgorithm):
+    title: ClassVar[str] = ALGORITHM_EXPORT_TITLES["rossert_detailed"]
+    algorithm_name: ClassVar[str] = "rossert_detailed"
+    model_config = ConfigDict(
+        json_schema_extra={"description": ALGORITHM_EXPORT_DESCRIPTIONS["rossert_detailed"]}
+    )
+
+
+class RossertGifAlgorithm(FilterAlgorithm):
+    title: ClassVar[str] = ALGORITHM_EXPORT_TITLES["rossert_gif"]
+    algorithm_name: ClassVar[str] = "rossert_gif"
+    model_config = ConfigDict(
+        json_schema_extra={"description": ALGORITHM_EXPORT_DESCRIPTIONS["rossert_gif"]}
+    )
+
+    failure_policy: Literal["error", "etype_fallback", "report_only"] = Field(
+        default="error",
+        title="Fit failure policy",
+        description=(
+            "What happens when a cell's GIF fit fails the quality thresholds: 'error' fails"
+            " the task; 'etype_fallback' gives the cell the median parameters of the fitted"
+            " cells of its e-type (and fails the task if there are none); 'report_only' keeps"
+            " the failed fit and flags it. gif_fit_report.json records every cell's fit."
+        ),
+        json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.STRING_SELECTION},
+    )
+
+    def recipe_params(self) -> dict[str, Any]:
+        """The fit failure policy, a parameter of sonata-simplify's rossert_gif recipe target."""
+        return {"failure_policy": self.failure_policy}
 
 
 class LifNestAlgorithm(SimplificationAlgorithm):
@@ -139,6 +175,8 @@ SIMPLIFICATION_ALGORITHM_BLOCKS = (
     | GifNestAlgorithm
     | NeuronReduceAlgorithm
     | NeatReductionAlgorithm
+    | RossertDetailedAlgorithm
+    | RossertGifAlgorithm
 )
 
 SimplificationAlgorithmUnion = Annotated[
@@ -158,6 +196,8 @@ ALGORITHM_BLOCK_CLASSES: dict[str, type[SimplificationAlgorithm]] = {
         GifNestAlgorithm,
         NeuronReduceAlgorithm,
         NeatReductionAlgorithm,
+        RossertDetailedAlgorithm,
+        RossertGifAlgorithm,
     )
 }
 

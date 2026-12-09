@@ -10,6 +10,8 @@ from obi_one.scientific.tasks.circuit_simplification.algorithms.models import (
     ALGORITHM_BLOCK_CLASSES,
     AdexNestAlgorithm,
     LifNestAlgorithm,
+    RossertDetailedAlgorithm,
+    RossertGifAlgorithm,
     SingleCompartmentAlgorithm,
 )
 from obi_one.scientific.tasks.circuit_simplification.config import (
@@ -49,16 +51,32 @@ class TestSimplificationConfig:
                 {"algorithm": {"type": "UnknownAlgorithm"}}
             )
 
-    @pytest.mark.parametrize("algorithm_class", [SingleCompartmentAlgorithm, LifNestAlgorithm])
+    @pytest.mark.parametrize(
+        "algorithm_class",
+        [
+            SingleCompartmentAlgorithm,
+            LifNestAlgorithm,
+            RossertDetailedAlgorithm,
+            RossertGifAlgorithm,
+        ],
+    )
     def test_algorithm_validation_accepts_known(self, algorithm_class):
         """Each known algorithm block can be selected."""
         config = self._config(algorithm=algorithm_class())
         assert isinstance(config.algorithm, algorithm_class)
 
-    def test_algorithm_validation_round_trips_from_dict(self):
+    @pytest.mark.parametrize(
+        "algorithm",
+        [
+            AdexNestAlgorithm(),
+            RossertDetailedAlgorithm(filter_poles=3, filter_method="impedance"),
+            RossertGifAlgorithm(strict_filters=False, failure_policy="report_only"),
+        ],
+    )
+    def test_algorithm_validation_round_trips_from_dict(self, algorithm):
         """The discriminator selects the block class when the config is read back."""
-        data = self._config(algorithm=AdexNestAlgorithm()).model_dump()
-        assert CircuitSimplificationScanConfig.model_validate(data).algorithm == AdexNestAlgorithm()
+        data = self._config(algorithm=algorithm).model_dump()
+        assert CircuitSimplificationScanConfig.model_validate(data).algorithm == algorithm
 
     def test_several_algorithms_are_rejected(self):
         """A campaign runs one algorithm, so a collection of algorithm blocks is rejected."""

@@ -32,6 +32,7 @@ from obi_one.scientific.tasks.circuit_simplification.config import (
 from obi_one.scientific.tasks.circuit_simplification.task import (
     CircuitSimplificationTask,
     exporter_kwargs,
+    simplification_recipe,
 )
 
 
@@ -118,6 +119,31 @@ class TestApiCompatibility:
         for name, (_, exporter) in ALGORITHM_EXPORT_MAP.items():
             if exporter is not None:
                 assert exporter in registered, f"{name} → {exporter}"
+
+    def test_recipe_carries_algorithm_params(self):
+        """A recipe with algorithm params passes the params model sonata-simplify checks."""
+        algorithms = pytest.importorskip("sonata_simplify.algorithms")
+        recipe = simplification_recipe("rossert_gif", None, {"failure_policy": "report_only"})
+        (target,) = recipe.targets
+        assert (target.name, target.cell_reducer, target.exporter) == (
+            "rossert_gif",
+            "rossert_gif",
+            None,
+        )
+        assert target.params == {"failure_policy": "report_only"}
+        algorithms.get_algorithm_spec("rossert_gif").validate_params(target.params)
+
+    def test_recipe_without_params_comes_from_the_mode(self):
+        """Without algorithm params the recipe is the one Recipe.from_mode builds."""
+        recipe_mod = pytest.importorskip("sonata_simplify.recipe")
+        assert simplification_recipe("rossert_detailed", None, {}) == (
+            recipe_mod.Recipe.from_mode("rossert_detailed")
+        )
+        assert simplification_recipe("lif", "nest:iaf_psc_alpha", {}) == (
+            recipe_mod.Recipe.from_mode(
+                "lif", exporter="nest:iaf_psc_alpha", nest_format="sonata-extension"
+            )
+        )
 
     def test_build_simulation_config_exists(self):
         """CircuitSimplificationTask should have _build_simulation_config."""

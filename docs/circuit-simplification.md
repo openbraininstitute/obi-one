@@ -15,7 +15,7 @@ The parent's publications are linked to it as `component_source` (used to genera
 The `CircuitSimplificationScanConfig` class (located in `obi_one/scientific/tasks/circuit_simplification/config.py`) is UI-enabled and configures the simplification. It includes:
 
 - **Initialize**: the parent `Circuit` entity, and an optional **Target Neuron Set** reference. The pipeline uses as many worker processes as the launch system allocated (`JOB_CPUS`), or 1 when run locally.
-- **Neuron Sets**: a dictionary of biophysical neuron set blocks (e.g. by e-type or m-type via property neuron sets) that the target neuron set can reference. Without a target neuron set all biophysical neurons are simplified. A target neuron set is only accepted when the selected algorithm supports partial simplification (currently `single_compartment`); otherwise config validation fails.
+- **Neuron Sets**: a dictionary of biophysical neuron set blocks (e.g. by e-type or m-type via property neuron sets) that the target neuron set can reference. Without a target neuron set all biophysical neurons are simplified. A target neuron set is only accepted when the selected algorithm supports partial simplification (`single_compartment`, `rossert_detailed` and `rossert_gif`); otherwise config validation fails.
 - **Algorithm**: one simplification algorithm block, chosen from the list of supported algorithms. A campaign runs exactly one algorithm; the registered output circuit is named `<parent>__<campaign>__<algorithm>`. Scannable options of the algorithm (such as `filter_poles`) still expand into one config per value, and every config runs the same algorithm.
 
 ### Supported algorithms
@@ -26,6 +26,8 @@ The available algorithm blocks map to a base algorithm in sonata-simplify plus a
 - `lif_nest`, `adex_nest`, `adex_brian2`, `izhikevich_nest`, `glif_nest`, `gif_nest` — convert cells to point-neuron models and export the circuit to the SONATA-extension NEST format (`nest_format="sonata-extension"`, populations of type `nest_point` and `nest_chemical`) or to Brian2 SONATA format. LIF, AdEx, GLIF and GIF export to conductance-based NEST models (`iaf_cond_alpha`, `aeif_cond_alpha`, `glif_cond`, `gif_cond_exp`), Izhikevich to `izhikevich`. LIF and GLIF exported to the current-based `iaf_psc_alpha` and `glif_psc` before: these need each synaptic conductance turned into a current at the resting potential (`g × |E_rev − V_rest|`), which overestimates excitation and underestimates inhibition near threshold, so the same circuit fires less with the conductance-based models.
 - `neuron_reduce` — impedance-based morphology reduction to reduced multi-compartment ME-models (Amsalem et al. 2020); NEURON output.
 - `neat_reduction` (experimental) — NEAT compartment reduction preserving transfer impedance at selected fit locations; NEURON output.
+- `rossert_detailed` — stage 1 of Rössert et al. 2017: the cells keep their detailed morphology, e-model and mechanisms, and every afferent synapse moves to the soma with a correction filter computed on the detailed cell; NEURON output. Options: `filter_poles`, `filter_method` and `strict_filters`, as for `single_compartment`.
+- `rossert_gif` — stage 2 of Rössert et al. 2017: each cell becomes a GIF point neuron fitted to the somatic traces of its own detailed cell, with the same filtered soma synapses; NEURON output with per-node `GifPoint_<gid>.hoc` templates, and `gif_fit_report.json` records every fit. Options: the filter options and `failure_policy`, for fits that miss the quality thresholds: `error` (default) fails the task, `etype_fallback` gives the cell the median parameters of the fitted cells of its e-type, and `report_only` keeps the flagged fit. The task passes `failure_policy` in the `params` of the sonata-simplify recipe target; the recording preset and the other fit settings keep sonata-simplify's defaults.
 
 `neuron_reduce` and `neat_reduction` need the `reduction` extra of sonata-simplify, which is installed in the launch environment (`circuit_simplification.in`) but not in the default local install.
 
@@ -35,7 +37,7 @@ Each output circuit is smoke-checked for BluePySnap loadability before registrat
 
 Registration sets `has_morphologies` from the `morphology` node field, leaving out point and virtual populations. A NEST or Brian2 export that keeps the field, because a node set filters on it, is therefore not reported as having morphologies, whatever its `components` say.
 
-Resource estimation (`app/services/resource_estimation/circuit_simplification.py`) sizes filter (`single_compartment`), morphological-reduction (`neuron_reduce`, `neat_reduction`) and point-neuron algorithms on separate tiers.
+Resource estimation (`app/services/resource_estimation/circuit_simplification.py`) sizes filter (`single_compartment`, `rossert_detailed`, `rossert_gif`), morphological-reduction (`neuron_reduce`, `neat_reduction`) and point-neuron algorithms on separate tiers.
 
 ## Local Notebook
 
