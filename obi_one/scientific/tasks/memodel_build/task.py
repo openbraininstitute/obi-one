@@ -76,6 +76,7 @@ class MEModelBuildTask(Task):
             mechanisms_dirs=[staged.mechanisms_dir],
             simulation_backend=SimulationBackend.neurodamus,
             cache_dir=self.shared_cache.mechanisms_dir if self.shared_cache is not None else None,
+            coreneuron=False,
         )
         calibration = compute_calibration_in_subprocess(
             coord_root=output_dir,

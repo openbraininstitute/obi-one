@@ -1,0 +1,42 @@
+{
+  "node_sets_file": "node_sets.json",
+  "target_simulator": "Brian2",
+  "networks": {
+    "nodes": [
+      {
+        "nodes_file": "nodes.h5",
+        "populations": {
+          "S1nonbarrel_neurons": {
+            "type": "brian2_point",
+            "point_neuron_models_dir": "model_templates/S1nonbarrel_neurons"
+          },
+          "POm": {
+            "type": "virtual"
+          },
+          "VPM": {
+            "type": "virtual"
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "edges_file": "edges.h5",
+        "populations": {
+          "S1nonbarrel_neurons__S1nonbarrel_neurons__chemical": {
+            "type": "brian2_synapse",
+            "point_neuron_models_dir": "model_templates/S1nonbarrel_neurons__S1nonbarrel_neurons__chemical"
+          },
+          "VPM__S1nonbarrel_neurons__chemical": {
+            "type": "brian2_synapse",
+            "point_neuron_models_dir": "model_templates/VPM__S1nonbarrel_neurons__chemical"
+          },
+          "POm__S1nonbarrel_neurons__chemical": {
+            "type": "brian2_synapse",
+            "point_neuron_models_dir": "model_templates/POm__S1nonbarrel_neurons__chemical"
+          }
+        }
+      }
+    ]
+  }
+}

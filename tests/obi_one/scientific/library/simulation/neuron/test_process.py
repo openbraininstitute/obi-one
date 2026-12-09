@@ -389,6 +389,32 @@ def test_compile_neurodamus_mechanisms_passes_cache_dir(mock_run_and_log, tmp_pa
     assert call_cmd[cache_dir_index] == str(cache_dir.absolute())
 
 
+@patch("obi_one.scientific.library.simulation.neuron.process.run_and_log")
+@pytest.mark.usefixtures("neurodamus_cli")
+def test_compile_neurodamus_mechanisms_without_coreneuron(mock_run_and_log, tmp_path):
+    mech_dir = tmp_path / "mech"
+    mech_dir.mkdir()
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    libnrnmech_path = _touch(output_dir / "libnrnmech.so")
+    mock_run_and_log.return_value.stdout = json.dumps(
+        {"NRNMECH_LIB_PATH": str(libnrnmech_path), "SPECIALS_PATH": str(output_dir)}
+    )
+
+    mechanism_build = test_module.compile_mechanisms(
+        output_dir=output_dir,
+        mechanisms_dirs=[mech_dir],
+        simulation_backend=SimulationBackend.neurodamus,
+        coreneuron=False,
+    )
+
+    assert isinstance(mechanism_build, NeuronMechanismBuild)
+    assert mechanism_build.libnrnmech_path == libnrnmech_path
+    call_cmd = mock_run_and_log.call_args[0][0]
+    assert "--with-internal-mods" in call_cmd
+    assert call_cmd[call_cmd.index("--simulator") + 1] == "neuron"
+
+
 def test_compile_mechanisms_unsupported_backend(tmp_path):
     with pytest.raises(RuntimeError, match="Unsupported simulation backend"):
         test_module.compile_mechanisms(

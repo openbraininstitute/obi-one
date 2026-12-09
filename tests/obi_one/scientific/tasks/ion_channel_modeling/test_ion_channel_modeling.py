@@ -113,6 +113,7 @@ HUMAN_ROOT = SimpleNamespace(id=uuid4(), name="root", parent_structure_id=None)
 KV62 = SimpleNamespace(id=uuid4(), name="Kv6.2")
 KV11 = SimpleNamespace(id=uuid4(), name="Kv1.1")
 HCN4 = SimpleNamespace(id=uuid4(), name="HCN4")
+NAV11 = SimpleNamespace(id=uuid4(), name="Nav1.1")
 HCN_MODEL = {"type": "HyperpolarizationActivatedIonChannelModel"}
 
 
@@ -182,7 +183,6 @@ def test_every_recording_is_an_input_of_the_task_config():
 
 def test_exponents_can_be_swept():
     model = HodgkinHuxleyIonChannelModel(m_power=[1, 2], h_power=[0, 4])
-
     assert model.m_power == [1, 2]
     assert model.h_power == [0, 4]
 
@@ -464,6 +464,7 @@ def test_the_fit_uses_the_resolved_properties(tmp_path, monkeypatch):
         mechanisms_dirs=[tmp_path / "mechanisms"],
         simulation_backend=ion_channel_modeling.SimulationBackend.neurodamus,
         cache_dir=None,
+        coreneuron=False,
     )
     assert plot.call_args.args == (tmp_path, tmp_path / "libnrnmech.so")
     assert plot.call_args.kwargs["mech_suffix"] == "kv62_fast"
@@ -588,14 +589,28 @@ def test_a_hyperpolarization_activated_model_only_takes_mtau_equations_with_a_pe
         HyperpolarizationActivatedIonChannelModel(mtau_eq=mtau_eq)
 
 
-def test_hcn_recordings_are_rejected_with_a_hodgkin_huxley_model():
-    db_client = _db_client({"ion_channel": HCN4}, {"ion_channel": HCN4})
-
-    with pytest.raises(ConfigValidationError, match="HCN4, opened by hyperpolarization"):
-        _scan_config().input_entities(db_client=db_client)
-
-    recordings = _scan_config(**HCN_MODEL).input_entities(db_client=db_client)
-    assert len(recordings) == len(RECORDING_IDS)
+@pytest.mark.parametrize(
+    ("model_type", "channels", "error"),
+    [
+        ({}, [HCN4, HCN4], "HCN4, opened by hyperpolarization"),
+        ({}, [HCN4, KV11], "HCN4, opened by hyperpolarization"),
+        ({}, [KV11, KV11], None),
+        ({}, [NAV11, NAV11], None),
+        (HCN_MODEL, [HCN4, HCN4], None),
+        (HCN_MODEL, [KV11, KV62], "recordings are of Kv1.1, Kv6.2"),
+        (HCN_MODEL, [HCN4, KV11], "recordings are of Kv1.1"),
+        (HCN_MODEL, [NAV11, NAV11], "recordings are of Nav1.1"),
+        (HCN_MODEL, [None, None], "recordings are of no ion channel"),
+    ],
+)
+def test_each_model_goes_with_its_own_kind_of_channel(model_type, channels, error):
+    db_client = _db_client(*({"ion_channel": channel} for channel in channels))
+    config = _scan_config(**model_type)
+    if error is None:
+        assert len(config.input_entities(db_client=db_client)) == len(RECORDING_IDS)
+    else:
+        with pytest.raises(ConfigValidationError, match=error):
+            config.input_entities(db_client=db_client)
 
 
 def test_a_hyperpolarization_activated_model_has_a_nonspecific_current(tmp_path):

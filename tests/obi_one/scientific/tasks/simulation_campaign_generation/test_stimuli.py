@@ -94,6 +94,8 @@ CONTINUOUS_STIMULI = {
 SPIKE_STIMULI = [
     "PoissonSpikeStimulus",
     "FullySynchronousSpikeStimulus",
+    "FrequencyRepeatingSynchronousSpikeStimulus",
+    "IntervalRepeatingSynchronousSpikeStimulus",
     "SinusoidalPoissonSpikeStimulus",
     "InterSpikeIntervalDistributionSpikeStimulus",
     "SpikeTimeDistributionSpikeStimulus",
@@ -465,7 +467,7 @@ class TestBrian2DirectPoissonStimulus:
             blocks={"DirectPoisson": Brian2DirectPoissonStimulus()},
         )
 
-        with pytest.raises(ConfigValidationError, match="needs exactly one point node population"):
+        with pytest.raises(ConfigValidationError, match="'brian2_point' and 'virtual'"):
             generate(config, tmp_path)
 
     def test_the_stimulus_default_is_the_simulation_default(self, brian2_config, tmp_path):

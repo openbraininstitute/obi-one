@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
-from entitysdk.types import DerivationType
+from entitysdk.types import DerivationType, TargetSimulator
 
 from obi_one.core.info import Info
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
@@ -31,7 +31,6 @@ from obi_one.scientific.tasks.circuit_simplification.task import (
     CircuitSimplificationTask,
     exporter_kwargs,
 )
-from obi_one.types import SimulationBackend
 
 
 class TestInputEntities:
@@ -233,7 +232,6 @@ class TestTaskExecution:
         self,
         fake_simplified_circuit: Path,
         mock_pipeline,
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
         monkeypatch,
     ):
@@ -302,7 +300,6 @@ class TestTaskExecution:
         self,
         fake_simplified_circuit: Path,
         simplified_output,
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
         monkeypatch,
     ):
@@ -395,7 +392,6 @@ class TestTaskExecution:
     def test_execute_returns_none_when_nothing_is_registered(
         self,
         mock_pipeline,  # ruff: ignore[unused-method-argument]
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
     ):
         """No registered entity means no output ID and no execution activity update."""
@@ -482,7 +478,6 @@ class TestTaskExecution:
     def test_execute_fails_on_missing_output(
         self,
         mock_pipeline,  # ruff: ignore[unused-method-argument]
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
     ):
         """execute() should fail when the pipeline wrote no circuit_config.json."""
@@ -562,7 +557,6 @@ class TestTaskExecution:
         self,
         fake_simplified_circuit: Path,
         simplified_output,
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
     ):
         """All algorithms currently omit target node-set selection."""
@@ -604,7 +598,6 @@ class TestTaskExecution:
         algorithm: str,
         fake_simplified_circuit: Path,
         mock_pipeline,
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
     ):
         """execute() should run the pipeline once, with the base algorithm of the block."""
@@ -656,7 +649,6 @@ class TestTaskExecution:
     def test_execute_cleans_up_temp_dir(
         self,
         simplified_output,  # ruff: ignore[unused-method-argument]
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
     ):
         """execute() should clean up the temp directory after completion."""
@@ -848,13 +840,26 @@ class TestTaskInternals:
         assert kwargs["derivation_type"] == DerivationType.circuit_simplification
 
     @pytest.mark.parametrize(
-        ("target_simulator", "skip_validation"),
-        [("NEST", True), ("Brian2", True), ("NEURON", False)],
+        ("target_simulator", "skipped", "skip_validation"),
+        [
+            ("NEST", None, False),
+            ("Brian2", None, False),
+            ("NEURON", None, False),
+            ("NEST", frozenset({TargetSimulator.NEST}), True),
+        ],
     )
-    def test_register_output_skips_validation_for_point_neuron_simulators(
-        self, tmp_path: Path, target_simulator, skip_validation
+    def test_register_output_validates_unless_the_simulator_is_skipped(
+        self, tmp_path: Path, target_simulator, skipped, skip_validation, monkeypatch
     ):
-        """NEST and Brian2 outputs skip bluepysnap validation; NEURON outputs keep it."""
+        """Outputs are validated unless SIMULATORS_WITHOUT_SONATA_VALIDATION has their simulator.
+
+        ``skipped=None`` keeps the shipped set: NEST, Brian2 and NEURON outputs must be validated.
+        """
+        if skipped is not None:
+            monkeypatch.setattr(
+                "obi_one.scientific.tasks.circuit_simplification.task.SIMULATORS_WITHOUT_SONATA_VALIDATION",
+                skipped,
+            )
         task = self._make_task(tmp_path)
         task.config.info = Info(campaign_name="test", campaign_description="test description")
         task._circuit_entity = MagicMock()
@@ -940,16 +945,24 @@ class TestExporterKwargs:
         from_mode.assert_called_once_with(ALGORITHM_EXPORT_MAP[algorithm][0], **expected_kwargs)
 
 
-class TestMechanismBackendSelection:
-    """Mechanisms are always compiled with the bluecellulab (nrnivmodl) backend."""
+class TestMechanismCompilation:
+    """sonata-simplify compiles the mechanisms itself, with BlueCelluLab's bundled ones.
 
-    def test_uses_bluecellulab_backend(
+    The bundled files are ConductanceSource, InhPoissonStim, MembraneCurrentSource,
+    TTXDynamicsSwitch and vecevent: https://github.com/openbraininstitute/BlueCelluLab/tree/2.6.112/bluecellulab/data/mod
+    """
+
+    def test_task_does_not_compile(
         self,
         fake_simplified_circuit: Path,
         mock_pipeline,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
     ):
-        """execute() compiles mechanisms with the bluecellulab backend."""
+        """execute() leaves compiling to sonata-simplify.
+
+        A build here would be found first and used instead of sonata-simplify's,
+        which adds TTXDynamicsSwitch for the filter probes.
+        """
         config = TestTaskExecution._make_config(tmp_path)
         task = CircuitSimplificationTask(config=config)
 
@@ -983,17 +996,12 @@ class TestMechanismBackendSelection:
                 return_value=MagicMock(id="new-circuit-id"),
             ),
             patch(
-                "obi_one.scientific.tasks.circuit_simplification.task.process.get_mechanisms_dirs",
-                return_value=[Path("/fake/mod")],
-            ),
-            patch(
-                "obi_one.scientific.tasks.circuit_simplification.task.process.compile_mechanisms",
+                "obi_one.scientific.library.simulation.neuron.process.compile_mechanisms",
             ) as mock_compile,
         ):
             task.execute(db_client=MagicMock())
 
-        mock_compile.assert_called_once()
-        assert mock_compile.call_args.kwargs["simulation_backend"] == SimulationBackend.bluecellulab
+        mock_compile.assert_not_called()
 
 
 class TestSmokeCheckLoadability:
@@ -1024,7 +1032,6 @@ class TestSmokeCheckLoadability:
         self,
         fake_simplified_circuit: Path,
         mock_pipeline,  # ruff: ignore[unused-method-argument]
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
     ):
         """execute() should raise when smoke check fails, not register the circuit."""

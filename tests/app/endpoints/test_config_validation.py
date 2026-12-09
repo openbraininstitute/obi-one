@@ -180,3 +180,61 @@ def test_emodel_optimization_does_not_execute_the_task():
     does not cover, so executing it would perform a real write during validation.
     """
     assert _VALIDATION_CONFIG["emodel_optimization_config"] is False
+
+
+VALID_CIRCUIT_EXTRACTION_CONFIG = {
+    "info": {"campaign_name": "Sub-circuit", "campaign_description": "Extract a subset."},
+    "initialize": {
+        "circuit": {"type": "CircuitFromID", "id_str": "00000000-0000-0000-0000-000000000000"}
+    },
+}
+
+VALID_EFEATURE_EXTRACTION_CONFIG = {
+    "info": {"campaign_name": "L5PC e-features", "campaign_description": "From traces."},
+    "initialize": {
+        "electrical_cell_recording": [{"id_str": "00000000-0000-0000-0000-000000000000"}]
+    },
+}
+
+
+def test_valid_circuit_extraction_config_parses():
+    state = SharedStatePartial(circuit_extraction_config=VALID_CIRCUIT_EXTRACTION_CONFIG)
+
+    assert state.circuit_extraction_config is not None
+
+
+def test_circuit_extraction_config_rejects_missing_circuit():
+    bad = {**VALID_CIRCUIT_EXTRACTION_CONFIG, "initialize": {}}
+
+    with pytest.raises(ValidationError):
+        SharedStatePartial(circuit_extraction_config=bad)
+
+
+def test_valid_efeature_extraction_config_parses():
+    state = SharedStatePartial(emodel_efeature_extraction_config=VALID_EFEATURE_EXTRACTION_CONFIG)
+
+    assert len(state.emodel_efeature_extraction_config.initialize.electrical_cell_recording) == 1
+
+
+@pytest.mark.parametrize("count", [0, 4])
+def test_efeature_extraction_config_rejects_recording_count_out_of_range(count):
+    """`electrical_cell_recording` takes 1 to 3 recordings."""
+    bad = {
+        **VALID_EFEATURE_EXTRACTION_CONFIG,
+        "initialize": {
+            "electrical_cell_recording": [
+                {"id_str": f"0000000{i}-0000-0000-0000-000000000000"} for i in range(count)
+            ]
+        },
+    }
+
+    with pytest.raises(ValidationError):
+        SharedStatePartial(emodel_efeature_extraction_config=bad)
+
+
+@pytest.mark.parametrize("key", ["circuit_extraction_config", "emodel_efeature_extraction_config"])
+def test_extraction_does_not_execute_the_task(key):
+    """Must stay False: both tasks download assets and upload via `upload_directory`,
+    which the validator's write interception does not cover.
+    """
+    assert _VALIDATION_CONFIG[key] is False

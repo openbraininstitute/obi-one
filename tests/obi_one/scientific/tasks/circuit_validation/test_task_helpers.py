@@ -1,12 +1,15 @@
 """Unit tests for circuit validation task helpers — additional coverage."""
 
 import json
+import shutil
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import h5py
 import numpy as np
 import pandas as pd
+import pytest
 from bluepysnap import Circuit
 from bluepysnap.exceptions import BluepySnapError
 
@@ -28,7 +31,10 @@ from obi_one.scientific.tasks.circuit_validation.task import (
     _validate_morphology_paths,
 )
 
-from tests.utils import CIRCUIT_DIR
+from tests.utils import CIRCUIT_DIR, DATA_DIR
+
+# NEST and Brian2 exports of N_10__top_nodes_dim6 by circuit simplification (sonata-simplify 0.4).
+SIMPLIFIED_CIRCUIT_DIR = DATA_DIR / "simplified_circuits"
 
 # ---------------------------------------------------------------------------
 # _find_mod_dir
@@ -825,6 +831,38 @@ class TestRunCircuitValidation:
         assert any("missing edge property" in r.message for r in caplog.records)
         assert any("partial circuit warning" in r.message for r in caplog.records)
         mock_update_status.assert_called_once_with(db_client, circuit_id, "disqualified")
+
+    @pytest.mark.parametrize(
+        "export", ["N_10__top_nodes_dim6__lif_nest", "N_10__top_nodes_dim6__adex_brian2"]
+    )
+    def test_point_neuron_export_is_valid(self, export):
+        """A NEST or Brian2 export of circuit simplification passes every check and goes active."""
+        from obi_one.scientific.tasks.circuit_validation.task import (  # ruff: ignore[import-outside-top-level]
+            run_circuit_validation,
+        )
+
+        def stage(_db_client, model, output_dir):  # ruff: ignore[unused-function-argument]
+            shutil.copytree(SIMPLIFIED_CIRCUIT_DIR / export, output_dir, dirs_exist_ok=True)
+            return output_dir / "circuit_config.json"
+
+        db_client = MagicMock()
+        circuit = db_client.get_entity.return_value
+        circuit.root_circuit_id = None
+        circuit.generated_from_derivations = None
+        circuit_id = uuid4()
+        with (
+            patch(
+                "obi_one.scientific.tasks.circuit_validation.task.stage_circuit", side_effect=stage
+            ),
+            patch(
+                "obi_one.scientific.tasks.circuit_validation.task._update_lifecycle_status"
+            ) as update_status,
+        ):
+            result = run_circuit_validation(db_client=db_client, circuit_id=circuit_id)
+
+        assert result["errors"] == []
+        assert result["valid"] is True
+        update_status.assert_called_once_with(db_client, circuit_id, "active")
 
 
 # ---------------------------------------------------------------------------

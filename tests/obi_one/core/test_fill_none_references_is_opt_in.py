@@ -97,6 +97,9 @@ def test_the_blocks_carrying_tags_are_the_expected_ones():
         "SinusoidalPoissonSpikeStimulus",
         "InterSpikeIntervalDistributionSpikeStimulus",
         "SpikeTimeDistributionSpikeStimulus",
+        "RepeatingSynchronousSpikeStimulus",
+        "FrequencyRepeatingSynchronousSpikeStimulus",
+        "IntervalRepeatingSynchronousSpikeStimulus",
         # The presynaptic set of a synaptic manipulation, answered by the NEST simulation config.
         "InterNeuronSetSynapticManipulation",
         "DelayedInterNeuronSetSynapticManipulation",

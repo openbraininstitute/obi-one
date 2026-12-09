@@ -41,7 +41,7 @@ The config reuses the shared blocks, restricted to what the runner executes:
 
 | Kind | Blocks |
 | --- | --- |
-| Stimuli | `ConstantCurrentClampSomaticStimulus`, `LinearCurrentClampSomaticStimulus`, `MultiPulseCurrentClampSomaticStimulus`, `SimulationDtSinusoidalCurrentClampSomaticStimulus`, and the five spike stimuli (`synapse_replay`) |
+| Stimuli | `ConstantCurrentClampSomaticStimulus`, `LinearCurrentClampSomaticStimulus`, `MultiPulseCurrentClampSomaticStimulus`, `SimulationDtSinusoidalCurrentClampSomaticStimulus`, and the seven spike stimuli (`synapse_replay`) |
 | Recordings | `SomaVoltageRecording`, `TimeWindowSomaVoltageRecording`, each on its own Timestep (0.025 ms records every step) |
 | Synaptic manipulations | `ConnectSynapticManipulation`, `DisconnectSynapticManipulation`, `ScaleWeightSynapticManipulation` |
 | Neuron sets | point and virtual neuron sets, and `AllPopulationNeurons` (every neuron, of every population) |

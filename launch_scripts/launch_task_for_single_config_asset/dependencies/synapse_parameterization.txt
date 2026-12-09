@@ -2,7 +2,7 @@
 # To update, run: make compile-launch-deps or make upgrade-launch-deps
 # The obi-one pin is updated for each release by .github/workflows/release-pin.yml
 # and kept by compiling.
-obi-one[connectivity]==2026.12.1
+obi-one[connectivity]==2026.12.6
 annotated-types==0.8.0
 anyio==4.15.1
 asttokens==3.0.2
@@ -10,7 +10,7 @@ attrs==26.1.0
 bigrandomgraphs==0.1.1
 blosc2==4.14.1
 bluepyefe==2.3.63
-bluepysnap==3.0.10
+bluepysnap==3.0.12
 cached-property==2.0.1
 cachetools==7.2.0
 caveclient==8.2.1
@@ -60,7 +60,7 @@ jupyter-client==8.10.0
 jupyter-core==5.9.1
 kiwisolver==1.5.1
 lazy==2.0
-libsonata==0.2.4
+libsonata==0.3.1
 locket==1.0.0
 markdown-it-py==4.2.0
 markupsafe==3.0.3

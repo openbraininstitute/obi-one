@@ -56,6 +56,8 @@ CIRCUIT_CONFIG = (
     Path(__file__).parents[2] / "library" / "simulation" / "data" / "circuit_config.json"
 )
 
+POPULATION = "drosophila"
+
 SIMULATION_LENGTH = 5.0
 
 
@@ -270,7 +272,7 @@ class TestSpikeReplay:
         net = brian2_runner.run_sonata_brian2_trial(
             tmp_path / "scan" / "0" / "simulation_config.json"
         )
-        return {i: len(times) for i, times in net.spike_monitor.spike_trains().items()}
+        return {i: len(times) for i, times in net.spike_monitors[POPULATION].spike_trains().items()}
 
     def test_an_untargeted_replay_reaches_everything_the_source_projects_onto(self, tmp_path):
         spikes = self._run_replay(tmp_path, target=None)
@@ -345,16 +347,18 @@ class TestRunsInBrian2:
         )
 
         # The current injections drive the stimulated `sugar` neurons (0 and 1) to spike...
-        spikes = dict(net.spike_monitor.spike_trains().items())
+        spikes = dict(net.spike_monitors[POPULATION].spike_trains().items())
         assert len(spikes[0]) > 0
         assert len(spikes[1]) > 0
 
         # ...and the soma voltage report was recorded over the two of them.
-        assert net.state_monitor is not None
-        assert net.state_monitor.v.shape[0] == 2
+        assert POPULATION in net.state_monitors
+        assert net.state_monitors[POPULATION].v.shape[0] == 2
 
         # The overrides apply in block order: every synapse is halved, then sugar -> sugar is cut.
-        weights = np.asarray(net.synapses.w[:] / brian2.units.mV)
-        sugar = np.isin(net.synapses.i[:], [0, 1]) & np.isin(net.synapses.j[:], [0, 1])
+        weights = np.asarray(net.synapses[0].synapses.w[:] / brian2.units.mV)
+        sugar = np.isin(net.synapses[0].synapses.i[:], [0, 1]) & np.isin(
+            net.synapses[0].synapses.j[:], [0, 1]
+        )
         npt.assert_allclose(weights[sugar], 0.0)
         npt.assert_allclose(weights[~sugar], 125.0)

@@ -346,7 +346,7 @@ wheels = [
 
 [[package]]
 name = "bluepysnap"
-version = "3.0.10"
+version = "3.0.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -361,9 +361,9 @@ dependencies = [
     { name = "pandas" },
     { name = "referencing" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/49/bb/669ab2ba1c2f45a81873de8a394dc57fc8b7d1a3f1237e60a4d185e4875d/bluepysnap-3.0.10.tar.gz", hash = "sha256:ef3da665127f67937cd3e5234a89ee86c21c81dff0372403ffec3aea1884b86c", size = 972784, upload-time = "2026-11-06T10:39:22.865Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1e/79/c209bf0f21892ab1f06a95dd0a2b9fdd6451f767128affa09bef759c5220/bluepysnap-3.0.12.tar.gz", hash = "sha256:cbf9686310c632ba65825cd9c1c05cdf801f78bee61b752f7a07ce950093b8aa", size = 974674, upload-time = "2026-12-08T11:09:48.852Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/39/14/c83d4b2b68695b760187972c6fdfd4d24ffd4987462c07c67007043ac116/bluepysnap-3.0.10-py3-none-any.whl", hash = "sha256:be43babba1834c8af29822b1548f3862bfc66e72134fbcbe62e1cb3dc4d73db2", size = 112341, upload-time = "2026-11-06T10:39:21.218Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/ed/cda079de3555f4ad0b90957de08e1baeff80a3a224eb0446e9233f67509f/bluepysnap-3.0.12-py3-none-any.whl", hash = "sha256:c55ddd8a654a758855522ed005486a21b98360c965e78e7e97829f258baf9d36", size = 113786, upload-time = "2026-12-08T11:09:47.27Z" },
 ]
 
 [[package]]
@@ -1788,17 +1788,17 @@ wheels = [
 
 [[package]]
 name = "libsonata"
-version = "0.2.4"
+version = "0.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/94/60/512a8dc61ba1f3937be17aec5f482568d6a3aef6a88f500240851e8f1731/libsonata-0.2.4.tar.gz", hash = "sha256:31dc927a11bb36fc74b58862c7fea16a7ccac577573f03c5bc4b8a522631eadc", size = 2457028, upload-time = "2026-11-20T09:19:38.321Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f9/97/0765004727ab55b4977fd5aaadcc716b0d443b73159a6fa733729c0e5d93/libsonata-0.3.1.tar.gz", hash = "sha256:b0f6fda786a8c388ab9c7e59f8217108921de7019cbe0dee5dc6f6c37da332e2", size = 2458336, upload-time = "2026-12-05T16:38:41.833Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fc/15/365d5a5602ccecd79f36ebba2f2228d5c1c2a6ac2c8c2dcff4164a420e94/libsonata-0.2.4-cp312-cp312-macosx_10_15_x86_64.whl", hash = "sha256:c8aba4c5ffddec0f92edc043a633287b6eec3fe1e6e939b66a86f447b21add21", size = 2135357, upload-time = "2026-11-20T09:19:11.896Z" },
-    { url = "https://files.pythonhosted.org/packages/e3/59/7dd89c2973bb6874163d13b15fd78eb86371e8e55f79c51a3769b2a5ee9c/libsonata-0.2.4-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:9c2d776c4bb2be36b78a52fd37a1ee904577e6e7fcec60e729d4abe0bf6429a6", size = 1826223, upload-time = "2026-11-20T09:19:13.392Z" },
-    { url = "https://files.pythonhosted.org/packages/d8/84/5932f16dba24e96a9de682dbde209b20a794687e3bd7e161aa226d086f8e/libsonata-0.2.4-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:7ba54a37d227b36f6cc6073204a9aba73225ffdafe5ecc3095dbc39085c74773", size = 2376721, upload-time = "2026-11-20T09:19:15.056Z" },
-    { url = "https://files.pythonhosted.org/packages/2b/fd/2e5914c9b8ca61f65176cde63033b3f02d755c02dfdc08e32d492173ddfb/libsonata-0.2.4-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:d9062677615f1dfc67df6b6503f42c497e5400ffb64f09d52653e4e98825ce4b", size = 2629074, upload-time = "2026-11-20T09:19:16.867Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/1c/f817d108de65b85834d0f978b102b17c4ec3228bddda649f6628c7ac2465/libsonata-0.3.1-cp312-cp312-macosx_10_15_x86_64.whl", hash = "sha256:eb38b77e3fbb3c6a3e8cf72561b3cdaeb90138675b345102d8d6de81f6bdc932", size = 2135595, upload-time = "2026-12-05T16:38:16.053Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/d6/a1c5ff2de4dfa953c32f55815bd50c6dd7144a6550c19c3d9e128d447c4e/libsonata-0.3.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:4720a4ceb47b3d788be180a0375fac202a762bf60eaafb5bcbe0a77c08d3d9c8", size = 1826368, upload-time = "2026-12-05T16:38:17.782Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/dd/1883acb453420b6a3500dbe24b876a3e41341e1ee9cfe8db5428ffe7c12c/libsonata-0.3.1-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:adef603e0de8dda0751833e51eea27e813e777ff4832e83343d33ee2cf950ba1", size = 2376387, upload-time = "2026-12-05T16:38:19.196Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/c9/2b66836e3e5f46a4a366e09632b56e474e8a0df9890fabe616c5196d75c4/libsonata-0.3.1-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:030df98b24820b7937fd54730b6b03bac748d670e3ecb2cfa032f0593f8909dc", size = 2629210, upload-time = "2026-12-05T16:38:20.689Z" },
 ]
 
 [[package]]
@@ -2310,7 +2310,7 @@ wheels = [
 
 [[package]]
 name = "neurodamus"
-version = "4.2.11"
+version = "4.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docopt-ng" },
@@ -2320,9 +2320,9 @@ dependencies = [
     { name = "psutil" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/96/75/f85ef405363c3a032729c73646f31d368b7c97f5b619905bf456fb1d4a5e/neurodamus-4.2.11.tar.gz", hash = "sha256:0dd685ef670f76320ee371e79d8847d56363b840821761c141df5197400d67d5", size = 205039, upload-time = "2026-10-31T15:49:48.511Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/96/e099600ae0f4e248eb2e5b91242e0f5dd771e2a93a5c028643a49722c7fb/neurodamus-4.4.1.tar.gz", hash = "sha256:85fc911876fb91da1407c424e1e8e04032cca4b3e354b85d73d59dae16f27167", size = 207694, upload-time = "2026-12-04T14:02:37.788Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ca/51/51c5b94d1f9fb450361fc6ac860e3aeb5b12ecf6250c96c1832803f4f704/neurodamus-4.2.11-py3-none-any.whl", hash = "sha256:d3e5ea823c2b93dc0c1d5880b3b19183881970e5089aeeaf2781e55fa84bc351", size = 240609, upload-time = "2026-10-31T15:49:47.069Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/49/2f76ed74b821e1fcc1c5b75d24358e09efc3ca6ae4bbc31c00d11d9865d3/neurodamus-4.4.1-py3-none-any.whl", hash = "sha256:96ad3fba99d4295d9404af74794141f1454e7ebf6202469e4ce19a280fd62ed6", size = 243222, upload-time = "2026-12-04T14:02:36.518Z" },
 ]
 
 [[package]]
@@ -2476,8 +2476,6 @@ dependencies = [
     { name = "bluepyefe" },
     { name = "bluepysnap" },
     { name = "caveclient" },
-    { name = "connectome-manipulator" },
-    { name = "connectome-utilities" },
     { name = "entitysdk" },
     { name = "libsonata" },
     { name = "morph-spines" },
@@ -2499,6 +2497,8 @@ all = [
     { name = "brian2" },
     { name = "cachetools" },
     { name = "connectome-analysis" },
+    { name = "connectome-manipulator" },
+    { name = "connectome-utilities" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "ipykernel" },
@@ -2534,6 +2534,8 @@ circuit-extraction = [
 ]
 connectivity = [
     { name = "connectome-analysis" },
+    { name = "connectome-manipulator" },
+    { name = "connectome-utilities" },
     { name = "networkx" },
 ]
 emodel = [
@@ -2558,6 +2560,8 @@ service = [
     { name = "bluecellulab" },
     { name = "bluepyemodel" },
     { name = "cachetools" },
+    { name = "connectome-manipulator" },
+    { name = "connectome-utilities" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "obp-accounting-sdk" },
@@ -2597,28 +2601,30 @@ requires-dist = [
     { name = "bluecellulab", marker = "extra == 'emodel'", specifier = ">=2.6.113" },
     { name = "bluepyefe", specifier = ">=2.3.59" },
     { name = "bluepyemodel", marker = "extra == 'emodel'", specifier = ">=1.0.50" },
-    { name = "bluepysnap", specifier = ">=3.0.10" },
+    { name = "bluepysnap", specifier = ">=3.0.12" },
     { name = "bluerecording", marker = "extra == 'bluerecording'", specifier = ">=0.7.0" },
     { name = "brainbuilder", marker = "extra == 'circuit-extraction'", specifier = ">=0.20.9" },
     { name = "brian2", marker = "extra == 'brian2'" },
     { name = "cachetools", marker = "extra == 'service'", specifier = ">=5.5.2" },
     { name = "caveclient", specifier = ">=7.11.0" },
     { name = "connectome-analysis", marker = "extra == 'connectivity'", specifier = ">=1.0.1" },
-    { name = "connectome-manipulator", specifier = ">=1.0.4" },
-    { name = "connectome-utilities", specifier = ">=0.4.18" },
+    { name = "connectome-manipulator", marker = "extra == 'connectivity'", specifier = ">=1.0.4" },
+    { name = "connectome-manipulator", marker = "extra == 'service'", specifier = ">=1.0.4" },
+    { name = "connectome-utilities", marker = "extra == 'connectivity'", specifier = ">=0.4.18" },
+    { name = "connectome-utilities", marker = "extra == 'service'", specifier = ">=0.4.18" },
     { name = "entitysdk", specifier = ">=0.22.2" },
     { name = "fastapi", marker = "extra == 'service'" },
     { name = "httpx", marker = "extra == 'service'", specifier = ">=0.28.1" },
     { name = "ipykernel", marker = "extra == 'notebooks'" },
     { name = "jupyter", marker = "extra == 'notebooks'" },
     { name = "jupyterlab", marker = "extra == 'notebooks'", specifier = ">=4.4.8" },
-    { name = "libsonata", specifier = ">=0.2.4" },
+    { name = "libsonata", specifier = ">=0.3.1" },
     { name = "morph-spines", specifier = ">=1.1.0" },
     { name = "morph-tool" },
     { name = "nest-simulator", marker = "extra == 'nest'", specifier = ">=3.8" },
     { name = "nestml", marker = "extra == 'nest'", specifier = ">=8.0.0" },
     { name = "networkx", marker = "extra == 'connectivity'", specifier = ">=3.4.2" },
-    { name = "neurodamus", marker = "extra == 'bluerecording'", specifier = ">=4.2.11" },
+    { name = "neurodamus", marker = "extra == 'bluerecording'", specifier = ">=4.4.1" },
     { name = "neurom" },
     { name = "notebook", marker = "extra == 'notebooks'" },
     { name = "numpy" },
@@ -2636,9 +2642,9 @@ requires-dist = [
     { name = "python-multipart", marker = "extra == 'service'" },
     { name = "scipy" },
     { name = "sentry-sdk", marker = "extra == 'service'", specifier = ">=2.65.0" },
-    { name = "sonata-simplify", extras = ["reduction", "simulation"], marker = "extra == 'simplification'", specifier = ">=0.3.0", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
+    { name = "sonata-simplify", extras = ["reduction", "simulation"], marker = "extra == 'simplification'", specifier = ">=0.4.1", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "starlette", marker = "extra == 'service'" },
-    { name = "ultraliser", marker = "extra == 'meshing'", specifier = ">=2.1.9", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
+    { name = "ultraliser", marker = "extra == 'meshing'", specifier = ">=3.0.6", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "uvicorn", marker = "extra == 'service'" },
 ]
 provides-extras = ["bluecellulab", "brian2", "circuit-extraction", "emodel", "connectivity", "meshing", "simplification", "nest", "notebooks", "service", "all", "bluerecording"]
@@ -3584,7 +3590,7 @@ wheels = [
 
 [[package]]
 name = "sonata-simplify"
-version = "0.3.0"
+version = "0.4.1"
 source = { registry = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" }
 dependencies = [
     { name = "click" },
@@ -3594,9 +3600,9 @@ dependencies = [
     { name = "scipy" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.3.0/sonata_simplify-0.3.0.tar.gz", hash = "sha512:af17aa23342b4349d4b72d863e6afc4f2cd5ce35724bce09739c04cd69e459b43a01efc68471fa988b8a79084dc4725867166a60b6f96acc097aecb484c495c1", size = 2713375, upload-time = "2026-11-20T16:29:56.871Z" }
+sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.4.1/sonata_simplify-0.4.1.tar.gz", hash = "sha512:91b0da49426203a3d8a9a37184f28fdab3b4860c432a96c1efab253bbdc0583e1733a080c9a8808127ccd19ba27a14197c3d788849a15d821b22c7d2b06a950e", size = 2743791, upload-time = "2026-12-07T16:32:28.578Z" }
 wheels = [
-    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.3.0/sonata_simplify-0.3.0-py3-none-any.whl", hash = "sha512:b846ef4acbb6535819b1fc8cfb9e1907233a1cbcca40fb8588b46024f47e3f33aac2ff935ed7a9752a6f6dbfeb556ff7d67234d09fa8a1e207652c2c75f105f1", size = 430459, upload-time = "2026-11-20T16:29:56.462Z" },
+    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.4.1/sonata_simplify-0.4.1-py3-none-any.whl", hash = "sha512:b313522284580dfad16ad93b4247f4bcc642b43a8b64f040f87870e136e6481b016f74131b884a9b2ddda14ab110d469df6924777d170fa4bd85000ac4495ef0", size = 440339, upload-time = "2026-12-07T16:32:28.03Z" },
 ]
 
 [package.optional-dependencies]
@@ -3875,7 +3881,7 @@ wheels = [
 
 [[package]]
 name = "ultraliser"
-version = "2.2.9"
+version = "3.0.6"
 source = { registry = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" }
 dependencies = [
     { name = "connectome-utilities" },
@@ -3887,11 +3893,13 @@ dependencies = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "scipy" },
+    { name = "tables" },
     { name = "tqdm" },
 ]
+sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/3.0.6/ultraliser-3.0.6.tar.gz", hash = "sha512:7a2cc951d30221cf855694e311f832fd266281ca4030a5926a87f4a7bfe7b682fc07476be374b0e40f06b54d49935671ad8b0a2edb206c9afb2c0834250475f3", size = 9167462, upload-time = "2026-11-26T11:15:51.681Z" }
 wheels = [
-    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/2.2.9/ultraliser-2.2.9-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha512:d8302029ea0981ec4c533426260dedb174840e3b3f56a16f5de4f7cbeafb325d92e7fe6951c59a00ac3c00fc3bd98b5738553d6cb919df658c135e50db06aae6", size = 7654415, upload-time = "2026-09-29T08:44:54.754Z" },
-    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/2.2.9/ultraliser-2.2.9-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha512:30e34eaccf2c8564b6a88fd309111e45b7df3afdccf86538f60d78288ec18bc97865c283d9300916d338636ad43adf7c5da7463ded1587bba80143a1661b8e0d", size = 8032732, upload-time = "2026-09-29T08:37:43.626Z" },
+    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/3.0.6/ultraliser-3.0.6-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha512:7d7934786b661ffcc893a303972ed2488ee4a644164c8d6c1e8dd9f755deba643529c23c564e247a173cfb6268eacfac3aa1ae7567a7774f79818f8e8e054284", size = 9104261, upload-time = "2026-11-26T11:15:50.648Z" },
+    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/3.0.6/ultraliser-3.0.6-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha512:2e7526e1affb54a6adfba1997d5c822669606d3a6768a35c08d1b1a15118ea82a92b5691c370d90f31c38d138d1d8ca4af2d060a4fb5b34694367e630dda9d76", size = 9674887, upload-time = "2026-11-26T11:15:51.168Z" },
 ]
 
 [[package]]

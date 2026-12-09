@@ -24,7 +24,6 @@ from obi_one.core.task import Task
 from obi_one.db_sdk import circuit as circuit_db_sdk
 from obi_one.db_sdk.registration import circuit as circuit_registration
 from obi_one.scientific.library.circuit import Circuit
-from obi_one.scientific.library.simulation.neuron import process
 from obi_one.scientific.library.sonata_circuit_helpers import (
     write_circuit_node_set_file,
 )
@@ -37,7 +36,6 @@ from obi_one.scientific.tasks.circuit_simplification.algorithms.models import (
 from obi_one.scientific.tasks.circuit_simplification.config import (
     CircuitSimplificationSingleConfig,
 )
-from obi_one.types import SimulationBackend
 
 L = logging.getLogger(__name__)
 
@@ -48,11 +46,9 @@ NEST_EXPORTER_PREFIX = "nest:"
 # Output format of the "nest:<model>" exporters; the sonata-simplify default is stock NEST SONATA.
 NEST_EXTENSION_FORMAT = "sonata-extension"
 
-# Exports registered without bluepysnap SONATA validation. bluepysnap has no schema for the
-# SONATA-extension NEST population types; Brian2 exports are exempted for now as well.
-SIMULATORS_WITHOUT_SONATA_VALIDATION = frozenset(
-    {types.TargetSimulator.NEST, types.TargetSimulator.Brian2}
-)
+# Simulators whose exports are registered without bluepysnap SONATA validation, for when
+# bluepysnap has no schema for their population types. NEST and Brian2 exports are validated.
+SIMULATORS_WITHOUT_SONATA_VALIDATION: frozenset[types.TargetSimulator] = frozenset()
 
 
 def exporter_kwargs(exporter_name: str | None) -> dict[str, str]:
@@ -336,14 +332,6 @@ class CircuitSimplificationTask(Task):
 
             algorithm_block = self.config.algorithm
             algorithm_name = algorithm_block.algorithm_name
-
-            if algorithm_name == "single_compartment":
-                mechanisms_dirs = sorted(set(process.get_mechanisms_dirs(input_circuit_path)))
-                process.compile_mechanisms(
-                    output_dir=Path(),
-                    mechanisms_dirs=mechanisms_dirs,
-                    simulation_backend=SimulationBackend.bluecellulab,
-                )
 
             # Import sonata_simplify lazily (heavy dependencies, optional private package)
             SimplificationPipeline = getattr(  # ruff: ignore[non-lowercase-variable-in-function, get-attr-with-constant]
