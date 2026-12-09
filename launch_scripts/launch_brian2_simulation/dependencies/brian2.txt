@@ -8,7 +8,7 @@ anyio==4.15.1
 asttokens==3.0.2
 attrs==26.1.0
 bluepyefe==2.3.63
-bluepysnap==3.0.10
+bluepysnap==3.0.12
 brian2==2.10.1
 cached-property==2.0.1
 cachetools==7.2.0

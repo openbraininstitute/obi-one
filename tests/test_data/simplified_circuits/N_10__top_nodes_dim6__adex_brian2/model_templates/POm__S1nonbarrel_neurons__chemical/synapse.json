@@ -1,0 +1,14 @@
+{
+  "params": {
+    "model": "w : siemens",
+    "on_pre": "g_ex_post += (w > 0*nS) * w\ng_in_post += (w < 0*nS) * (-w)",
+    "delay": [
+      4.805055,
+      "ms"
+    ]
+  },
+  "dynamics_params": {
+    "w": "nS",
+    "delay": "ms"
+  }
+}

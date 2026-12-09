@@ -11,7 +11,7 @@ astropy-iers-data==0.2026.11.30.0.36.9
 asttokens==3.0.2
 attrs==26.1.0
 bluepyefe==2.3.63
-bluepysnap==3.0.10
+bluepysnap==3.0.12
 cached-property==2.0.1
 cachetools==8.0.4
 caveclient==8.2.1
