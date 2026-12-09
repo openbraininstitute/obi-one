@@ -10,7 +10,6 @@ the EModel carries the latest verdict (see :func:`result_name_suffix`). Anywhere
 private copies named with its date and time (see :func:`copy_suffix`).
 """
 
-import base64
 import json
 import logging
 from collections.abc import Iterable
@@ -26,6 +25,7 @@ from entitysdk.registration.validation_result import FIGURE_EXT_TO_CONTENT_TYPE
 from entitysdk.types import AssetLabel, ContentType, TaskResultType
 
 from obi_one.db_sdk import db_sdk
+from obi_one.db_sdk.ownership import current_user_id, owned_by
 from obi_one.scientific.tasks.emodel_building.task3_emodel_validation.blocks import (
     FROM_OPTIMISATION,
 )
@@ -103,35 +103,6 @@ def copy_suffix(run_time: datetime, run_id: str | None = None) -> str:
     return f" ({stamp}, {run_id})" if run_id else f" ({stamp})"
 
 
-def current_user_id(client: entitysdk.Client) -> UUID:
-    """Keycloak subject of the client's token: the ``id`` of entities' ``created_by``.
-
-    entitycore has no endpoint returning the current user, so the token's ``sub`` claim
-    is read (without verifying the token; entitycore does that on every request).
-    """
-    token = client._token_manager.get_token()  # ruff: ignore[private-member-access]
-    payload = token.split(".")[1]
-    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    return UUID(claims["sub"])
-
-
-def owned_by(entity: Entity, *, user_id: UUID, project_id: UUID | None) -> bool:
-    """Whether ``entity`` is private, in ``project_id`` and created by ``user_id``.
-
-    Only then may Task 3 change it: entitycore lets any project member update a private
-    entity, but only its creator (or a project admin) replace its assets, and nobody but
-    service maintainers update public ones. Admins and maintainers get copies too.
-    """
-    created_by = entity.created_by
-    return (
-        not entity.authorized_public
-        and project_id is not None
-        and entity.authorized_project_id == project_id
-        and created_by is not None
-        and created_by.id == user_id
-    )
-
-
 def figure_files(figures_dir: Path) -> list[Path]:
     """Return the uploadable figure files produced by the validation run."""
     if not figures_dir.exists():
@@ -151,20 +122,32 @@ def sync_emodel_output_verdict(
     validation; a re-validation run supersedes it, so ``passedValidation`` and
     ``scoreValidation`` are rewritten with the latest summary. Only called after the
     run updated Task 2's results in place, so the asset and the results agree.
+
+    A failure to read the asset changes nothing, so it is logged and the run goes on.
+    Replacing it deletes the old file before uploading the new one, so a failure there
+    raises: the EModel may have lost its optimisation output, which later Task 3 runs
+    need. The updated file is kept in ``work_dir`` to restore it.
     """
     from bluepyemodel.emodel_pipeline.emodel import (  # ruff: ignore[import-outside-top-level]
         format_dict_for_resource,
     )
 
-    asset = db_sdk.get_entity_asset_by_label(
-        client=db_client,
-        config=emodel,
-        asset_label=AssetLabel.emodel_optimization_output,
-    )
-
-    data = json.loads(
-        db_client.download_content(entity_id=emodel.id, entity_type=EModel, asset_id=asset.id)
-    )
+    try:
+        asset = db_sdk.get_entity_asset_by_label(
+            client=db_client,
+            config=emodel,
+            asset_label=AssetLabel.emodel_optimization_output,
+        )
+        data = json.loads(
+            db_client.download_content(entity_id=emodel.id, entity_type=EModel, asset_id=asset.id)
+        )
+    except Exception:  # ruff: ignore[blind-except]
+        L.exception(
+            "Could not read the optimisation output of EModel %s; its verdict is not "
+            "updated (the ValidationResults carry it).",
+            emodel.id,
+        )
+        return
     score_validation = {
         feature_name: feature["score"]
         for protocol in summary["protocols"].values()
@@ -176,13 +159,20 @@ def sync_emodel_output_verdict(
 
     updated_path = work_dir / Path(asset.path).name
     updated_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    db_client.update_asset_file(
-        entity_id=emodel.id,
-        entity_type=EModel,
-        asset_id=asset.id,
-        file_path=updated_path,
-        file_content_type=ContentType.application_json,
-    )
+    try:
+        db_client.update_asset_file(
+            entity_id=emodel.id,
+            entity_type=EModel,
+            asset_id=asset.id,
+            file_path=updated_path,
+            file_content_type=ContentType.application_json,
+        )
+    except Exception as e:
+        msg = (
+            f"Replacing the optimisation output of EModel {emodel.id} failed; the asset may "
+            f"be gone. The updated file is {updated_path}."
+        )
+        raise RuntimeError(msg) from e
     L.info(
         "EModel %s optimisation output verdict updated (passedValidation=%s).",
         emodel.id,
@@ -267,7 +257,13 @@ def plan_results(
         # coordinate of the same scan) took the name, this run's ID is added.
         activity_id = details.get("execution_activity_id")
         run_id = str(activity_id)[:8] if activity_id else uuid4().hex[:8]
-        for suffix in (copy_suffix(run_time), copy_suffix(run_time, run_id)):
+        # A retried activity has the same start time and ID: fall back to a random ID.
+        candidates = (
+            copy_suffix(run_time),
+            copy_suffix(run_time, run_id),
+            copy_suffix(run_time, uuid4().hex[:8]),
+        )
+        for suffix in candidates:
             specs = validation_result_specs(
                 summary, name_suffix=suffix, figure_files=figures, run_info=details
             )
@@ -294,6 +290,50 @@ def plan_results(
         )
         raise ValueError(msg)
     return ResultPlan(suffix=suffix, specs=specs, existing=existing, in_place=in_place)
+
+
+def write_summary(coord_root: Path, details: dict, summary: dict) -> Path:
+    """Write the run summary (with where it comes from) for the TaskResult."""
+    summary_path = coord_root / SUMMARY_FILENAME
+    summary_path.write_text(json.dumps({"run": details, **summary}, indent=2), encoding="utf-8")
+    return summary_path
+
+
+def register_task_result(
+    db_client: entitysdk.Client,
+    *,
+    name: str,
+    emodel: EModel,
+    summary_path: Path,
+    figures: list[Path],
+    authorized_public: bool,
+) -> TaskResult:
+    """Register the run's TaskResult with its summary and figures."""
+    task_result = db_client.register_entity(
+        TaskResult(
+            name=name,
+            description=f"BluePyEModel score validation of EModel {emodel.id}.",
+            authorized_public=authorized_public,
+            task_result_type=TaskResultType.optimized_emodel_analysis_validation__result,
+        )
+    )
+    db_client.upload_file(
+        entity_id=task_result.id,
+        entity_type=TaskResult,
+        file_path=summary_path,
+        file_content_type=ContentType.text_plain,
+        asset_label=AssetLabel.validation_result_details,
+    )
+    for figure in figures:
+        db_client.upload_file(
+            entity_id=task_result.id,
+            entity_type=TaskResult,
+            file_path=figure,
+            file_content_type=FIGURE_EXT_TO_CONTENT_TYPE[figure.suffix],
+            asset_label=AssetLabel.validation_result_figure,
+        )
+    L.info("TaskResult registered: %s", task_result.id)
+    return task_result
 
 
 def register_output_entities(
@@ -338,60 +378,38 @@ def register_output_entities(
     if not plan.in_place:
         authorized_public = False
 
-    task_result = db_client.register_entity(
-        TaskResult(
-            name=f"EModel Validation Result — {emodel.name}{suffix}",
-            description=f"BluePyEModel score validation of EModel {emodel.id}.",
-            authorized_public=authorized_public,
-            task_result_type=TaskResultType.optimized_emodel_analysis_validation__result,
-        )
-    )
-    summary_path = coord_root / SUMMARY_FILENAME
-    summary_path.write_text(json.dumps({"run": details, **summary}, indent=2), encoding="utf-8")
-    db_client.upload_file(
-        entity_id=task_result.id,
-        entity_type=TaskResult,
-        file_path=summary_path,
-        file_content_type=ContentType.text_plain,
-        asset_label=AssetLabel.validation_result_details,
-    )
-    for figure in figures:
-        db_client.upload_file(
-            entity_id=task_result.id,
-            entity_type=TaskResult,
-            file_path=figure,
-            file_content_type=FIGURE_EXT_TO_CONTENT_TYPE[figure.suffix],
-            asset_label=AssetLabel.validation_result_figure,
-        )
-    L.info("TaskResult registered: %s", task_result.id)
-    generated_ids = [str(task_result.id)]
-
-    generated_ids.extend(
+    # The ValidationResults go first and the TaskResult last, so a failure part-way
+    # leaves no TaskResult without results; the activity records whatever was written.
+    generated_ids: list[str] = []
+    try:
         write_validation_results(
             client=db_client,
             specs=plan.specs,
             existing=plan.existing,
             validated_entity_id=emodel.id,
             authorized_public=authorized_public,
+            generated=generated_ids,
         )
-    )
-    if execution_activity_id is not None:
-        db_sdk.update_execution_activity_with_generated(
-            client=db_client,
-            execution_activity_id=UUID(execution_activity_id),
-            generated_ids=generated_ids,
+        task_result = register_task_result(
+            db_client,
+            name=f"EModel Validation Result — {emodel.name}{suffix}",
+            emodel=emodel,
+            summary_path=write_summary(coord_root, details, summary),
+            figures=figures,
+            authorized_public=authorized_public,
         )
+        generated_ids.append(str(task_result.id))
+    finally:
+        if execution_activity_id is not None and generated_ids:
+            db_sdk.update_execution_activity_with_generated(
+                client=db_client,
+                execution_activity_id=UUID(execution_activity_id),
+                generated_ids=generated_ids,
+            )
     # The optimisation output holds Task 2's verdict: refresh it only when this run
     # replaced Task 2's results (own EModel, default targets and settings).
     if plan.in_place and not suffix:
-        try:
-            sync_emodel_output_verdict(db_client, emodel, summary, coord_root)
-        except Exception:  # ruff: ignore[blind-except]
-            L.exception(
-                "Could not update the optimisation output verdict of EModel %s; the "
-                "verdict is registered on the ValidationResults.",
-                emodel.id,
-            )
+        sync_emodel_output_verdict(db_client, emodel, summary, coord_root)
     return RegisteredValidationOutputs(
         task_result_id=str(task_result.id), generated_ids=generated_ids
     )

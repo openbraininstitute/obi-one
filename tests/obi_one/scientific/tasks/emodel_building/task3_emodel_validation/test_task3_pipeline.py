@@ -1,3 +1,4 @@
+import dataclasses
 import json
 from types import SimpleNamespace
 from typing import ClassVar
@@ -203,6 +204,26 @@ def test_run_validation_pipeline(tmp_path, monkeypatch):
     assert score.call_args.kwargs["seed"] == 3
     assert plot.call_args.kwargs["access_point"] == "ap"
     assert json.loads((tmp_path / task.RESULTS_FILENAME).read_text()) == summary
+
+
+def test_run_validation_pipeline_without_held_out_protocols_is_not_validated(tmp_path, monkeypatch):
+    """Scoring the optimisation protocols alone must not pass the EModel."""
+    score = MagicMock()
+    monkeypatch.setattr(task, "score_model_isolated", score)
+    monkeypatch.setattr(task, "create_entitycore_access_point", lambda **_: "ap")
+    monkeypatch.setattr(plotting, "plot_models", MagicMock())
+    staged = SimpleNamespace(
+        final_entry={"emodel": "L5PC", "seed": 3},
+        normalized_models={},
+        settings=dataclasses.replace(SETTINGS, validation_protocols=[]),
+    )
+
+    summary = task.run_validation_pipeline(coord_root=tmp_path, staged=staged)
+
+    score.assert_not_called()
+    assert summary["passed"] is False
+    assert summary["not_run"] == task.NO_VALIDATION_PROTOCOLS
+    assert summary["protocols"] == {}
 
 
 def test_execute(tmp_path, monkeypatch):

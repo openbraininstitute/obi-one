@@ -1645,10 +1645,15 @@ def test_execute_uses_morphology_metadata_for_local_access_point(tmp_path, monke
         "bluepyemodel.optimisation.setup_and_run_optimisation",
         Mock(),
     )
-    monkeypatch.setattr(
-        "bluepyemodel.optimisation.store_best_model",
-        Mock(),
-    )
+
+    def store_best_model(**_kwargs):
+        # store_best_model writes final.json, which registration then reads
+        (tmp_path / "final.json").write_text(
+            json.dumps({"test__7": {"emodel": "test", "seed": 7, "score": 1.0}}),
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr("bluepyemodel.optimisation.store_best_model", store_best_model)
     monkeypatch.setattr(
         "bluepyemodel.export_emodel.export_emodel.export_emodels_sonata",
         Mock(),
@@ -1695,17 +1700,12 @@ def test_execute_uses_morphology_metadata_for_local_access_point(tmp_path, monke
 
 def test_parse_final_json_reads_the_bluepyemodel_entry_of_the_seed(tmp_path):
     final_path = tmp_path / "final.json"
-    defaults = {
-        "name": "test",
-        "total_score": 0.0,
-        "holding_current": None,
-        "threshold_current": None,
-        "iteration": "0",
-    }
-    assert registration.parse_final_json(final_path, "test", seed=1) == defaults
+    with pytest.raises(ValueError, match=r"final\.json not found"):
+        registration.parse_final_json(final_path, "test", seed=1)
 
     final_path.write_text("[]", encoding="utf-8")
-    assert registration.parse_final_json(final_path, "test", seed=1) == defaults
+    with pytest.raises(ValueError, match="no scored entry"):
+        registration.parse_final_json(final_path, "test", seed=1)
 
     # BluePyEModel's LocalAccessPoint layout: keyed "<emodel>__<seed>", the total under
     # "score" and the per-objective scores under "fitness"; no currents.
@@ -1733,7 +1733,8 @@ def test_parse_final_json_reads_the_bluepyemodel_entry_of_the_seed(tmp_path):
         "iteration": "0",
     }
     assert registration.parse_final_json(final_path, "test", seed=2)["iteration"] == "abc123"
-    assert registration.parse_final_json(final_path, "test", seed=3) == defaults
+    with pytest.raises(ValueError, match="seed=3"):
+        registration.parse_final_json(final_path, "test", seed=3)
 
 
 def test_upload_optimization_assets_is_a_no_op_regardless_of_present_files(tmp_path, caplog):

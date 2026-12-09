@@ -325,12 +325,15 @@ def write_validation_results(
     existing: dict[str, list[ValidationResult]],
     validated_entity_id: ID,
     authorized_public: bool,
+    generated: list[str] | None = None,
 ) -> list[str]:
     """Update the results in ``existing`` in place and register the others; return their IDs.
 
-    The caller has checked that it may update every result in ``existing``.
+    The caller has checked that it may update every result in ``existing``. Each ID is
+    appended to ``generated`` (when given) as soon as it is written, so a caller still
+    has the IDs written before a failure.
     """
-    generated = []
+    generated = [] if generated is None else generated
     for spec in specs:
         matches = existing.get(spec.name, [])
         if len(matches) > 1:

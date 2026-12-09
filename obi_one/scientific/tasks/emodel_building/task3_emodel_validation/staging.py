@@ -203,9 +203,13 @@ def _synthesized_final_entry(
             selection={"label": AssetLabel.emodel_optimization_output},
         )
     except IteratorResultError as e:
+        count = sum(
+            asset.label == AssetLabel.emodel_optimization_output for asset in emodel.assets or []
+        )
+        problem = "no" if count == 0 else f"{count}"
         msg = (
-            f"EModel {emodel.id} has no emodel_optimization_output asset to rebuild "
-            "the final.json entry from."
+            f"EModel {emodel.id} has {problem} emodel_optimization_output assets; one is "
+            "needed to rebuild the final.json entry."
         )
         raise ValueError(msg) from e
 

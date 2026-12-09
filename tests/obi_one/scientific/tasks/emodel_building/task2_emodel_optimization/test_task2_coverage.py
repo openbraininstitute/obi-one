@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 import morphio
@@ -611,8 +611,10 @@ def test_register_output_entities_registers_calibration_and_validation(tmp_path,
     config, db_client, _, _, _, _ = _registration_fixture(tmp_path)
     cal = Mock(return_value=SimpleNamespace(id="cal-1"))
     reg_val = Mock(side_effect=lambda **kw: [SimpleNamespace(id=f"vr-{kw['memodel_id']}")])
+    thumbnail = Mock(return_value=SimpleNamespace(id="em-thumbnail"))
     monkeypatch.setattr(registration, "register_memodel_calibration_result", cal)
     monkeypatch.setattr(registration, "register_memodel_validation_results", reg_val)
+    monkeypatch.setattr(registration, "register_validation_result", thumbnail)
 
     outputs = registration.register_output_entities(
         config,
@@ -650,14 +652,60 @@ def test_register_output_entities_registers_calibration_and_validation(tmp_path,
         "spike_test": {"name": "SpikeTest", "passed": True},
         "thumbnail_test": {"name": "thumbnail", "passed": True, "figures": ["t.png"]},
     }
+    # BluePyEModel made no thumbnail here, so the EModel gets bluecellulab's
+    thumbnail.assert_called_once()
+    assert thumbnail.call_args.kwargs["name"] == "thumbnail"
+    assert thumbnail.call_args.kwargs["validated_entity_id"] == "emodel-id"
+    assert thumbnail.call_args.kwargs["figure_files"] == [Path("t.png")]
     assert outputs.generated_ids == [
         "task-result-id",
         "emodel-id",
         "memodel-id",
         "efeature-vr",
         "cal-1",
+        "em-thumbnail",
         "vr-memodel-id",
     ]
+
+
+def test_thumbnail_fallback_only_without_a_bluepyemodel_thumbnail():
+    validation = {"thumbnail_test": {"name": "thumbnail", "passed": True, "figures": ["t.png"]}}
+    client = object()
+    register = Mock(return_value=SimpleNamespace(id="em-thumbnail"))
+    with patch.object(registration, "register_validation_result", register):
+        own = [Path("figures/emodel=test__seed=7__thumbnail.png")]
+        assert (
+            registration.register_thumbnail_fallback(
+                client=client,
+                validation=validation,
+                emodel_figures=own,
+                emodel_id="emodel-id",
+                authorized_public=False,
+            )
+            == []
+        )
+        register.assert_not_called()
+
+        assert (
+            registration.register_thumbnail_fallback(
+                client=client,
+                validation={"spike_test": {"name": "SpikeTest", "passed": True}},
+                emodel_figures=[],
+                emodel_id="emodel-id",
+                authorized_public=False,
+            )
+            == []
+        )
+        register.assert_not_called()
+
+        assert registration.register_thumbnail_fallback(
+            client=client,
+            validation=validation,
+            emodel_figures=[Path("figures/emodel=test__seed=7__traces.png")],
+            emodel_id="emodel-id",
+            authorized_public=True,
+        ) == ["em-thumbnail"]
+        assert register.call_args.kwargs["authorized_public"] is True
 
 
 @pytest.mark.parametrize("emodel_passed", [True, False])
