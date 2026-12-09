@@ -1,6 +1,8 @@
 import shutil
 from pathlib import Path
 
+import h5py
+
 DATA_DIR = Path(__file__).parent / "test_data"
 EXAMPLES_DIR = Path(__file__).parents[1] / "examples"
 CIRCUIT_DIR = EXAMPLES_DIR / "data" / "tiny_circuits"
@@ -55,4 +57,20 @@ def stage_circuit_without_edges(source_dir: Path, dest_dir: Path) -> Path:
     for nodes_file in source_dir.glob("*/nodes.h5"):
         (dest_dir / nodes_file.parent.name).mkdir()
         shutil.copy(nodes_file, dest_dir / nodes_file.parent.name)
+    return dest_dir / "circuit_config.json"
+
+
+def copy_circuit_without_model_template(source_dir: Path, dest_dir: Path) -> Path:
+    """Copy a circuit and remove model_template, and its @library entry, from every population.
+
+    Returns the copied config path.
+    """
+    shutil.copytree(source_dir, dest_dir, dirs_exist_ok=True)
+    for h5_file in dest_dir.rglob("*.h5"):
+        with h5py.File(h5_file, "r+") as h5:
+            for population in h5.get("nodes", {}).values():
+                group = population["0"]
+                for parent in (group, group.get("@library", {})):
+                    if "model_template" in parent:
+                        del parent["model_template"]
     return dest_dir / "circuit_config.json"

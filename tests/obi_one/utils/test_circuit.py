@@ -32,7 +32,7 @@ from obi_one.utils.circuit import (
 )
 
 from tests.obi_one.scientific.library.simulation.neuron._fakes import make_fake_resolution
-from tests.utils import CIRCUIT_DIR, MATRIX_DIR, SINGLE_NEURON_CIRCUIT_DIR
+from tests.utils import CIRCUIT_DIR, DATA_DIR, MATRIX_DIR, SINGLE_NEURON_CIRCUIT_DIR
 
 CIRCUIT_NAME = "N_10__top_nodes_dim6"
 EDGE_POPULATION = "S1nonbarrel_neurons__S1nonbarrel_neurons__chemical"
@@ -389,6 +389,14 @@ def test_has_electrical_cell_models_detects_model_template():
     circuit_path = str(CIRCUIT_DIR / "N_10__top_nodes_dim6" / "circuit_config.json")
     c = Circuit(name="test_small", path=circuit_path)
     assert has_electrical_cell_models(c) is True
+
+
+def test_has_electrical_cell_models_skips_types():
+    """Populations of the skipped types don't count: here the NEST export's only templates."""
+    export_dir = DATA_DIR / "simplified_circuits" / "N_10__top_nodes_dim6__lif_nest"
+    c = Circuit(name="test_nest", path=str(export_dir / "circuit_config.json"))
+    assert has_electrical_cell_models(c) is True
+    assert has_electrical_cell_models(c, skip_types={"nest_point"}) is False
 
 
 def test_get_circuit_properties_small_circuit():

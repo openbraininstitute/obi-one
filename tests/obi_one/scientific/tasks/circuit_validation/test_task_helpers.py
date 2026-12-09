@@ -31,7 +31,7 @@ from obi_one.scientific.tasks.circuit_validation.task import (
     _validate_morphology_paths,
 )
 
-from tests.utils import CIRCUIT_DIR, DATA_DIR
+from tests.utils import CIRCUIT_DIR, DATA_DIR, copy_circuit_without_model_template
 
 # NEST and Brian2 exports of N_10__top_nodes_dim6 by circuit simplification (sonata-simplify 0.4).
 SIMPLIFIED_CIRCUIT_DIR = DATA_DIR / "simplified_circuits"
@@ -863,6 +863,37 @@ class TestRunCircuitValidation:
         assert result["errors"] == []
         assert result["valid"] is True
         update_status.assert_called_once_with(db_client, circuit_id, "active")
+
+    @pytest.mark.parametrize(
+        "export", ["N_10__top_nodes_dim6__lif_nest", "N_10__top_nodes_dim6__adex_brian2"]
+    )
+    def test_point_neuron_export_without_model_template_is_disqualified(self, export):
+        """A NEST or Brian2 circuit without model_template cannot run, so it is disqualified."""
+        from obi_one.scientific.tasks.circuit_validation.task import (  # ruff: ignore[import-outside-top-level]
+            run_circuit_validation,
+        )
+
+        def stage(_db_client, model, output_dir):  # ruff: ignore[unused-function-argument]
+            return copy_circuit_without_model_template(SIMPLIFIED_CIRCUIT_DIR / export, output_dir)
+
+        db_client = MagicMock()
+        circuit = db_client.get_entity.return_value
+        circuit.root_circuit_id = None
+        circuit.generated_from_derivations = None
+        circuit_id = uuid4()
+        with (
+            patch(
+                "obi_one.scientific.tasks.circuit_validation.task.stage_circuit", side_effect=stage
+            ),
+            patch(
+                "obi_one.scientific.tasks.circuit_validation.task._update_lifecycle_status"
+            ) as update_status,
+        ):
+            result = run_circuit_validation(db_client=db_client, circuit_id=circuit_id)
+
+        assert result["valid"] is False
+        assert any("'model_template' is a required property" in e for e in result["errors"])
+        update_status.assert_called_once_with(db_client, circuit_id, "disqualified")
 
 
 # ---------------------------------------------------------------------------
