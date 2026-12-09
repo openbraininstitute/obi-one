@@ -95,7 +95,7 @@ def register_circuit_with_remote_validation(  # ruff: ignore[too-many-arguments]
         overview_image_path: Pre-existing overview image (.png or .webp), registered
             immediately and not regenerated (optional).
         sim_designer_image_path: Pre-existing simulation designer image (.png), registered
-            immediately and not regenerated (optional).
+            immediately. Without it, no sim-designer image is registered (optional).
         dry_run: If True, validate the inputs and compute the circuit metadata without
             registering anything or contacting the obi-one service.
 
