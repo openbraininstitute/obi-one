@@ -151,6 +151,25 @@ class TestStageAndRegister:
         assert exc.value.status_code == 422
         assert "species mismatch" in str(exc.value.detail)
 
+    def test_entitysdk_error_becomes_500(self, tmp_path):
+        from entitysdk.exception import EntitySDKError  # ruff: ignore[import-outside-top-level]
+
+        with (
+            patch(
+                "app.endpoints.circuit_customization.stage_customized_circuit",
+                return_value=tmp_path / "staged" / "circuit_config.json",
+            ),
+            patch(
+                "app.endpoints.circuit_customization.register_circuit",
+                side_effect=EntitySDKError("entitycore unavailable"),
+            ),
+            pytest.raises(HTTPException) as exc,
+        ):
+            _call_stage_and_register(MagicMock(), _make_parent(), tmp_path)
+
+        assert exc.value.status_code == 500
+        assert "entitycore unavailable" in str(exc.value.detail)
+
     def test_missing_entity_becomes_500(self, tmp_path):
         with (
             patch(

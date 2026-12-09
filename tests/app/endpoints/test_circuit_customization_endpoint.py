@@ -9,6 +9,7 @@ from fastapi import UploadFile
 
 from app.endpoints.circuit_customization import (
     CircuitCustomizationResponse,
+    _safe_upload_name,
     _save_uploads,
 )
 from app.endpoints.circuit_helpers import trigger_validation_task
@@ -154,12 +155,111 @@ class TestCustomizeCircuitEndpointJobId:
             app.dependency_overrides.pop(get_compute_cell, None)
 
 
+CUSTOMIZE_ROUTE = "/declared/circuit/customize"
+HOC_UPLOAD = {"emodel_files": ("Cell.hoc", b"begintemplate Cell\nendtemplate Cell\n")}
+
+
+@pytest.fixture
+def mock_db():
+    """Override the entitysdk client and compute cell with mocks for the endpoint."""
+    from entitysdk.types import EntityLifecycleStatus  # ruff: ignore[import-outside-top-level]
+
+    from app.application import app  # ruff: ignore[import-outside-top-level]
+    from app.dependencies.compute_cell import (  # ruff: ignore[import-outside-top-level]
+        get_compute_cell,
+    )
+    from app.dependencies.entitysdk import get_client  # ruff: ignore[import-outside-top-level]
+
+    db = MagicMock()
+    db.get_entity.return_value = MagicMock(lifecycle_status=EntityLifecycleStatus.active)
+    app.dependency_overrides[get_client] = lambda: db
+    app.dependency_overrides[get_compute_cell] = lambda: "cell_a"
+    yield db
+    app.dependency_overrides.pop(get_client, None)
+    app.dependency_overrides.pop(get_compute_cell, None)
+
+
+def _customize(client, files=HOC_UPLOAD):
+    return client.post(
+        CUSTOMIZE_ROUTE,
+        data={"parent_circuit_id": str(uuid4()), "name": "custom-circuit"},
+        files=files,
+    )
+
+
+class TestCustomizeCircuitEndpointErrors:
+    def test_without_overrides_returns_422(self, client, mock_db):
+        resp = client.post(
+            CUSTOMIZE_ROUTE,
+            data={"parent_circuit_id": str(uuid4()), "name": "custom-circuit"},
+        )
+
+        assert resp.status_code == 422, resp.text
+        assert "At least one override" in str(resp.json()["details"])
+        mock_db.get_entity.assert_not_called()
+
+    def test_unknown_parent_returns_404(self, client, mock_db):
+        from entitysdk.exception import EntitySDKError  # ruff: ignore[import-outside-top-level]
+
+        mock_db.get_entity.side_effect = EntitySDKError("not found")
+
+        resp = _customize(client)
+
+        assert resp.status_code == 404, resp.text
+        assert "not found" in str(resp.json()["details"])
+
+    def test_inactive_parent_returns_409(self, client, mock_db):
+        from entitysdk.types import EntityLifecycleStatus  # ruff: ignore[import-outside-top-level]
+
+        mock_db.get_entity.return_value.lifecycle_status = EntityLifecycleStatus.draft
+
+        resp = _customize(client)
+
+        assert resp.status_code == 409, resp.text
+        assert "active" in str(resp.json()["details"])
+
+    def test_parent_without_brain_region_returns_422(self, client, mock_db):
+        mock_db.get_entity.return_value.brain_region = None
+
+        resp = _customize(client)
+
+        assert resp.status_code == 422, resp.text
+        assert "no brain region or subject" in str(resp.json()["details"])
+
+    @pytest.mark.usefixtures("mock_db")
+    @patch("app.endpoints.circuit_customization._stage_and_register")
+    @patch("app.endpoints.circuit_customization.validate_overrides")
+    def test_validation_errors_return_422_with_all_uploads_saved(
+        self, mock_validate_overrides, mock_stage_register, client
+    ):
+        mock_validate_overrides.return_value = ["node_sets: bad expression"]
+        files = [
+            ("circuit_config_file", ("circuit_config.json", b"{}")),
+            ("node_sets_file", ("node_sets.json", b"{}")),
+            ("edges_files", ("edges.h5", b"edges")),
+        ]
+
+        resp = _customize(client, files=files)
+
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["details"] == {"validation_errors": ["node_sets: bad expression"]}
+        kwargs = mock_validate_overrides.call_args.kwargs
+        assert kwargs["node_sets_override"].name == "node_sets.json"
+        assert [p.name for p in kwargs["edge_overrides"]] == ["edges.h5"]
+        mock_stage_register.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # _save_uploads
 # ---------------------------------------------------------------------------
 
 
 class TestSaveUploads:
+    @pytest.mark.parametrize("filename", [None, ""])
+    def test_upload_without_filename_raises(self, filename):
+        with pytest.raises(ValueError, match="must have a filename"):
+            _safe_upload_name(filename)
+
     def test_saves_files(self, tmp_path):
         content = b"file content here"
         upload = MagicMock(spec=UploadFile)

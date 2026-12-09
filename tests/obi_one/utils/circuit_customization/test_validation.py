@@ -181,6 +181,20 @@ class TestValidateNodes:
             )
             f[f"nodes/{pop_name}"].create_dataset("node_type_id", data=np.zeros(n, dtype=np.int32))
 
+    def test_missing_nodes_group(self, tmp_path):
+        path = tmp_path / "nodes.h5"
+        with h5py.File(path, "w") as f:
+            f.create_group("edges")
+        with pytest.raises(NodeValidationError, match="missing 'nodes' group"):
+            validate_nodes([path])
+
+    def test_population_without_node_type_id(self, tmp_path):
+        path = tmp_path / "nodes.h5"
+        with h5py.File(path, "w") as f:
+            f.create_group("nodes/pop_a")
+        with pytest.raises(NodeValidationError, match="missing 'node_type_id'"):
+            validate_nodes([path])
+
     def test_valid_nodes(self, tmp_path):
         node = tmp_path / "nodes.h5"
         self._make_valid_node_h5(node)
@@ -209,6 +223,16 @@ class TestValidateNodeSets:
         ns.write_text("not json {{{")
         with pytest.raises(NodeSetsValidationError, match="invalid JSON"):
             validate_node_sets(ns)
+
+    def test_non_string_key(self, tmp_path):
+        """JSON keys are always strings, so the loaded content is patched."""
+        path = tmp_path / "node_sets.json"
+        path.write_text("{}")
+        with (
+            patch(f"{VALIDATION_MODULE}.json.loads", return_value={1: {"population": "a"}}),
+            pytest.raises(NodeSetsValidationError, match="keys must be strings"),
+        ):
+            validate_node_sets(path)
 
     def test_not_a_dict(self, tmp_path):
         ns = tmp_path / "node_sets.json"
@@ -578,6 +602,25 @@ class TestRunCrossValidations:
         errors = run_cross_validations(hoc_paths=[], mod_paths=[], node_paths=[], parent=None)
         assert errors == []
 
+    def test_nodes_hoc_error_is_collected(self, tmp_path):
+        node = _write_nodes(tmp_path / "nodes.h5", templates=[b"hoc:GhostCell"])
+        hoc = tmp_path / "Cell.hoc"
+        hoc.write_text("begintemplate Cell\nendtemplate Cell\n")
+        parent = ParentCircuitContext(
+            mechanism_suffixes=set(),
+            mechanism_filenames=set(),
+            hoc_stems=set(),
+            model_template_stems={"Cell"},
+        )
+
+        errors = run_cross_validations(
+            hoc_paths=[hoc], mod_paths=[], node_paths=[node], parent=parent
+        )
+
+        assert len(errors) == 1
+        assert errors[0].startswith("nodes/hoc cross-check:")
+        assert "GhostCell" in errors[0]
+
     def test_new_synapse_mod_rejected(self, tmp_path):
         mod = tmp_path / "NewSyn.mod"
         mod.write_text("NEURON {\n  POINT_PROCESS NewSyn\n}\nNET_RECEIVE (w) {}\n")
@@ -859,3 +902,15 @@ class TestValidateOverrides:
         assert len(errors) == 1
         assert errors[0].startswith("hoc/mod cross-check:")
         assert "unknown_mech" in errors[0]
+
+
+class TestCollectParentNodeFactsWithoutDirs:
+    def test_population_without_model_dirs(self):
+        pop = MagicMock()
+        pop.config = {}
+        pop.property_names = []
+        circuit = MagicMock()
+        circuit.nodes.population_names = ["pop_a"]
+        circuit.nodes.__getitem__.return_value = pop
+
+        assert collect_parent_node_facts(circuit) == (set(), set(), set(), set())

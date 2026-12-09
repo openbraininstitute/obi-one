@@ -1625,6 +1625,19 @@ def test_add_sim_designer_image_asset_copies_and_registers(tmp_path):
     )
 
 
+def test_add_sim_designer_image_asset_without_client_only_copies(tmp_path):
+    """Without a client, the provided image is copied but not registered."""
+    image_file = tmp_path / "my_sim_image.png"
+    image_file.write_bytes(b"fake png data")
+    output_dir = tmp_path / "output"
+
+    with patch("obi_one.db_sdk.registration.circuit.generate.add_image_assets") as mock_add:
+        add_sim_designer_image_asset(image_path=image_file, output_dir=output_dir)
+
+    assert (output_dir / "simulation_designer_image.png").read_bytes() == b"fake png data"
+    mock_add.assert_not_called()
+
+
 def test_generate_overview_image_asset_webp_format(tmp_path):
     """Test that a .webp overview image is copied with the correct name."""
     image_file = tmp_path / "overview.webp"
