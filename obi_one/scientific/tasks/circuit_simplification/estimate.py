@@ -27,7 +27,11 @@ def load_circuit_simplification_single_config(
 def estimate_circuit_simplification_count_from_config(
     *, db_client: Client, single_config: CircuitSimplificationSingleConfig
 ) -> int:
-    """Estimate accounting count from an already-loaded simplification config."""
+    """Estimate accounting count from an already-loaded simplification config.
+
+    Also refuses a circuit the algorithm cannot simplify, while it is staged
+    (``CircuitSimplificationScanConfig.validate_circuit``).
+    """
     parent_circuit = single_config.initialize.circuit
     target_neuron_set_ref = single_config.initialize.target_neuron_set
     if target_neuron_set_ref is None:
@@ -40,8 +44,10 @@ def estimate_circuit_simplification_count_from_config(
                 dest_dir=Path(temp_dir) / "sonata_circuit",
                 entity_cache=False,
             )
+            single_config.validate_circuit(staged_circuit)
             neuron_ids = target_neuron_set_ref.block.get_neuron_ids(circuit=staged_circuit)
     else:
+        single_config.validate_circuit(parent_circuit)  # ty:ignore[invalid-argument-type]
         neuron_ids = target_neuron_set_ref.block.get_neuron_ids(
             circuit=parent_circuit  # ty:ignore[invalid-argument-type]
         )

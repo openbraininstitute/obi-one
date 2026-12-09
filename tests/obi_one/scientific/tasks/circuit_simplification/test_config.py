@@ -1,15 +1,27 @@
 import pytest
 
+from obi_one.core.exception import ConfigValidationError
 from obi_one.core.info import Info
+from obi_one.core.tuple import NamedTuple
+from obi_one.scientific.blocks.neuron_sets.id import BiophysicalPopulationIDNeuronSet
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
+from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.tasks.circuit_simplification.algorithms.models import (
+    ALGORITHM_BLOCK_CLASSES,
     AdexNestAlgorithm,
     LifNestAlgorithm,
     SingleCompartmentAlgorithm,
 )
 from obi_one.scientific.tasks.circuit_simplification.config import (
     CircuitSimplificationScanConfig,
+    CircuitSimplificationSingleConfig,
 )
+from obi_one.scientific.unions_and_references.neuron_sets import BiophysicalNeuronSetReference
+
+from tests.utils import stage_circuit_with_etypes
+
+# Neurons 0 and 1 get thalamic e-types, which have no simplified model in sonata-simplify.
+THALAMIC_ETYPES = ["dAD_ltb", "cNAD_ltb"] + ["cADpyr"] * 8
 
 
 class TestSimplificationConfig:
@@ -69,3 +81,80 @@ class TestSimplificationConfig:
         """A scan config holds the selected algorithm block."""
         config = self._config(algorithm=SingleCompartmentAlgorithm())
         assert isinstance(config.algorithm, SingleCompartmentAlgorithm)
+
+
+class TestValidateCircuit:
+    """Circuits with e-types the algorithm has no simplified model for are refused."""
+
+    @staticmethod
+    def _config(
+        tmp_path, etypes, algorithm="single_compartment", target_ids=None
+    ) -> CircuitSimplificationSingleConfig:
+        config_path = stage_circuit_with_etypes(tmp_path / "circuit", etypes)
+        neuron_sets = {}
+        target_neuron_set = None
+        if target_ids is not None:
+            neuron_sets["target"] = BiophysicalPopulationIDNeuronSet(
+                population="S1nonbarrel_neurons",
+                neuron_ids=NamedTuple(name="ids", elements=tuple(target_ids)),
+            )
+            target_neuron_set = BiophysicalNeuronSetReference(
+                block_dict_name="neuron_sets", block_name="target"
+            )
+        return CircuitSimplificationSingleConfig(
+            info=Info(campaign_name="test", campaign_description="test"),
+            initialize=CircuitSimplificationScanConfig.Initialize(
+                circuit=Circuit(name="circuit", path=str(config_path)),
+                target_neuron_set=target_neuron_set,
+            ),
+            neuron_sets=neuron_sets,
+            algorithm=ALGORITHM_BLOCK_CLASSES[algorithm](),
+        )
+
+    @pytest.mark.parametrize(
+        "algorithm",
+        [
+            "single_compartment",
+            "lif_nest",
+            "adex_nest",
+            "adex_brian2",
+            "izhikevich_nest",
+            "glif_nest",
+            "gif_nest",
+        ],
+    )
+    def test_rejects_etypes_without_simplified_model(self, tmp_path, algorithm):
+        config = self._config(tmp_path, THALAMIC_ETYPES, algorithm)
+        with pytest.raises(
+            ConfigValidationError,
+            match=f"the {algorithm} algorithm has no simplified model for: cNAD_ltb, dAD_ltb\\.",
+        ):
+            config.validate_circuit(config.initialize.circuit)
+
+    def test_error_points_to_the_reduction_algorithms(self, tmp_path):
+        config = self._config(tmp_path, THALAMIC_ETYPES)
+        with pytest.raises(ConfigValidationError, match=r"neuron_reduce.*neat_reduction"):
+            config.validate_circuit(config.initialize.circuit)
+
+    def test_accepts_etypes_with_simplified_model(self, tmp_path):
+        """The circuit's virtual populations have no e-types and are not checked."""
+        config = self._config(tmp_path, ["cACint"] + ["cADpyr"] * 9)
+        config.validate_circuit(config.initialize.circuit)
+
+    @pytest.mark.parametrize("algorithm", ["neuron_reduce", "neat_reduction"])
+    def test_reduction_algorithms_accept_any_etype(self, tmp_path, algorithm):
+        config = self._config(tmp_path, THALAMIC_ETYPES, algorithm)
+        config.validate_circuit(config.initialize.circuit)
+
+    def test_neurons_outside_the_target_set_need_a_model(self, tmp_path):
+        """sonata-simplify 0.4.1 looks up a model for every neuron, also outside the target set."""
+        config = self._config(tmp_path, THALAMIC_ETYPES, target_ids=[2, 3, 4])
+        with pytest.raises(ConfigValidationError, match="also outside the target neuron set"):
+            config.validate_circuit(config.initialize.circuit)
+
+    def test_rejects_neurons_without_etype(self, tmp_path):
+        config = self._config(tmp_path, None)
+        with pytest.raises(
+            ConfigValidationError, match=r"no simplified model for: \(no e-type\)\."
+        ):
+            config.validate_circuit(config.initialize.circuit)

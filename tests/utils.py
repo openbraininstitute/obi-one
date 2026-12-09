@@ -74,3 +74,20 @@ def copy_circuit_without_model_template(source_dir: Path, dest_dir: Path) -> Pat
                     if "model_template" in parent:
                         del parent["model_template"]
     return dest_dir / "circuit_config.json"
+
+
+def stage_circuit_with_etypes(dest_dir: Path, etypes: list[str] | None) -> Path:
+    """Copy the nodes of the tiny circuit N_10__top_nodes_dim6 with other e-types.
+
+    ``etypes`` gives the e-type of each of its 10 biophysical neurons, in node order; None drops
+    the e-type property. Returns the copied config path.
+    """
+    config_path = stage_circuit_without_edges(CIRCUIT_DIR / "N_10__top_nodes_dim6", dest_dir)
+    with h5py.File(dest_dir / "S1nonbarrel_neurons" / "nodes.h5", "r+") as nodes:
+        group = nodes["nodes/S1nonbarrel_neurons/0"]
+        del group["etype"], group["@library/etype"]
+        if etypes is not None:
+            library = sorted(set(etypes))
+            group["@library"].create_dataset("etype", data=library, dtype=h5py.string_dtype())
+            group.create_dataset("etype", data=[library.index(e) for e in etypes], dtype="uint32")
+    return config_path

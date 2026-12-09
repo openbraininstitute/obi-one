@@ -3,6 +3,7 @@
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -33,6 +34,7 @@ from obi_one.scientific.tasks.circuit_simplification.task import (
 from obi_one.scientific.unions_and_references.neuron_sets import BiophysicalNeuronSetReference
 
 from .test_task import TestTaskExecution
+from tests.utils import stage_circuit_with_etypes
 
 TASK = "obi_one.scientific.tasks.circuit_simplification.task.CircuitSimplificationTask"
 
@@ -202,5 +204,46 @@ def test_metadata_matches_sonata_simplify():
     for base in {base for base, _ in metadata.ALGORITHM_EXPORT_MAP.values()}:
         assert metadata.BASE_ALGORITHM_TITLES[base] == algorithms.ALGORITHM_TITLES[base]
         assert metadata.BASE_ALGORITHM_DESCRIPTIONS[base] == algorithms.ALGORITHM_DESCRIPTIONS[base]
-        supports = algorithms.get_algorithm_spec(base).capabilities.supports_node_selection
-        assert (base in metadata.NODE_SELECTION_ALGORITHMS) == supports
+        capabilities = algorithms.get_algorithm_spec(base).capabilities
+        assert (base in metadata.NODE_SELECTION_ALGORITHMS) == capabilities.supports_node_selection
+        needs_models = capabilities.needs_simplified_params
+        assert (base in metadata.SIMPLIFIED_MODEL_ALGORITHMS) == needs_models
+
+
+def test_simplified_model_etypes_match_sonata_simplify():
+    """The static e-type list matches the simplified models bundled with sonata-simplify."""
+    sonata_simplify = pytest.importorskip("sonata_simplify")
+    config = pytest.importorskip("sonata_simplify.config")
+    izhikevich = pytest.importorskip("sonata_simplify.algorithms.izhikevich")
+
+    bundled = config.SimplifiedParameters.from_json(sonata_simplify.default_params_path())
+    assert set(bundled.etypes) == metadata.SIMPLIFIED_MODEL_ETYPES
+    # A fallback model would accept every e-type, and the check would refuse circuits it can run.
+    assert bundled.default_etype is None
+    # Izhikevich also maps each e-type to a firing preset.
+    assert set(izhikevich.ETYPE_TO_IZHIKEVICH_PRESET) >= metadata.SIMPLIFIED_MODEL_ETYPES
+
+
+def test_sonata_simplify_needs_models_outside_the_target_set(tmp_path):
+    """Every neuron of a population needs a simplified model, also outside the selected ones.
+
+    That is why the check covers the whole circuit, also with a target neuron set. Once
+    sonata-simplify resolves models only for the selected neurons (sonata-simplify#41), this test
+    fails: narrow the check in CircuitSimplificationScanConfig.validate_circuit to the target set.
+    """
+    sonata_simplify = pytest.importorskip("sonata_simplify")
+    config = pytest.importorskip("sonata_simplify.config")
+    single_compartment = pytest.importorskip("sonata_simplify.algorithms.single_compartment")
+
+    stage_circuit_with_etypes(tmp_path / "circuit", ["dAD_ltb"] + ["cADpyr"] * 9)
+    bundled = config.SimplifiedParameters.from_json(sonata_simplify.default_params_path())
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    with pytest.raises(ValueError, match=r"No simplified model registered for etype\(s\)"):
+        single_compartment.SingleCompartmentReducer().reduce_nodes(
+            SimpleNamespace(simplified_params=bundled),
+            tmp_path / "circuit" / "S1nonbarrel_neurons" / "nodes.h5",
+            output_dir,
+            "S1nonbarrel_neurons",
+            node_ids=[1, 2, 3],
+        )

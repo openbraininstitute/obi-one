@@ -1,6 +1,7 @@
 # Static copy of the sonata_simplify algorithm metadata, so the API and the form schema
 # don't need the private sonata-simplify package installed (it is only in the launch env).
-# test_metadata_matches_sonata_simplify checks for drift when sonata-simplify is installed.
+# test_metadata_matches_sonata_simplify and test_simplified_model_etypes_match_sonata_simplify
+# check for drift when sonata-simplify is installed.
 
 # Maps compound name -> (base_algorithm, exporter_name or None).
 # Brian2 currently supports AdEx; other point-neuron algorithms use NEST.
@@ -119,6 +120,19 @@ BASE_ALGORITHM_DESCRIPTIONS: dict[str, str] = {
 # Base algorithms that can simplify only a node set (sonata_simplify capability).
 NODE_SELECTION_ALGORITHMS = frozenset({"single_compartment"})
 
+# Base algorithms that convert each neuron with the simplified model of its e-type
+# (sonata_simplify capability needs_simplified_params).
+SIMPLIFIED_MODEL_ALGORITHMS = frozenset(
+    {"single_compartment", "lif", "adex", "izhikevich", "glif", "gif"}
+)
+
+# E-types with a simplified model in sonata_simplify's bundled data/simplified_parameters.json
+# (sonata-simplify 0.4.1). OBI-One passes no parameters file of its own, so these are the only
+# e-types the SIMPLIFIED_MODEL_ALGORITHMS can simplify.
+SIMPLIFIED_MODEL_ETYPES = frozenset(
+    {"bAC", "bIR", "bNAC", "bSTUT", "cACint", "cADpyr", "cIR", "cNAC", "cSTUT", "dNAC", "dSTUT"}
+)
+
 _SIMULATOR_SUFFIX = {None: "NEURON", "nest": "NEST", "brian2": "Brian2"}
 
 # Display titles for compound names, with the simulator suffix used by OBI-One.
@@ -140,3 +154,9 @@ def algorithm_supports_node_selection(algorithm_name: str) -> bool:
     """Whether sonata_simplify can simplify only a node set with this compound algorithm."""
     base_algorithm, _ = ALGORITHM_EXPORT_MAP[algorithm_name]
     return base_algorithm in NODE_SELECTION_ALGORITHMS
+
+
+def algorithm_needs_simplified_models(algorithm_name: str) -> bool:
+    """Whether this compound algorithm needs a simplified model for each neuron's e-type."""
+    base_algorithm, _ = ALGORITHM_EXPORT_MAP[algorithm_name]
+    return base_algorithm in SIMPLIFIED_MODEL_ALGORITHMS
