@@ -447,6 +447,44 @@ def test_get_circuit_properties_nest_point_circuit():
     assert "nest_chemical" in TYPES_OF_CHEMICAL_SYNS
 
 
+def _circuit_with_morphology_names(tmp_path, population):
+    """A circuit of two nodes that name a morphology, in a population configured as given."""
+    with h5py.File(tmp_path / "nodes.h5", "w") as f:
+        group = f.create_group("nodes/neurons")
+        group.create_dataset("node_type_id", data=[0, 0], dtype="int64")
+        group.create_dataset(
+            "0/morphology", data=["dend-C1_axon-C2"] * 2, dtype=h5py.string_dtype()
+        )
+    nodes = {"nodes_file": str(tmp_path / "nodes.h5"), "populations": {"neurons": population}}
+    path = tmp_path / "circuit_config.json"
+    path.write_text(json.dumps({"networks": {"nodes": [nodes], "edges": []}}))
+    return Circuit(name="morphology_names", path=str(path))
+
+
+BIOPHYSICAL = {"type": "biophysical", "biophysical_neuron_models_dir": "emodels_hoc"}
+
+
+@pytest.mark.parametrize(
+    ("population", "expected"),
+    [
+        # A Brian2 export may keep the morphology names of its source, but no morphology files
+        ({"type": "brian2_point", "point_neuron_models_dir": "models"}, False),
+        ({**BIOPHYSICAL, "morphologies_dir": "morphologies"}, True),
+        ({**BIOPHYSICAL, "alternate_morphologies": {"h5v1": "morphologies.h5"}}, True),
+    ],
+    ids=["brian2_point", "morphologies_dir", "alternate_morphologies"],
+)
+def test_get_circuit_properties_counts_morphology_names_with_a_morphology_location(
+    tmp_path, population, expected
+):
+    """Morphology names count only in a population whose morphologies can be found."""
+    has_morphologies, *_ = get_circuit_properties(
+        _circuit_with_morphology_names(tmp_path, population)
+    )
+
+    assert has_morphologies is expected
+
+
 def test_get_circuit_properties_single_neuron_circuit():
     """Test properties for a single-neuron circuit (with empty virtual populations)."""
     circuit_path = str(

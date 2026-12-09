@@ -435,11 +435,15 @@ def get_circuit_properties(c: Circuit) -> tuple[bool, bool, bool, bool]:
     """
     c_sonata = c.sonata_circuit
 
-    # Check morphologies
+    # Check morphologies. Morphology names only count where a morphology location is
+    # configured: a point-neuron export may keep its source's names without any morphology files.
     has_morphologies = False
     for npop_name in c_sonata.nodes.population_names:
         npop = c_sonata.nodes[npop_name]
-        if npop.size == 0:
+        has_morphology_location = npop.config.get("morphologies_dir") or npop.config.get(
+            "alternate_morphologies"
+        )
+        if npop.size == 0 or not has_morphology_location:
             continue
         if "morphology" in npop.property_names and _any_not_empty(
             npop.get(properties="morphology")
