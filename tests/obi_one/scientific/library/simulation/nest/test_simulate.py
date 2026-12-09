@@ -14,6 +14,7 @@ from obi_one.utils.io import load_json, write_json
 from tests.obi_one.scientific.library.simulation.nest._circuits import (
     read_soma_report,
     write_nest_circuit,
+    write_spikes,
 )
 
 
@@ -54,6 +55,20 @@ def test_run_simulation_writes_sonata_spike_report(tmp_path):
         assert len(timestamps) > 0
         assert np.all(np.diff(timestamps) >= 0)
         assert {0, 2} <= set(node_ids.tolist())
+
+
+def test_synchronous_spikes_at_zero_are_replayed_one_step_later(tmp_path):
+    result = write_nest_circuit(tmp_path, input_weight=5000.0)
+    write_spikes(tmp_path / "inputs" / "input_spikes.h5", "input", [0, 1], [0.0, 0.0])
+
+    report = run_simulation(result.simulation_config).spike_report_file
+
+    with h5py.File(report, "r") as handle:
+        node_ids = handle["spikes/exc/node_ids"][:]
+        timestamps = handle["spikes/exc/timestamps"][:]
+    assert {0, 2} <= set(node_ids.tolist())
+    # The input edges have a 2 ms delay, and the spikes leave at 0.1 ms (one step of run.dt)
+    assert timestamps.min() > 2.1
 
 
 def test_run_simulation_writes_a_soma_report_that_libsonata_reads(tmp_path):

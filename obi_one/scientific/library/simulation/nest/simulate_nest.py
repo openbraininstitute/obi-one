@@ -502,11 +502,16 @@ class NestSonataNetwork:
             )
             raise ValueError(msg)
         used = np.unique(np.concatenate([source_ids for *_, source_ids in plan]))
+        # NEST refuses a spike at 0 ms; shift_now_spikes delivers it one step later instead
         injectors = nest.Create(
             "spike_train_injector",
             n=len(used),
             params=[
-                {"spike_times": spikes[int(node)].tolist(), "allow_offgrid_times": True}
+                {
+                    "spike_times": spikes[int(node)].tolist(),
+                    "allow_offgrid_times": True,
+                    "shift_now_spikes": True,
+                }
                 for node in used
             ],
         )
