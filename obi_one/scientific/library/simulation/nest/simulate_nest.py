@@ -155,9 +155,16 @@ class NestSonataNetwork:
         for key in raw.get("conditions") or {}:
             if key != "v_init":
                 L.warning("'conditions.%s' is ignored by NEST.", key)
-        for name, spec in raw.get("inputs", {}).items():
-            if "represents_physical_electrode" in spec:
-                L.warning("Input '%s': 'represents_physical_electrode' is ignored by NEST.", name)
+        # Every generated input sets it, so it is reported once for all inputs
+        electrode_inputs = sorted(
+            name
+            for name, spec in raw.get("inputs", {}).items()
+            if "represents_physical_electrode" in spec
+        )
+        if electrode_inputs:
+            L.warning(
+                "'represents_physical_electrode' is ignored by NEST (inputs %s).", electrode_inputs
+            )
         # Generated configs always set a top-level node_set for all point neurons; warn only when
         # it is a proper subset that would otherwise be dropped silently.
         if "node_set" in raw and not self._node_set_covers_all_nest_point(raw["node_set"]):
@@ -483,11 +490,13 @@ class NestSonataNetwork:
         """Deliver *spikes* of *population* through its edges to the targets in the node set."""
         sources = sorted(spikes)
         plan = []
+        reaches_node_set = False
         for edge_name in self._edge_populations:
             edges = self._circuit.edge_population(edge_name)
             if edges.source != population:
                 continue
             targets = self._node_set_ids(spec.node_set, edges.target)
+            reaches_node_set = reaches_node_set or len(targets) > 0
             everything = edges.select_all()
             source_ids = np.asarray(edges.source_nodes(everything), dtype=np.int64)
             target_ids = np.asarray(edges.target_nodes(everything), dtype=np.int64)
@@ -495,12 +504,22 @@ class NestSonataNetwork:
             if len(indices):
                 selection = libsonata.Selection(values=indices)
                 plan.append((edge_name, edges, selection, source_ids[indices]))
-        if not plan:
+        if not reaches_node_set:
             msg = (
                 f"Input '{name}': node set '{spec.node_set}' contains no target of the edges "
                 f"that leave '{population}', so the input delivers nothing."
             )
             raise ValueError(msg)
+        if not plan:
+            # Depends on the edges, which generation does not stage, so it cannot be refused there
+            L.warning(
+                "Input '%s': no spiking node of '%s' has an edge to node set '%s', so the input "
+                "delivers nothing.",
+                name,
+                population,
+                spec.node_set,
+            )
+            return
         used = np.unique(np.concatenate([source_ids for *_, source_ids in plan]))
         # NEST refuses a spike at 0 ms; shift_now_spikes delivers it one step later instead
         injectors = nest.Create(
