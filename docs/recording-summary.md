@@ -20,7 +20,8 @@ defined by [`recording-summary.schema.json`](recording-summary.schema.json) and 
     "IDRest":      { "amp": [0.15, 0.25], "ton": [520.25, 700.25], "toff": [720.25, 2700.25], "rheobase": 0.15 },
     "IV":          { "amp": [-0.14, -0.066, 0.0], "ton": [20.25], "toff": [1020.25], "rheobase": null },
     "sAHP":        { "amp": [0.106, 0.144], "long_amp": [0.053], "ton": [20.5], "tmid": [520.5], "tmid2": [720.5], "toff": [2720.5] },
-    "APThreshold": { "amp": [0.3], "ton": [20.8] }
+    "APThreshold": { "amp": [0.3], "ton": [20.8] },
+    "SpikeRec":    { "amp": [0.881], "delta": [9.9, 19.9, 29.9] }
   }
 }
 ```
@@ -44,8 +45,14 @@ defined by [`recording-summary.schema.json`](recording-summary.schema.json) and 
   | Ramp, posCheops, sineSpec | peak | — |
   | negCheops | trough | — |
   | pinkNoise, capCheck | largest absolute deviation | — |
-  | SpikeRec | not stored (matched on spike interval) | — |
+  | SpikeRec | pulse height (not matched on) | `delta`: gap between pulses (ms) |
 
+- **`delta`** (SpikeRec only): bluepyefe matches SpikeRec targets on the gap (ms) between
+  its current pulses, not on an amplitude, in absolute and relative mode alike. It is
+  stored as bluepyefe computes it: the mean gap of each sweep with several pulses,
+  distinct values rounded to 0.01 ms. A SpikeRec protocol without such a sweep is not
+  stored. `AmplitudesByProtocol` and `RelativeAmplitudesByProtocol` offer these gaps for
+  SpikeRec, and extraction matches them within 1 ms.
 - **Timing** (`ton`, `tmid`, `tmid2`, `toff`): the stimulus times, in ms from the start of
   the sweep, with the names bluepyefe reads from its files metadata. They are detected on
   each sweep and stored as distinct values (rounded to 0.01 ms; values within 2 ms count

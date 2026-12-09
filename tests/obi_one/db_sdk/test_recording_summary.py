@@ -160,6 +160,13 @@ def test_amplitudes_by_protocol_class_unions_recordings():
     }
 
 
+def test_amplitudes_by_protocol_class_offers_spikerec_pulse_gaps():
+    summary = RecordingSummary(
+        protocols={"SpikeRec": ProtocolSummary(amp=[0.88], delta=[9.9, 19.9])}
+    )
+    assert amplitudes_by_protocol_class({"a": summary}) == {"SpikeRecProtocol": [9.9, 19.9]}
+
+
 def test_get_recording_protocols_reads_the_stimuli():
     client = Mock()
     client.get_entity.return_value = _recording(stimuli=["IDrest", "IDthresh_250", "Unknown"])

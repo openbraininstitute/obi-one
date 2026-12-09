@@ -52,6 +52,7 @@ from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocol
 from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.task import (
     AMPLITUDE_TOLERANCE,
     EMODEL_NAME,
+    PULSE_GAP_TOLERANCE,
     EModelEFeatureExtractionTask,
     RecordingInput,
     _build_extraction_recipes,
@@ -570,6 +571,24 @@ class TestBuildTargets:
         assert {row["tolerance"] for row in rows} == {15.0}
         assert names == ["IDrest_250.0"]
 
+    @pytest.mark.parametrize("relative", [False, True])
+    def test_spikerec_pulse_gaps_match_in_ms(self, relative):
+        selection = SelectEFeaturesByProtocol(
+            protocols=(
+                *_relative_selection().protocols,
+                SpikeRecProtocol(extraction_amplitudes=((19.9, True),)),
+            )
+        )
+        settings = _relative_settings() if relative else Settings()
+
+        rows, names = _build_targets(selection, settings)
+
+        spikerec = [row for row in rows if row["protocol"] == "SpikeRec"]
+        assert {(row["amplitude"], row["tolerance"]) for row in spikerec} == {
+            (19.9, PULSE_GAP_TOLERANCE)
+        }
+        assert "SpikeRec_19.9" in names
+
     def test_relative_mode_adds_rmp_and_rin_targets(self):
         """voltage_base at the RMP amplitude; voltage_base + R_in at the R_in amplitude."""
         rows, _ = _build_targets(_relative_selection(), _relative_settings())
@@ -680,16 +699,15 @@ class TestRelativeModeValidation:
     def test_rheobase_protocols_need_not_be_selected(self):
         _config(_relative_selection(), _relative_settings(rheobase_protocols=("IDRestProtocol",)))
 
-    def test_relative_amplitudes_on_non_amplitude_targeted_protocol_rejected(self):
-        """SpikeRec matches a ms delta, not an amplitude — reject it early."""
+    def test_spikerec_pulse_gaps_are_accepted_in_relative_mode(self):
+        """SpikeRec is matched on its pulse gaps (ms) in relative mode too."""
         selection = SelectEFeaturesByProtocol(
             protocols=(
                 *_relative_selection().protocols,
-                SpikeRecProtocol(extraction_amplitudes=((150.0, False),)),
+                SpikeRecProtocol(extraction_amplitudes=((19.9, False),)),
             )
         )
-        with pytest.raises(ValidationError, match="not amplitude-targeted"):
-            _config(selection, _relative_settings())
+        _config(selection, _relative_settings())
 
     def test_the_settings_field_rejects_an_empty_rheobase_list(self):
         with pytest.raises(ValidationError):
@@ -736,6 +754,15 @@ class TestCheckExtraction:
                 cells, recordings, _targets(("IDrest", 0.3), ("IDrest", 0.5)), relative=False
             )
         assert "IDrest target at 0.5 nA" in caplog.text
+
+    @pytest.mark.parametrize("relative", [False, True])
+    def test_unmatched_pulse_gaps_are_warned_about_in_ms(self, caplog, relative):
+        recordings = [_recording("a", {})]
+        cells = [_cell("a", [_rec("IDrest", 0.3, amp_rel=0.3)], rheobase=0.2)]
+        targets = _targets(("IDrest", 0.3), ("SpikeRec", 19.9))
+        with caplog.at_level(logging.WARNING):
+            _check_extraction(cells, recordings, targets, relative=relative)
+        assert "SpikeRec target at 19.9 ms pulse gap" in caplog.text
 
     def test_recording_without_rheobase_fails(self):
         recordings = [_recording("a", {}), _recording("b", {})]

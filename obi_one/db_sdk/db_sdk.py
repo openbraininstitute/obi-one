@@ -231,7 +231,8 @@ def amplitudes_by_protocol_class(
 ) -> dict[str, list[float]]:
     """Return ``{protocol_class_name: [amp_nA, ...]}`` unioned across recordings.
 
-    Uses each protocol's ``amp`` (the amplitude extraction matches targets on).
+    Uses the values extraction matches targets on (:meth:`ProtocolSummary.targets`):
+    each protocol's ``amp``, or SpikeRec's pulse gaps (ms, ``delta``).
     Protocols are keyed by the matching ``Protocol`` subclass name (via
     ``protocol_class_name_for``), so they align with
     :func:`recording_protocol_classes`; protocols with no match are dropped.
@@ -247,7 +248,7 @@ def amplitudes_by_protocol_class(
         for raw_name, protocol in summary.protocols.items():
             class_name = protocol_class_name_for(raw_name)
             if class_name is not None:
-                combined.setdefault(class_name, set()).update(protocol.amp)
+                combined.setdefault(class_name, set()).update(protocol.targets())
     return {name: sorted(values) for name, values in combined.items()}
 
 

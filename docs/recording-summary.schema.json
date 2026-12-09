@@ -52,6 +52,13 @@
         "tmid": { "$ref": "#/$defs/Times" },
         "tmid2": { "$ref": "#/$defs/Times" },
         "toff": { "$ref": "#/$defs/Times" },
+        "delta": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "SpikeRec only: distinct gaps (ms) between the current pulses of each sweep with several pulses, as bluepyefe computes them (the sweep's mean gap); sorted, rounded to 0.01 ms. SpikeRec targets are matched on it, not on amp (there the pulse height)."
+        },
         "rheobase": {
           "type": ["number", "null"],
           "description": "Step protocols only (absent for any other): the smallest amp whose sweep fires at least one spike, from this protocol's sweeps alone (bluepyefe 'absolute' strategy with rheobase_efel_settings, read with the stored timing). null if no sweep fires; 0 or below if a sweep fires without current injected."

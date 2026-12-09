@@ -82,6 +82,28 @@ def test_mapped_properties_come_from_the_summaries(recordings, summaries):
 
 @patch(f"{ROUTER_MODULE}.get_recording_summary")
 @patch(f"{ROUTER_MODULE}.get_electrical_cell_recordings")
+def test_spikerec_offers_its_pulse_gaps_in_both_amplitude_lists(recordings, summaries):
+    client, _ = _client()
+    recordings.return_value = {"a": _recording("IDThreshold", "SpikeRec")}
+    summaries.return_value = RecordingSummary(
+        protocols={
+            "IDThreshold": ProtocolSummary(amp=[0.2], rheobase=0.2),
+            "SpikeRec": ProtocolSummary(amp=[0.88], delta=[9.9, 19.9]),
+        }
+    )
+
+    response = client.get(
+        "/declared/mapped-electrical-cell-recording-properties",
+        params={"recording_ids": ["a"]},
+    )
+
+    data = response.json()
+    assert data["AmplitudesByProtocol"]["SpikeRecProtocol"] == [9.9, 19.9]
+    assert data["RelativeAmplitudesByProtocol"]["SpikeRecProtocol"] == [9.9, 19.9]
+
+
+@patch(f"{ROUTER_MODULE}.get_recording_summary")
+@patch(f"{ROUTER_MODULE}.get_electrical_cell_recordings")
 def test_rheobase_protocols_choose_the_reference(recordings, summaries):
     """With IDrest as rheobase protocol, recording a's rheobase is 0.3 nA."""
     client, _ = _client()

@@ -79,16 +79,15 @@ class Protocol(OBIBaseModel, abc.ABC):
     """BluePyEfe eCode class of the stimulus shape, fixed by the shape intermediate."""
 
     amplitude_targeted: ClassVar[bool] = True
+    """Whether the eCode's ``in_target`` compares an amplitude (nA, or % of rheobase).
+
+    ``SpikeRec`` matches the gap ``delta`` (ms) between its current pulses instead, in
+    absolute and relative mode alike: its ``extraction_amplitudes`` are pulse gaps.
+    """
 
     required_timing: ClassVar[tuple[str, ...]] = ()
     """bluepyefe timing keys the eCode does not detect: without them bluepyefe fails
     or falls back to fixed default times."""
-    """Whether the eCode's ``in_target`` compares an amplitude (nA).
-
-    ``SpikeRec`` matches the target against the inter-spike interval ``delta``
-    (ms) instead, so ``extraction_amplitudes``/``relative_extraction_amplitudes``
-    do not describe what it extracts on.
-    """
 
     # ------------------------------------------------------------------
     # Extraction amplitudes (nA, or % of rheobase in relative mode)
@@ -322,9 +321,26 @@ class SpikeRecShapeProtocol(Protocol, abc.ABC):
     """Train of short suprathreshold pulses (``SpikeRec`` eCode): timing is not configurable."""
 
     ecode_class: ClassVar[str] = "SpikeRec"
-    # ``in_target`` matches ``delta`` — the ms gap between pulses, not an
-    # amplitude — so amplitude-based extraction does not apply to SpikeRec.
+    # ``in_target`` matches ``delta``, the ms gap between pulses, not an amplitude.
     amplitude_targeted: ClassVar[bool] = False
+
+    extraction_amplitudes: tuple[tuple[float, bool], ...] = Field(
+        default=(),
+        title="Extraction pulse gaps",
+        description=(
+            "Gaps (ms) between the current pulses of the sweeps to extract, each paired"
+            " with a boolean marking whether it is used for validation. bluepyefe matches"
+            " SpikeRec sweeps on this gap, not on an amplitude, in absolute and relative"
+            " mode alike. Offered by the ``AmplitudesByProtocol`` (and"
+            " ``RelativeAmplitudesByProtocol``) property of"
+            " ``/declared/mapped-electrical-cell-recording-properties``."
+        ),
+        json_schema_extra={
+            SchemaKey.PROPERTY_GROUP: MappedPropertiesGroup.ELECTRICAL_CELL_RECORDINGS,
+            SchemaKey.PROPERTY: ElectricalCellRecordingMappedProperties.AMPLITUDES_BY_PROTOCOL,
+            SchemaKey.UNITS: Units.MILLISECONDS,
+        },
+    )
 
     # SpikeRec exposes no configurable stimulus timing.
 

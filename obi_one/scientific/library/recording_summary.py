@@ -15,10 +15,13 @@ Amplitude and timing keys follow the names bluepyefe writes to
 ``extracted_features.json`` and reads from its files metadata: ``amp`` is always the
 amplitude extraction targets are matched on, ``long_amp`` the long step of the sAHP
 family and ``amp2`` the second step of HyperDePol/DeHyperPol; ``ton``, ``tmid``,
-``tmid2`` and ``toff`` are the stimulus times.
+``tmid2`` and ``toff`` are the stimulus times. SpikeRec is the exception: bluepyefe
+matches its targets on ``delta``, the gap (ms) between its current pulses, so its
+``amp`` is only the pulse height.
 """
 
 import logging
+import math
 from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -58,6 +61,8 @@ _NO_STEP_PROTOCOL_CLASSES = frozenset(
 # summary is reported as inconsistent: the extraction task's absolute tolerance.
 _AMPLITUDE_CHECK_TOLERANCE = 0.01
 _AMPLITUDE_DECIMALS = 3
+# SpikeRec pulse gaps are rounded to 0.01 ms.
+_DELTA_DECIMALS = 2
 
 
 def _exclude_none(value: object) -> bool:
@@ -87,7 +92,7 @@ class ProtocolSummary(BaseModel):
 
     ``rheobase`` is set for step protocols only (see :func:`gives_rheobase`): it is
     left out of the JSON for any other protocol, and ``null`` for a step protocol whose
-    sweeps never fire.
+    sweeps never fire. ``delta`` is set for SpikeRec only.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -96,7 +101,8 @@ class ProtocolSummary(BaseModel):
     """The amplitude extraction targets are matched on: the step level for
     ``Step``, the short middle step for the sAHP family, the first step for
     HyperDePol/DeHyperPol, the peak for ramp/posCheops/sineSpec, the trough for
-    negCheops and the largest deviation for pinkNoise/capCheck."""
+    negCheops and the largest deviation for pinkNoise/capCheck. For SpikeRec, the
+    pulse height, which targets are not matched on (see ``delta``)."""
 
     amp2: list[float] | None = Field(default=None, exclude_if=_exclude_none)
     """HyperDePol/DeHyperPol only: the second step."""
@@ -108,6 +114,11 @@ class ProtocolSummary(BaseModel):
     tmid: list[float] | None = _times_field("Start of the second step (two-step eCodes).")
     tmid2: list[float] | None = _times_field("End of the short middle step (sAHP family).")
     toff: list[float] | None = _times_field("Stimulus end (not stored for ramps).")
+
+    delta: list[float] | None = Field(default=None, min_length=1, exclude_if=_exclude_none)
+    """SpikeRec only: the gap (ms) between the current pulses of each sweep with several
+    pulses, as bluepyefe computes it (the mean gap of the sweep, rounded to 0.01 ms).
+    bluepyefe matches SpikeRec targets on it, in absolute and relative mode alike."""
 
     rheobase: float | None = None
     """Step protocols only: the cell's rheobase (nA) from this protocol's sweeps alone,
@@ -124,6 +135,10 @@ class ProtocolSummary(BaseModel):
         if "rheobase" not in self.model_fields_set:
             data.pop("rheobase", None)
         return data
+
+    def targets(self) -> list[float]:
+        """The values extraction matches targets on: ``delta`` (ms) if set, else ``amp`` (nA)."""
+        return self.delta if self.delta is not None else self.amp
 
     def timing(self) -> dict[str, list[float]]:
         """The stored timing keys with their values."""
@@ -206,7 +221,8 @@ def relative_amplitudes_by_class(
     :meth:`RecordingSummary.rheobase_for`), so a value is offered when at least one
     recording has a sweep there. Recordings without a summary or a usable rheobase
     are skipped. Values are rounded to ``round_decimals`` decimal places (default 1
-    → 0.1%).
+    → 0.1%). SpikeRec's pulse gaps (ms, ``delta``) are offered unchanged: bluepyefe
+    matches them in relative mode too.
     """
     combined: dict[str, set[float]] = {}
     for summary in summaries.values():
@@ -217,9 +233,15 @@ def relative_amplitudes_by_class(
             class_name = _class_name(raw_name)
             if class_name is None:
                 continue
-            combined.setdefault(class_name, set()).update(
-                round(100.0 * amplitude / rheobase, round_decimals) for amplitude in protocol.amp
+            values = (
+                protocol.delta
+                if protocol.delta is not None
+                else (
+                    round(100.0 * amplitude / rheobase, round_decimals)
+                    for amplitude in protocol.amp
+                )
             )
+            combined.setdefault(class_name, set()).update(values)
     return {name: sorted(values) for name, values in combined.items()}
 
 
@@ -352,6 +374,27 @@ def _check_amplitudes(
         )
 
 
+def _spikerec_summary(recordings: list) -> ProtocolSummary | None:
+    """SpikeRec's pulse heights and gaps, from its bluepyefe ``recordings``.
+
+    bluepyefe gives a sweep with a single pulse no gap (NaN), so no target can match
+    it; ``None`` when no sweep has several pulses.
+    """
+    deltas = sorted(
+        {
+            round(float(rec.delta), _DELTA_DECIMALS)
+            for rec in recordings
+            if rec.delta is not None and math.isfinite(rec.delta)
+        }
+    )
+    if not deltas:
+        return None
+    heights = sorted(
+        {round(float(rec.amp - rec.hypamp), _AMPLITUDE_DECIMALS) for rec in recordings}
+    )
+    return ProtocolSummary(amp=heights, delta=deltas)
+
+
 def _absolute_rheobase(recordings: list, protocol_name: str) -> float | None:
     """The ``absolute`` rheobase of bluepyefe ``recordings``, before bluepyefe drops a 0 nA one."""
     from bluepyefe.cell import Cell  # ruff: ignore[import-outside-top-level]
@@ -381,6 +424,8 @@ def compute_recording_summary(
        (``absolute`` strategy, ``efel_settings``, default
        :data:`RHEOBASE_EFEL_SETTINGS`). A step protocol whose sweeps differ in timing
        is read without timing, as extraction then reads it.
+    4. Each SpikeRec protocol is read with bluepyefe for its pulse gaps
+       (:func:`_spikerec_summary`).
     """
     protocol_names = read_protocols_from_nwb(nwb_path)
     protocols = {
@@ -399,4 +444,10 @@ def compute_recording_summary(
             _check_amplitudes(nwb_path, name, protocol.amp, recordings)
         if name in steps:
             protocol.rheobase = _absolute_rheobase(recordings, name) if recordings else None
+    for name in sorted(protocol_names):
+        if ecode_class_for(name) != "SpikeRec":
+            continue
+        recordings = _read_with_bluepyefe(nwb_path, name, {}, settings)
+        if recordings and (spikerec := _spikerec_summary(recordings)) is not None:
+            protocols[name] = spikerec
     return RecordingSummary(protocols=protocols, rheobase_efel_settings=dict(settings))

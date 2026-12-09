@@ -35,6 +35,7 @@ from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocol
 from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocols_and_features.protocols import (  # ruff: ignore[line-too-long]
     Protocol,
     protocol_class_by_type,
+    protocol_class_for,
     protocol_class_name_for,
 )
 from obi_one.utils.filesystem import chdir, create_dir
@@ -56,6 +57,10 @@ TARGETS_CONFIG_RELPATH = "config/extract_config/targets.json"
 # smallest step spacing in typical protocols (~20-50 pA), so 10 pA.
 DEFAULT_TARGET_WEIGHT = 1.0
 AMPLITUDE_TOLERANCE = 0.01
+# Tolerance (ms) on SpikeRec's pulse gaps, in absolute and relative mode: the summary
+# stores them as bluepyefe computes them, and BBP SpikeRec protocols space them 10 ms
+# apart.
+PULSE_GAP_TOLERANCE = 1.0
 
 # Features BluePyEModel's threshold-based optimisation reads from the RMP and
 # input-resistance sweeps (see ``TargetsConfiguration.check_presence_RMP_Rin_efeatures``).
@@ -289,7 +294,9 @@ def _build_targets(
     ``extraction_amplitudes`` and every feature in ``selection.features_for(protocol)``
     yields one target. Amplitudes are in nA, matched within ``AMPLITUDE_TOLERANCE``, or
     in relative mode in % of rheobase, matched within the settings'
-    ``relative_amplitude_tolerance`` percentage points; relative mode also adds the
+    ``relative_amplitude_tolerance`` percentage points; a protocol that is not
+    ``amplitude_targeted`` (SpikeRec) is matched on pulse gaps (ms) within
+    ``PULSE_GAP_TOLERANCE`` in both modes. Relative mode also adds the
     RMP and input-resistance targets threshold-based optimisation needs
     (:data:`RMP_FEATURES` at ``rmp_amplitude``, :data:`RIN_FEATURES` at
     ``rin_amplitude``). A feature already targeted at the same protocol and amplitude
@@ -326,7 +333,7 @@ def _build_targets(
                     "efeature": feature.efel_name,
                     "protocol": protocol.protocol_name,
                     "amplitude": amplitude,
-                    "tolerance": tolerance,
+                    "tolerance": tolerance if protocol.amplitude_targeted else PULSE_GAP_TOLERANCE,
                     "weight": DEFAULT_TARGET_WEIGHT,
                     "efel_settings": {
                         **global_efel_settings,
@@ -413,6 +420,14 @@ class _CellCapture:
         return results
 
 
+def _target_unit(protocol_name: str, *, relative: bool) -> str:
+    """Unit of a target of the bluepyefe protocol ``protocol_name``."""
+    cls = protocol_class_for(protocol_name)
+    if cls is not None and not cls.amplitude_targeted:
+        return "ms pulse gap"
+    return "% of rheobase" if relative else "nA"
+
+
 def _check_extraction(
     cells: list,
     recordings: list[RecordingInput],
@@ -448,10 +463,14 @@ def _check_extraction(
                 used = True
         if not used:
             unused[recording.path.name] = "no sweep at the selected amplitudes"
-    unit = "% of rheobase" if relative else "nA"
     for protocol, amplitude, _ in amplitudes:
         if not any(m[:2] == (protocol, amplitude) for m in matched):
-            L.warning("No sweep matched the %s target at %s %s.", protocol, amplitude, unit)
+            L.warning(
+                "No sweep matched the %s target at %s %s.",
+                protocol,
+                amplitude,
+                _target_unit(protocol, relative=relative),
+            )
     if unused:
         details = "; ".join(f"{name} ({reason})" for name, reason in unused.items())
         msg = (

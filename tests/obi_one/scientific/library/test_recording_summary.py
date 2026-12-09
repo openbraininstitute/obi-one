@@ -31,6 +31,7 @@ from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocol
 )
 
 from tests.obi_one.scientific.library.spiking_nwb import (
+    RATE_HZ,
     TOFF_MS,
     TON_MS,
     sweep_traces,
@@ -104,6 +105,19 @@ def _write_bbp_nwb(path, traces: list, *, ecode: str = "Step", neurodata_type=No
             )
 
 
+def _pulse_train(gaps_ms: list[float], *, n: int = 20000, height_pa: float = 1000.0):
+    """SpikeRec stimulus: 3 ms pulses from 10 ms on, ``gaps_ms`` apart."""
+    per_ms = RATE_HZ / 1000.0
+    current = np.zeros(n)
+    start = 10.0
+    for gap in [*gaps_ms, None]:
+        current[int(start * per_ms) : int((start + 3.0) * per_ms)] = height_pa
+        if gap is None:
+            break
+        start += 3.0 + gap
+    return current
+
+
 def _summary() -> RecordingSummary:
     return RecordingSummary(
         protocols={
@@ -150,6 +164,19 @@ class TestRecordingSummary:
             "rheobase": 0.2,
         }
         assert data["protocols"]["HyperDePol"] == {"amp": [-0.16], "amp2": [0.3]}
+
+    def test_spikerec_stores_its_pulse_gaps(self):
+        summary = RecordingSummary(
+            protocols={"SpikeRec": ProtocolSummary(amp=[0.88], delta=[9.9, 19.9])}
+        )
+        data = json.loads(summary.model_dump_json())
+        jsonschema.validate(data, _SCHEMA)
+        assert data["protocols"]["SpikeRec"] == {"amp": [0.88], "delta": [9.9, 19.9]}
+        assert summary.protocols["SpikeRec"].targets() == [9.9, 19.9]
+        assert "delta" not in data["protocols"].get("IDrest", {})
+
+    def test_targets_are_the_amplitudes_without_pulse_gaps(self):
+        assert ProtocolSummary(amp=[0.1, 0.3]).targets() == [0.1, 0.3]
 
     def test_rheobase_is_null_when_no_sweep_fires_and_absent_when_not_computed(self):
         data = json.loads(_summary().model_dump_json())
@@ -234,6 +261,20 @@ class TestRelativeAmplitudesByClass:
             "IDRestProtocol": [50.0, 150.0],
             "IDThreshProtocol": [100.0],
         }
+
+    def test_spikerec_pulse_gaps_are_offered_unchanged(self):
+        """bluepyefe matches SpikeRec on its pulse gaps (ms) in relative mode too."""
+        summaries = {
+            "a": _with_rheobases(
+                {"IDthresh": 0.2}, {"SpikeRec": ProtocolSummary(amp=[0.88], delta=[9.9])}
+            ),
+            "b": _with_rheobases(
+                {"IDthresh": 0.4}, {"SpikeRec": ProtocolSummary(amp=[0.9], delta=[19.9])}
+            ),
+        }
+        assert relative_amplitudes_by_class(summaries, ["IDThreshProtocol"])[
+            "SpikeRecProtocol"
+        ] == [9.9, 19.9]
 
     def test_rheobase_protocols_are_applied(self):
         summaries = {
@@ -396,6 +437,24 @@ class TestComputeRecordingSummary:
         path = write_spiking_nwb(tmp_path / "cell.nwb", {"IDthresh": [0.1, 0.25]}, rheobase_na=0.2)
         idthresh = compute_recording_summary(path).protocols["IDthresh"]
         assert idthresh.timing() == {"ton": [TON_MS], "toff": [TOFF_MS]}
+
+    def test_spikerec_pulse_gaps(self, tmp_path):
+        """bluepyefe reads each sweep's pulse gap; a single-pulse sweep has none."""
+        path = write_spiking_nwb(tmp_path / "cell.nwb", {"SpikeRec": [0.0] * 4}, rheobase_na=1.0)
+        with h5py.File(path, "a") as f:
+            for index, gaps in enumerate(([10.0], [20.0, 20.0], [], [10.0])):
+                f[f"stimulus/presentation/SpikeRec__{index}/data"][:] = _pulse_train(gaps)
+        summary = compute_recording_summary(path)
+        spikerec = summary.protocols["SpikeRec"]
+        assert spikerec.amp == [pytest.approx(1.0, abs=0.01)]
+        assert spikerec.delta == [pytest.approx(10.0, abs=0.5), pytest.approx(20.0, abs=0.5)]
+        jsonschema.validate(json.loads(summary.model_dump_json()), _SCHEMA)
+
+    def test_spikerec_without_several_pulses_is_not_stored(self, tmp_path):
+        path = write_spiking_nwb(tmp_path / "cell.nwb", {"SpikeRec": [0.0]}, rheobase_na=1.0)
+        with h5py.File(path, "a") as f:
+            f["stimulus/presentation/SpikeRec__0/data"][:] = _pulse_train([])
+        assert "SpikeRec" not in compute_recording_summary(path).protocols
 
     def test_firing_without_current_is_kept(self, tmp_path):
         """A sweep at 0 nA that fires (spontaneous activity) gives a 0 nA rheobase.

@@ -100,8 +100,7 @@ class EModelEFeatureExtractionScanConfig(InfoScanConfig):
         bluepyefe computes each recording's rheobase from the ``rheobase_protocols``
         sweeps; BluePyEModel's threshold-based optimisation needs the RMP and input
         resistance targets, measured on two different sets of sweeps of selected
-        protocols. Only amplitude-matched eCodes take relative amplitudes. These
-        settings are ignored in absolute mode.
+        protocols. These settings are ignored in absolute mode.
         """
         settings = self.settings
         if settings.amplitude_mode != "relative":
@@ -122,18 +121,6 @@ class EModelEFeatureExtractionScanConfig(InfoScanConfig):
                 f"`rmp_amplitude` and `rin_amplitude` are both {settings.rmp_amplitude}% of"
                 f" {settings.rmp_protocol}; the input resistance needs a hyperpolarising"
                 " amplitude distinct from the RMP one."
-            )
-            raise ValueError(msg)
-        not_targeted = [
-            p.protocol_name
-            for p in selection.protocols
-            if p.extraction_amplitudes and not p.amplitude_targeted
-        ]
-        if not_targeted:
-            msg = (
-                "Relative amplitudes cannot be used on protocols that are not"
-                " amplitude-targeted (their eCode does not match on an amplitude):"
-                f" {', '.join(not_targeted)}."
             )
             raise ValueError(msg)
         return self
