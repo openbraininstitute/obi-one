@@ -11,14 +11,6 @@ if TYPE_CHECKING:
     from scipy.stats._distn_infrastructure import rv_frozen
 
 
-def load_optimized_morphology_path_distance_calculator(
-    morphology: morphio.Morphology,
-) -> "OptimizedMorphologyPathDistanceCalculator":
-    """Return a conntility path-distance calculator for the given morphology."""
-    subcellular = import_optional("conntility.subcellular", extra="connectivity")
-    return subcellular.OptimizedMorphologyPathDistanceCalculator(morphology)
-
-
 _SEC_ID = "section_id"
 _SEG_ID = "segment_id"
 _SEG_OFF = "segment_offset"
@@ -30,6 +22,14 @@ _CEN_IDX = "reference_loc_index"
 _SEG_MIN = "min_seg_offset"
 _SEG_MAX = "max_seg_offset"
 _PRE_IDX = "source_index"
+
+
+def load_optimized_morphology_path_distance_calculator(
+    morphology: morphio.Morphology,
+) -> "OptimizedMorphologyPathDistanceCalculator":
+    """Return a conntility path-distance calculator for the given morphology."""
+    subcellular = import_optional("conntility.subcellular", extra="connectivity")
+    return subcellular.OptimizedMorphologyPathDistanceCalculator(morphology)
 
 
 def path_distance_all_segments_from(

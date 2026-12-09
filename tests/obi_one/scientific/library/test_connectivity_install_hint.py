@@ -19,7 +19,7 @@ CONNECTIVITY_MODULES = (
     "conntility.connectivity",
     "conntility.subcellular",
 )
-HINT = r"requires 'conntility'.*pip install 'obi-one\[connectivity\]'"
+HINT = r"requires 'conntility'.*Install the 'obi-one\[connectivity\]' extra"
 
 
 @pytest.fixture

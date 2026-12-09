@@ -40,6 +40,6 @@ def import_optional(module: str, *, extra: str) -> ModuleType:
         package = module.split(".", maxsplit=1)[0]
         msg = (
             f"This feature requires '{package}', which is not installed. "
-            f"Install with: pip install 'obi-one[{extra}]'"
+            f"Install the 'obi-one[{extra}]' extra."
         )
         raise ImportError(msg) from err

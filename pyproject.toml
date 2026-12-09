@@ -68,7 +68,7 @@ emodel = ["bluepyemodel>=1.0.50", "bluecellulab>=2.6.113"]
 
 # CONNECTIVITY - optional, for tasks/workers that need the full stack: path-distance helpers
 # (conntility), connectivity-metrics (connectome-manipulator), plots/topology (connectome-analysis /
-# networkx). The service extra does not pull this; it lists only the packages the API process uses.
+# networkx).
 connectivity = [
     "connectome-utilities>=0.4.18",
     "connectome-manipulator>=1.0.4",
