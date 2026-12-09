@@ -473,14 +473,32 @@ class TestCompileInFile:
         assert excluded == ["neuron", "obi-one"]
         body = [line for line in content.splitlines() if not line.startswith("#")]
         assert body == ["obi-one", "neuron==9.0.2.dev64", "numpy==2.0"]
-        assert "# Pinned by reqs.override, not resolved:" in content
+        assert (
+            "# Pinned by reqs.override, not resolved (non-dev pins constrain the resolution):"
+            in content
+        )
 
-    def test_release_override_pins_are_constraints(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize(
+        ("override", "expected"),
+        [
+            ("libsonata==0.3.1\n", "libsonata==0.3.1\n"),
+            ("libsonata==0.3.0  # from image\n", "libsonata==0.3.0\n"),
+            ("libsonata == 0.3.0\n", "libsonata == 0.3.0\n"),
+            ("libsonata==0.3.0.post1\n", "libsonata==0.3.0.post1\n"),
+            (
+                "libsonata[x]==0.3.0; sys_platform=='linux'\n",
+                "libsonata[x]==0.3.0; sys_platform=='linux'\n",
+            ),
+            ("neuron==9.1.0.dev0+gabc\n", ""),
+            ("neuron==9.0.2.dev64\n", ""),
+            ("neuron==9.0.2+local\n", ""),
+            ("neuron==9.0.2.dev64  # dev build\n", ""),
+        ],
+    )
+    def test_override_pins_are_constraints(self, tmp_path, monkeypatch, override, expected):
         in_file = tmp_path / "reqs.in"
         in_file.write_text("obi-one\n", encoding="utf-8")
-        in_file.with_suffix(".override").write_text(
-            "neuron==9.1.0.dev0+gabc\nlibsonata==0.3.1\n", encoding="utf-8"
-        )
+        in_file.with_suffix(".override").write_text(override, encoding="utf-8")
         constraints = []
 
         def fake_run(cmd, **_):
@@ -489,7 +507,29 @@ class TestCompileInFile:
 
         monkeypatch.setattr(launch_deps_compile.subprocess, "run", fake_run)
         launch_deps_compile.compile_in_file(in_file)
-        assert constraints == ["libsonata==0.3.1\n"]
+        assert constraints == [expected]
+
+    def test_temp_files_removed_when_setup_fails(self, tmp_path, monkeypatch):
+        in_file = tmp_path / "reqs.in"
+        in_file.write_text("obi-one\n", encoding="utf-8")
+        created = []
+        real_mkstemp = launch_deps_compile.tempfile.mkstemp
+
+        def tracking_mkstemp(*args, **kwargs):
+            fd, name = real_mkstemp(*args, **kwargs)
+            created.append(Path(name))
+            return fd, name
+
+        def failing_write(_content):
+            msg = "disk full"
+            raise OSError(msg)
+
+        monkeypatch.setattr(launch_deps_compile.tempfile, "mkstemp", tracking_mkstemp)
+        monkeypatch.setattr(launch_deps_compile, "write_temp", failing_write)
+        with pytest.raises(OSError, match="disk full"):
+            launch_deps_compile.compile_in_file(in_file)
+        assert created
+        assert not any(p.exists() for p in created)
 
     def test_override_seed_excludes_overridden_pin(self, tmp_path, monkeypatch):
 
