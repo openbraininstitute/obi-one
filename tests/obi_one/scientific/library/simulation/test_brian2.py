@@ -23,6 +23,7 @@ import pytest
 from brian2.utils.logger import catch_logs
 
 import obi_one.scientific.library.simulation.brian2.simulate_brian2 as test_module
+import obi_one.scientific.library.simulation.progress as simulation_progress
 
 DATA = Path(__file__).parent / "data"
 
@@ -971,8 +972,10 @@ PROGRESS_LINE = re.compile(r"\[t=\s*([\d.]+)\] Completed\s*(\d+)% ETA: \d+:\d\d:
 
 def test_simulation_progress(monkeypatch, capsys):
     wall_clock = iter([0.0, 0.0, 30.0, 31.0, 32.0, 33.5, 34.0])
-    monkeypatch.setattr(test_module, "time", SimpleNamespace(monotonic=lambda: next(wall_clock)))
-    progress = test_module.SimulationProgress(tstop=100.0, period=2.0)
+    monkeypatch.setattr(
+        simulation_progress, "time", SimpleNamespace(monotonic=lambda: next(wall_clock))
+    )
+    progress = test_module.Brian2SimulationProgress(tstop=100.0, period=2.0)
     ms, s = brian2.units.ms, brian2.units.second
 
     progress(0 * s, 0.0, 0 * ms, 0 * ms)  # nothing simulated yet...

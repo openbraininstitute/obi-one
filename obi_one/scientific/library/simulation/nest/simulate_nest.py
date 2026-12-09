@@ -11,6 +11,9 @@ Requires the ``nest`` extra; import this module lazily.
 import hashlib
 import json
 import logging
+import math
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -34,9 +37,16 @@ from obi_one.scientific.library.simulation.nest.constants import (
 )
 from obi_one.scientific.library.simulation.nest.nest_import import nest
 from obi_one.scientific.library.simulation.neuron.schemas import SimulationResults
+from obi_one.scientific.library.simulation.progress import (
+    PROGRESS_REPORT_PERIOD_SECONDS,
+    SimulationProgress,
+)
 from obi_one.utils.io import load_json
 
 L = logging.getLogger(__name__)
+
+# NEST runs in about this many chunks, and prints its progress between them.
+PROGRESS_CHUNKS = 100
 
 EDGE_WEIGHT = "syn_weight"
 EDGE_DELAY = "delay"
@@ -45,6 +55,17 @@ CONNECTION_ID = ("source", "target", "target_thread", "synapse_id", "port")
 
 MODULE = libsonata.SimulationConfig.InputBase.Module
 CLAMP_MODULES = (MODULE.linear, MODULE.pulse, MODULE.sinusoidal)
+
+
+@contextmanager
+def nest_warnings_only() -> Generator[None]:
+    """Hide NEST's messages below WARNING, such as the two that every ``nest.Run`` logs."""
+    verbosity = nest.verbosity
+    nest.verbosity = max(verbosity, nest.VerbosityLevel.WARNING)
+    try:
+        yield
+    finally:
+        nest.verbosity = verbosity
 
 
 def _runs(values: list[str]) -> list[tuple[str, int, int]]:
@@ -733,22 +754,49 @@ class NestSonataNetwork:
         return recorders
 
     def Simulate(self) -> None:
+        """Simulate ``run.tstop`` ms and print the progress to stdout, as neurodamus does.
+
+        NEST runs in about ``PROGRESS_CHUNKS`` chunks of whole minimum delays, and is also split
+        where a connection override takes effect. A chunk thus ends where one of NEST's update
+        slices does, so the nodes draw their random numbers in the same order as in one run, and
+        the results are the same. NEST's own messages below WARNING are hidden meanwhile.
+        """
         if not self._is_network_built:
             msg = "The network must be built before simulating; call BuildNetwork() first."
             raise RuntimeError(msg)
-        if not self._overrides:
-            nest.Simulate(self.tstop)
-            return
         last = round(self.tstop / self.dt)
         self._prepare_overrides()
+        chunk = self._chunk_steps(last)
+        progress = SimulationProgress(last * self.dt, period=PROGRESS_REPORT_PERIOD_SECONDS)
         now = 0
-        for step, group in connection_overrides.schedule(self._overrides, last):
-            if step > now:
-                nest.Simulate(round((step - now) * self.dt, 6))
-                now = step
-            for override in group:
-                self._apply_override(override)
-        nest.Simulate(round((last - now) * self.dt, 6))
+        with nest_warnings_only():
+            for step, group in connection_overrides.schedule(self._overrides, last):
+                if step > now:
+                    self._run_steps(now, step, chunk, progress)
+                    now = step
+                for override in group:
+                    self._apply_override(override)
+            self._run_steps(now, last, chunk, progress)
+
+    def _chunk_steps(self, last: int) -> int:
+        """The steps of a chunk: whole minimum delays, about *last* / ``PROGRESS_CHUNKS``.
+
+        Read once the delays of the overrides are set, since they can lower the minimum delay.
+        """
+        min_delay = round(nest.min_delay / self.dt)
+        return min_delay * max(1, math.ceil(last / (PROGRESS_CHUNKS * min_delay)))
+
+    def _run_steps(self, start: int, stop: int, chunk: int, progress: SimulationProgress) -> None:
+        """Simulate from step *start* to *stop*, in runs that end on multiples of *chunk*."""
+        with nest.RunManager():
+            if start == 0:
+                # The first preparation builds NEST's connection tables: leave it out of the ETA.
+                progress.update(0.0)
+            while start < stop:
+                end = min((start // chunk + 1) * chunk, stop)
+                nest.Run(round((end - start) * self.dt, 6))
+                start = end
+                progress.update(end * self.dt)
 
     def _override_synapses(self, override: connection_overrides.Override) -> Any:
         """The NEST connections that *override* acts on, including those of the replays."""

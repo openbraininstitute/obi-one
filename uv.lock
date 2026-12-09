@@ -2621,7 +2621,7 @@ requires-dist = [
     { name = "libsonata", specifier = ">=0.3.1" },
     { name = "morph-spines", specifier = ">=1.1.0" },
     { name = "morph-tool" },
-    { name = "nest-simulator", marker = "extra == 'nest'", specifier = ">=3.8" },
+    { name = "nest-simulator", marker = "extra == 'nest'", specifier = ">=3.10" },
     { name = "nestml", marker = "extra == 'nest'", specifier = ">=8.0.0" },
     { name = "networkx", marker = "extra == 'connectivity'", specifier = ">=3.4.2" },
     { name = "neurodamus", marker = "extra == 'bluerecording'", specifier = ">=4.4.1" },

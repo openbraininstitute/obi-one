@@ -8,12 +8,11 @@ import os
 import re
 import sys
 import tempfile
-import time
 import uuid
 from abc import ABC, abstractmethod
 from collections import deque
 from collections.abc import Callable, Generator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from functools import partial, singledispatch
 from pathlib import Path
 from typing import Protocol
@@ -39,6 +38,10 @@ from obi_auth.typedef import AuthMode, DeploymentEnvironment
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from obi_one.db_sdk.registration.simulation_result import register_simulation_results
+from obi_one.scientific.library.simulation.progress import (
+    PROGRESS_REPORT_PERIOD_SECONDS,
+    SimulationProgress,
+)
 
 REQUIRED_PATH = click.Path(exists=True, readable=True, dir_okay=False, resolve_path=True)
 L = logging.getLogger(__name__)
@@ -47,9 +50,6 @@ KNOWN_UNITS = {u for u in dir(brian2.units) if not u.startswith("_")}
 # SONATA expresses times (`dt`, `delay`, `duration`) in milliseconds but frequencies in hertz,
 # so anything combining the two has to convert first.
 MILLISECONDS_PER_SECOND = 1000.0
-
-# Wall-clock seconds between two lines of `SimulationProgress`.
-PROGRESS_REPORT_PERIOD_SECONDS = 2.0
 
 # Population types of a Brian2 circuit (`sonata_brian2` page of the SONATA extension).
 BRIAN2_POINT = "brian2_point"
@@ -1172,26 +1172,13 @@ def _write_reports(simulation: bluepysnap.Simulation, net: Brian2Network) -> Non
                 )
 
 
-class SimulationProgress:
-    """Print the simulation's progress the way neurodamus does.
+class Brian2SimulationProgress(SimulationProgress):
+    """`SimulationProgress` as brian2's `report` callable.
 
-    A line such as `[t=450.00] Completed 45% ETA: 0:00:12` goes to stdout at most every
-    `period` seconds of wall time, and always once the end is reached. The run is split into
-    one `network.run` per interval between events, and brian2 reports each of those as a
-    fraction of its own interval, so this is handed to every one of them as their `report`
-    and turns that fraction back into the time through the whole simulation.
-
-    Each update is a line of its own, where neurodamus redraws one with a carriage return:
-    the job log is read a line at a time, so a redrawn line would only show up once the next
-    update had started it.
+    The run is split into one `network.run` per interval between events, and brian2 reports
+    each of those as a fraction of its own interval, so this is handed to every one of them as
+    their `report` and turns that fraction back into the time through the whole simulation.
     """
-
-    def __init__(self, tstop: float, period: float) -> None:
-        """Ibid."""
-        self.tstop = tstop
-        self.period = period
-        self._wall_start = time.monotonic()
-        self._last_report = -math.inf
 
     def __call__(
         self,
@@ -1201,25 +1188,7 @@ class SimulationProgress:
         duration: brian2.Quantity,
     ) -> None:
         """Brian2's `report` callable, called at the start, end and every report period."""
-        now = time.monotonic()
-        t = float((start + completed * duration) / brian2.units.ms)
-        if t <= 0:
-            # Building and compiling what runs from t=0 can take longer than simulating it, and
-            # would otherwise inflate the first estimates of the time remaining.
-            self._wall_start = now
-            return
-
-        finished = math.isclose(t, self.tstop) or t > self.tstop
-        if not finished and now - self._last_report < self.period:
-            return
-
-        self._last_report = now
-        remaining = 0.0 if finished else (now - self._wall_start) * (self.tstop / t - 1)
-        print(  # ruff: ignore[print]
-            f"[t={t:5.2f}] Completed {t * 100 / self.tstop:2.0f}% "
-            f"ETA: {timedelta(seconds=int(remaining))}",
-            flush=True,
-        )
+        self.update(float((start + completed * duration) / brian2.units.ms))
 
 
 def run_sonata_brian2_trial(
@@ -1249,7 +1218,7 @@ def run_sonata_brian2_trial(
     # A stable sort: events due at the same time keep their config order, as in neurodamus.
     queue = deque(sorted(net.events, key=lambda event: event.at))
 
-    progress = SimulationProgress(simulation.run.tstop, period=PROGRESS_REPORT_PERIOD_SECONDS)
+    progress = Brian2SimulationProgress(simulation.run.tstop, period=PROGRESS_REPORT_PERIOD_SECONDS)
     current_t = 0.0
     while current_t < simulation.run.tstop:
         next_t = min(queue[0].at, simulation.run.tstop) if queue else simulation.run.tstop
