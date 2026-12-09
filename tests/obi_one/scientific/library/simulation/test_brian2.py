@@ -38,6 +38,14 @@ DATA = Path(__file__).parent / "data"
         ([1, 1], [10.0, 10.5], [False, True]),
         ([2, 1, 1, 2], [5.0, 10.0, 11.0, 5.1], [False, False, True, True]),
         ([1, 1, 1], [10.0, 12.0, 14.0], [False, False, False]),
+        # 12 is `window` after 10, the last spike kept
+        ([1, 1, 1], [10.0, 11.0, 12.0], [False, True, False]),
+        # and so for each cell
+        (
+            [1, 2, 1, 2, 1, 2],
+            [10.0, 10.0, 11.0, 13.0, 12.0, 14.0],
+            [False, False, True, False, False, True],
+        ),
     ],
 )
 def test_get_close_spikes(ids, times, expected):
@@ -52,6 +60,15 @@ def test_get_close_spikes_keeps_a_train_one_window_apart(offset):
     times = np.arange(1, 12) / 10 + offset
     ids = np.zeros(len(times), dtype=np.uint64)
     assert not test_module._get_close_spikes(ids, times, 0.1).any()
+
+
+@pytest.mark.parametrize("offset", [0.0, 1.9])
+def test_get_close_spikes_thins_a_faster_train_to_one_spike_per_window(offset):
+    """Of a train twice as fast as `window`, every other spike is kept, whatever the rounding."""
+    times = np.arange(20) / 20 + offset
+    ids = np.zeros(len(times), dtype=np.uint64)
+    kept = ~test_module._get_close_spikes(ids, times, 0.1)
+    npt.assert_array_equal(kept, np.arange(20) % 2 == 0)
 
 
 # `models/drosophila.json` is a normalised LIF: it resets at 0 V and fires at 1 V, so its

@@ -388,18 +388,32 @@ def _population_template(
 
 
 def _get_close_spikes(ids: np.ndarray, times: np.ndarray, window: float) -> np.ndarray:
-    """Return mask of spikes where the same cell has another spike less than `window` before.
+    """Return mask of spikes less than `window` after the last kept spike of the same cell.
 
-    Only the 2nd spike will be marked as `close`. Spikes `window` apart are not, whatever the
-    rounding of their times.
+    A cell's first spike is kept, and each later one is marked `close` when it comes less than
+    `window` after the last spike of the cell that was kept, so a faster train keeps about one
+    spike per `window`. Spikes `window` apart are kept, whatever the rounding of their times.
     """
+    # The shortest gap that counts as `window`, with the tolerance of `np.isclose`
+    shortest_gap = window - (1e-8 + 1e-5 * window)
+
     order = np.lexsort((times, ids))
     ids_sorted = ids[order]
     times_sorted = times[order]
 
-    gaps = np.diff(times_sorted)
+    # A spike at least `window` after the previous spike of its cell is kept, whichever earlier
+    # spikes are. Whether the others are depends on the last kept spike, so they go in order.
     mask = np.zeros(len(ids), dtype=bool)
-    mask[1:] = (ids_sorted[:-1] == ids_sorted[1:]) & (gaps < window) & ~np.isclose(gaps, window)
+    mask[1:] = (ids_sorted[:-1] == ids_sorted[1:]) & (np.diff(times_sorted) < shortest_gap)
+    # The last spike before each close one that is kept whatever came earlier; it is the cell's
+    # own, since the first spike of a cell is never close
+    last_unmasked = np.maximum.accumulate(np.where(mask, -1, np.arange(len(ids))))
+    last_kept = -1
+    for i in np.flatnonzero(mask):
+        previous = max(last_unmasked[i], last_kept)
+        if times_sorted[i] - times_sorted[previous] >= shortest_gap:
+            mask[i] = False
+            last_kept = i
 
     result_mask = np.empty(len(ids), dtype=bool)
     result_mask[order] = mask
@@ -473,7 +487,7 @@ def _replayed_spikes(
     """The node ids and times of the spikes of `population_name` that input `name` replays.
 
     Spike times are absolute: those outside `[delay, delay + duration)` are dropped, as are the
-    spikes of a node closer than `dt` to its previous one.
+    spikes of a node closer than `dt` to the last one kept.
     """
     spikes = input_.reader[population_name].get_dict()
     ids, times = spikes["node_ids"], spikes["timestamps"]
