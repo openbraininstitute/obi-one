@@ -37,12 +37,21 @@ DATA = Path(__file__).parent / "data"
         ([1, 1, 2], [10.0, 20.0, 50.0], [False, False, False]),
         ([1, 1], [10.0, 10.5], [False, True]),
         ([2, 1, 1, 2], [5.0, 10.0, 11.0, 5.1], [False, False, True, True]),
+        ([1, 1, 1], [10.0, 12.0, 14.0], [False, False, False]),
     ],
 )
 def test_get_close_spikes(ids, times, expected):
     np.testing.assert_array_equal(
         test_module._get_close_spikes(np.array(ids), np.array(times), 2.0), expected
     )
+
+
+@pytest.mark.parametrize("offset", [0.0, 1.9])
+def test_get_close_spikes_keeps_a_train_one_window_apart(offset):
+    """Spikes `window` apart are kept, whatever the rounding of their times."""
+    times = np.arange(1, 12) / 10 + offset
+    ids = np.zeros(len(times), dtype=np.uint64)
+    assert not test_module._get_close_spikes(ids, times, 0.1).any()
 
 
 # `models/drosophila.json` is a normalised LIF: it resets at 0 V and fires at 1 V, so its
@@ -123,13 +132,8 @@ def test_v_init_overrides_the_template_initial_voltage(tmp_path):
     npt.assert_allclose(neurons.v / brian2.units.mV, -80.0)
 
 
-# Of the replayed train 0.1, 0.2, ..., 1.1 ms, the spikes `_get_close_spikes` keeps at dt = 0.1
-# ms. A file with these spikes shifted by some time is replayed as the train would be if it were
-# shifted, whatever the rounding of the shifted times.
-KEPT_REPLAY_SPIKES = np.array([0.1, 0.4, 0.8, 1.1])
-
-
 def test_spike_replay(tmp_path):
+    # One spike per dt, all of which are replayed, whatever the rounding of their times
     timestamps = np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1])
     node_ids = np.array([0] * len(timestamps))
     path = test_module._write_spikes(
@@ -137,7 +141,7 @@ def test_spike_replay(tmp_path):
         {"drosophila": (timestamps, node_ids)},
     )
     config = {
-        # tstop just past the asserted 0.9 ms spike; longer only when delay=1.9 needs it.
+        # tstop past the asserted 0.4 ms spike and before the next; 1.9 ms later when delay=1.9.
         "run": {"tstop": 1.0, "dt": 0.1, "random_seed": 42},
         "conditions": {"v_init": NORMALISED_MODEL_V_INIT_MV},
         "target_simulator": "Brian2",
@@ -157,7 +161,8 @@ def test_spike_replay(tmp_path):
     spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     assert len(spikes[0]) == 0
-    npt.assert_allclose(spikes[1], np.array([0.9]) * brian2.units.msecond)
+    # one dt after the third spike takes 1 and 2 past threshold
+    npt.assert_allclose(spikes[1], np.array([0.4]) * brian2.units.msecond)
     assert spikes[1] == spikes[2]
 
     # limit duration, should have no spikes
@@ -168,10 +173,10 @@ def test_spike_replay(tmp_path):
         assert not spikes[i].any()
 
     # Spike times are absolute: a delay drops the spikes before it, rather than shifting them.
-    # Run past the time a shifted replay would make 1 and 2 fire (1.9 + 0.3 + 0.9 = 3.1 ms).
+    # Run past the time a shifted replay would make 1 and 2 fire (1.9 + 0.4 = 2.3 ms).
     config["inputs"]["replay"]["duration"] = 400
     config["inputs"]["replay"]["delay"] = 1.9
-    config["run"]["tstop"] = 3.2
+    config["run"]["tstop"] = 1.9 + 1.0
     spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     for i in range(3):
@@ -180,15 +185,15 @@ def test_spike_replay(tmp_path):
     # the same spikes 1.9 ms later in the file are replayed
     config["inputs"]["replay"]["spike_file"] = str(
         test_module._write_spikes(
-            tmp_path / "late_spikes.h5", {"drosophila": (KEPT_REPLAY_SPIKES + 1.9, node_ids[:4])}
+            tmp_path / "late_spikes.h5", {"drosophila": (timestamps + 1.9, node_ids)}
         )
     )
     spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     assert len(spikes[0]) == 0
-    # 1.9 since the spikes are 1.9 later, 0.3 since the voltage has decayed in the meantime,
-    # so it needs another 3 dts
-    npt.assert_allclose(spikes[1], np.array([1.9 + 0.3 + 0.9]) * brian2.units.msecond)
+    # 1.9 since the spikes are 1.9 later: the voltage has decayed in the meantime, but the third
+    # spike still takes 1 and 2 past threshold
+    npt.assert_allclose(spikes[1], np.array([1.9 + 0.4]) * brian2.units.msecond)
     assert spikes[1] == spikes[2]
 
     # set *target* node_set to only include 0, this means no spikes should be delivered
@@ -883,12 +888,12 @@ def test_connection_override_reaches_spike_replay(tmp_path):
     path = test_module._write_spikes(tmp_path / "spikes.h5", {"drosophila": (timestamps, node_ids)})
     # Spike times are absolute, so the late replay has the same spikes 1.9 ms later in its file
     late_path = test_module._write_spikes(
-        tmp_path / "late_spikes.h5", {"drosophila": (KEPT_REPLAY_SPIKES + 1.9, node_ids[:4])}
+        tmp_path / "late_spikes.h5", {"drosophila": (timestamps + 1.9, node_ids)}
     )
     reconnect = 1.5
     config = {
-        # Past delayed spike time (1.9 + 0.3 + 0.9 = 3.1 ms).
-        "run": {"tstop": 3.2, "dt": 0.1, "random_seed": 42},
+        # Past delayed spike time (1.9 + 0.4 = 2.3 ms), as in `test_spike_replay`.
+        "run": {"tstop": 1.9 + 1.0, "dt": 0.1, "random_seed": 42},
         "conditions": {"v_init": NORMALISED_MODEL_V_INIT_MV},
         "target_simulator": "Brian2",
         "network": str(DATA / "circuit_config.json"),
@@ -909,7 +914,7 @@ def test_connection_override_reaches_spike_replay(tmp_path):
     assert len(spikes[0]) == 0
     # The early replay never reaches 1 & 2, so the late one finds them exactly as
     # `test_spike_replay` does when its only replay is delayed by 1.9
-    npt.assert_allclose(spikes[1], np.array([1.9 + 0.3 + 0.9]) * brian2.units.msecond)
+    npt.assert_allclose(spikes[1], np.array([1.9 + 0.4]) * brian2.units.msecond)
     assert spikes[1] == spikes[2]
 
 

@@ -388,16 +388,18 @@ def _population_template(
 
 
 def _get_close_spikes(ids: np.ndarray, times: np.ndarray, window: float) -> np.ndarray:
-    """Return mask of spikes where the same cell has another spike within `window`.
+    """Return mask of spikes where the same cell has another spike less than `window` before.
 
-    Only the 2nd spike will be marked as `close`
+    Only the 2nd spike will be marked as `close`. Spikes `window` apart are not, whatever the
+    rounding of their times.
     """
     order = np.lexsort((times, ids))
     ids_sorted = ids[order]
     times_sorted = times[order]
 
+    gaps = np.diff(times_sorted)
     mask = np.zeros(len(ids), dtype=bool)
-    mask[1:] = (ids_sorted[:-1] == ids_sorted[1:]) & (np.diff(times_sorted) <= window)
+    mask[1:] = (ids_sorted[:-1] == ids_sorted[1:]) & (gaps < window) & ~np.isclose(gaps, window)
 
     result_mask = np.empty(len(ids), dtype=bool)
     result_mask[order] = mask
