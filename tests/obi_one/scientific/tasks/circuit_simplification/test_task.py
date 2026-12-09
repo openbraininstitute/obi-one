@@ -9,10 +9,12 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
-from entitysdk.types import DerivationType, TargetSimulator
+from entitysdk.models import ScientificArtifactPublicationLink
+from entitysdk.types import DerivationType, PublicationType, TargetSimulator
 
 from obi_one.core.info import Info
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
@@ -886,6 +888,44 @@ class TestTaskInternals:
         kwargs = register_circuit.call_args.kwargs
         assert kwargs["target_simulator"].name == target_simulator
         assert kwargs["skip_validation"] is skip_validation
+
+    def test_register_output_links_the_parent_publications(self, tmp_path: Path):
+        """The simplified circuit is linked to the parent's publications as component sources."""
+        task = self._make_task(tmp_path)
+        task.config.info = Info(campaign_name="test", campaign_description="test description")
+        task._circuit_entity = MagicMock(id="parent-id")
+
+        circuit_path = tmp_path / "circuit_config.json"
+        circuit_path.write_text(json.dumps({"target_simulator": "NEST"}))
+        publication = SimpleNamespace(id="publication-id", DOI="10.1234/parent")
+        db_client = MagicMock()
+        db_client.search_entity.return_value.all.return_value = [
+            SimpleNamespace(publication=publication, publication_type=PublicationType.entity_source)
+        ]
+
+        with (
+            patch(
+                "obi_one.scientific.tasks.circuit_simplification.task.circuit_registration.register_circuit",
+            ) as register_circuit,
+            patch(
+                "obi_one.scientific.tasks.circuit_simplification.task.simplification_package_versions",
+                return_value={"obi-one": "0.0.0", "sonata-simplify": "0.0.0"},
+            ),
+        ):
+            task._register_output(
+                db_client=db_client,
+                circuit_path=circuit_path,
+                algorithm_name="lif_nest",
+                export_suffix="_nest_iaf_psc_alpha",
+            )
+
+        assert register_circuit.call_args.kwargs["publications"] == {
+            "10.1234/parent": {"entity": publication, "type": PublicationType.component_source}
+        }
+        db_client.search_entity.assert_called_once_with(
+            entity_type=ScientificArtifactPublicationLink,
+            query={"scientific_artifact__id": "parent-id"},
+        )
 
 
 class TestExporterKwargs:

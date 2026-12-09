@@ -6,6 +6,7 @@ tags:
 # Circuit Simplification
 
 Circuit simplification produces a reduced, simulatable SONATA circuit from a biophysically detailed parent circuit using the [sonata-simplify](https://github.com/openbraininstitute/sonata-simplify) pipeline (optional extra: `pip install 'obi-one[simplification]'`, which pulls `sonata-simplify>=0.4.0`; bluecellulab comes in as a sonata-simplify dependency). The selected algorithm registers one derived `Circuit` entity, linked to the parent by a `circuit_simplification` derivation.
+The parent's publications are linked to it as `component_source` (used to generate the circuit); papers that only apply the parent (`application`) are left out.
 
 ## Key Components
 
