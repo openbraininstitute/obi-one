@@ -502,12 +502,28 @@ class TestCompileInFile:
         constraints = []
 
         def fake_run(cmd, **_):
-            constraints.append(Path(cmd[cmd.index("--constraint") + 1]).read_text(encoding="utf-8"))
+            if "--constraint" in cmd:
+                constraints.append(
+                    Path(cmd[cmd.index("--constraint") + 1]).read_text(encoding="utf-8")
+                )
             Path(cmd[cmd.index("--output-file") + 1]).write_text("numpy==2.0\n", encoding="utf-8")
 
         monkeypatch.setattr(launch_deps_compile.subprocess, "run", fake_run)
         launch_deps_compile.compile_in_file(in_file)
-        assert constraints == [expected]
+        assert constraints == ([expected] if expected else [])
+
+    def test_no_constraint_flag_without_override(self, tmp_path, monkeypatch):
+        in_file = tmp_path / "reqs.in"
+        in_file.write_text("obi-one\n", encoding="utf-8")
+        commands = []
+
+        def fake_run(cmd, **_):
+            commands.append(cmd)
+            Path(cmd[cmd.index("--output-file") + 1]).write_text("numpy==2.0\n", encoding="utf-8")
+
+        monkeypatch.setattr(launch_deps_compile.subprocess, "run", fake_run)
+        launch_deps_compile.compile_in_file(in_file)
+        assert "--constraint" not in commands[0]
 
     def test_temp_dir_removed_when_uv_fails(self, tmp_path, monkeypatch):
         in_file = tmp_path / "reqs.in"

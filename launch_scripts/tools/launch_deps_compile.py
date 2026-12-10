@@ -372,9 +372,9 @@ def uv_compile_command(
     *,
     tmp_in: Path,
     tmp_out: Path,
-    tmp_constraints: Path,
+    tmp_constraints: Path | None,
     override_names: frozenset[str],
-    emit_obi_one: bool,
+    exclude_obi_one: bool,
     upgrade: bool,
     extra_index: str | None,
 ) -> list[str]:
@@ -395,9 +395,10 @@ def uv_compile_command(
         "--no-annotate",
         "--upgrade-package",
         ALWAYS_LATEST_PACKAGE,
-        "--constraint",
-        str(tmp_constraints),
     ]
+    # uv warns about an empty constraints file, which would clutter a real failure.
+    if tmp_constraints is not None:
+        cmd += ["--constraint", str(tmp_constraints)]
     if upgrade:
         cmd.append("--upgrade")
     if extra_index is not None:
@@ -407,7 +408,7 @@ def uv_compile_command(
     # packages are likewise written from the .override, with the image's version.
     for name in sorted(override_names):
         cmd += ["--no-emit-package", name]
-    if emit_obi_one:
+    if exclude_obi_one:
         cmd += ["--no-emit-package", OBI_ONE_PACKAGE]
     return cmd
 
@@ -434,9 +435,11 @@ def compile_in_file(
     with tempfile.TemporaryDirectory() as tmp:
         tmp_in = Path(tmp) / "resolve.in"
         tmp_out = Path(tmp) / "resolved.txt"
-        tmp_constraints = Path(tmp) / "constraints.txt"
         tmp_in.write_text(resolve_input, encoding="utf-8")
-        tmp_constraints.write_text(release_pin_constraints(override_lines), encoding="utf-8")
+        constraints = release_pin_constraints(override_lines)
+        tmp_constraints = Path(tmp) / "constraints.txt" if constraints else None
+        if tmp_constraints is not None:
+            tmp_constraints.write_text(constraints, encoding="utf-8")
         # Seed the output with the current pins so uv preserves them, unless
         # upgrading everything.
         seed = "" if upgrade else _existing_pins(in_file.with_suffix(".txt"), override_names)
@@ -447,7 +450,7 @@ def compile_in_file(
             tmp_out=tmp_out,
             tmp_constraints=tmp_constraints,
             override_names=override_names,
-            emit_obi_one=bool(obi_one_lines),
+            exclude_obi_one=bool(obi_one_lines),
             upgrade=upgrade,
             extra_index=extra_index,
         )
