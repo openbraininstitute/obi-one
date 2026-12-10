@@ -153,3 +153,4 @@ make install-notebooks
 - [Small Circuit Simulations](scircuit.md) - Learn about small circuit simulation workflows
 - [Morphology Registration](morphology-registration.md) - Uploading morphologies, including ones that fail validation
 - [Neuronal Manipulation Properties](neuronal-manipulation-properties.md) - How the variables of the neuronal manipulation block are read from a circuit's hoc and mod files
+- [Gap Junction Corrections](gap-junction-corrections.md) - Which stimuli are refused on cells with gap junction corrections, and why

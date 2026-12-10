@@ -132,6 +132,7 @@ class RelativeOrnsteinUhlenbeckCurrentSomaticStimulus(ContinuousStimulus):
     """Ornstein-Uhlenbeck current injection as a percentage of each cell's threshold current."""
 
     title: ClassVar[str] = "Ornstein-Uhlenbeck current clamp (relative)"
+    uses_cell_calibration: ClassVar[bool] = True
 
     _module: str = "relative_ornstein_uhlenbeck"
     _input_type: str = "current_clamp"
@@ -185,6 +186,7 @@ class RelativeOrnsteinUhlenbeckConductanceSomaticStimulus(ContinuousStimulus):
     """Ornstein-Uhlenbeck conductance injection as a percentage of each cell's input conductance."""
 
     title: ClassVar[str] = "Ornstein-Uhlenbeck conductance clamp (relative)"
+    uses_cell_calibration: ClassVar[bool] = True
 
     json_schema_extra_additions: ClassVar[dict] = {
         SchemaKey.BLOCK_USABILITY_DICTIONARY: {

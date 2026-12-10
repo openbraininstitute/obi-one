@@ -53,6 +53,11 @@ _TIMESTAMPS_OFFSET_FIELD = Field(
 
 
 class BaseStimulus(Block, ABC):
+    uses_cell_calibration: ClassVar[bool] = False
+    """Whether the input depends on per-cell values calibrated without gap junctions (holding
+    current, threshold current or input conductance). Such inputs are refused on cells with gap
+    junction corrections, which were calibrated without them."""
+
     _default_node_set: str = PrivateAttr(default="All")
     _default_timestamps: TimestampsReference = PrivateAttr(default=SingleTimestamp(start_time=0.0))  # ty:ignore[invalid-assignment]
     _simulation_timestep: PositiveFloat = PrivateAttr(default=SIMULATION_TIMESTEP_MILLISECONDS)
@@ -242,6 +247,7 @@ class RelativeConstantCurrentClampSomaticStimulus(ContinuousStimulus):
     """A constant current injection at a percentage of each cell's threshold current."""
 
     title: ClassVar[str] = "Constant current clamp (relative)"
+    uses_cell_calibration: ClassVar[bool] = True
 
     _module: str = "relative_linear"
     _input_type: str = "current_clamp"
@@ -319,6 +325,7 @@ class RelativeLinearCurrentClampSomaticStimulus(ContinuousStimulus):
     """
 
     title: ClassVar[str] = "Linear current clamp (relative)"
+    uses_cell_calibration: ClassVar[bool] = True
 
     _module: str = "relative_linear"
     _input_type: str = "current_clamp"
@@ -406,6 +413,7 @@ class RelativeNormallyDistributedCurrentClampSomaticStimulus(ContinuousStimulus)
     """
 
     title: ClassVar[str] = "Normally distributed current clamp (relative)"
+    uses_cell_calibration: ClassVar[bool] = True
 
     _module: str = "noise"
     _input_type: str = "current_clamp"
@@ -606,6 +614,7 @@ class SubthresholdCurrentClampSomaticStimulus(ContinuousStimulus):
     """A subthreshold current injection at a percentage below each cell's threshold current."""
 
     title: ClassVar[str] = "Subthreshold current clamp (relative)"
+    uses_cell_calibration: ClassVar[bool] = True
 
     _module: str = "subthreshold"
     _input_type: str = "current_clamp"
@@ -643,6 +652,7 @@ class HyperpolarizingCurrentClampSomaticStimulus(ContinuousStimulus):
     """
 
     title: ClassVar[str] = "Hyperpolarizing current clamp"
+    uses_cell_calibration: ClassVar[bool] = True
 
     _module: str = "hyperpolarizing"
     _input_type: str = "current_clamp"

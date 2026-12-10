@@ -1,10 +1,16 @@
 import logging
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, override
 
 from pydantic import Field
 
+from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.schema import SchemaKey, UIElement
+from obi_one.scientific.blocks.stimuli.stimulus import ContinuousStimulusWithoutTimestamps
+from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.entity_property_types import MappedPropertiesGroup
+from obi_one.scientific.library.gap_junction_corrections import (
+    cells_with_gap_junction_corrections,
+)
 from obi_one.scientific.tasks.generate_simulations.config.base import (
     DEFAULT_DISTRIBUTION_NAME,
     DEFAULT_MORPHOLOGY_LOCATIONS_NAME,
@@ -250,6 +256,51 @@ class CircuitSimulationScanConfig(NeuronSimulationScanConfig):
         }
 
         return sonata_config
+
+    @override
+    def validate_sonata_config(self, sonata_config: dict, circuit: Circuit | None) -> None:
+        """Refuse stimuli that rely on cell calibrations on cells with gap junction corrections.
+
+        Such stimuli scale with each cell's holding current, threshold current or input
+        conductance, all calibrated without gap junctions, and the gap junction corrections were
+        calibrated without such inputs. A stimulus targeting morphology locations reaches every
+        cell of the default population.
+        """
+        super().validate_sonata_config(sonata_config, circuit)
+        if circuit is None:
+            return
+        corrected = cells_with_gap_junction_corrections(circuit)
+        if not corrected:
+            return
+
+        refused = {}
+        for name, stimulus in self.stimuli.items():
+            if not (
+                isinstance(stimulus, ContinuousStimulusWithoutTimestamps)
+                and stimulus.uses_cell_calibration
+            ):
+                continue
+            neuron_set = stimulus.neuron_set
+            if neuron_set is None:
+                msg = f"Stimulus '{name}' has no target, but generation sets one before this check."
+                raise OBIONEError(msg)
+            if isinstance(neuron_set, MorphologyLocationsReference):
+                population = circuit.default_population_name
+                targets = {population: range(circuit.sonata_circuit.nodes[population].size)}
+            else:
+                targets = neuron_set.block.get_neuron_ids(circuit)
+            count = sum(len(corrected.get(pop, set()) & set(ids)) for pop, ids in targets.items())
+            if count:
+                refused[name] = count
+        if refused:
+            msg = (
+                f"Stimuli {refused} (name: number of cells) target cells with gap junction "
+                "corrections (gj_g_pas, gj_holding_current). These stimuli depend on each cell's "
+                "holding current, threshold current or input conductance, calibrated without gap "
+                "junctions, and the corrections were calibrated without them. Using them on these "
+                "cells requires recalibrating the gap junction corrections."
+            )
+            raise ConfigValidationError(msg)
 
 
 class CircuitSimulationSingleConfig(CircuitSimulationScanConfig, SimulationSingleConfigMixin):
