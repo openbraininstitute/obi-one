@@ -17,9 +17,10 @@ currently found in the committed ``*.txt`` files: the release workflow
 each release, and compiling keeps that pin.
 
 A sibling ``*.override`` file pins packages provided by the task's runtime image,
-which may not exist on any index: they are excluded from the resolution and written
-into the ``*.txt`` instead of the resolved version (see
-docs/internal/launch-script-dependencies.md).
+which may not exist on any index: they are excluded from the output and written
+into the ``*.txt`` instead of the resolved version. Pins other than dev/local builds
+also constrain the resolution, so one that conflicts with obi-one's requirements
+fails the compile (see docs/internal/launch-script-dependencies.md).
 
 Run ``launch_deps_compile.py --help`` for the arguments.
 """
@@ -49,6 +50,9 @@ OBI_ONE_PACKAGE = "obi-one"
 # (``<name>.override`` next to ``<name>.in``). Owned by the maintainers of the
 # launch-system images, not by task developers.
 OVERRIDE_SUFFIX = ".override"
+# A pin of a dev (``.devN``) or local (``+...``) build, which is not on any index.
+UNPUBLISHED_PIN_REGEX = re.compile(r"==\s*[^\s;#]*(\+|\.dev)")
+INLINE_COMMENT_REGEX = re.compile(r"\s+#.*$")
 
 # Always kept at latest, mirroring the project lock file (``make compile-deps``).
 ALWAYS_LATEST_PACKAGE = "entitysdk"
@@ -181,6 +185,21 @@ def read_override_requirements(in_file: Path) -> list[str]:
         msg = f"{override_file}: no requirement found; delete the file instead"
         raise SystemExit(msg)
     return lines
+
+
+def release_pin_constraints(override_lines: list[str]) -> str:
+    """Return the override requirements that can be on an index, as constraints.
+
+    Passing them to the resolver makes a pin that conflicts with obi-one's own
+    requirements (e.g. ``libsonata==0.3.0`` vs ``libsonata>=0.3.1``) fail at compile time.
+    Dev and local builds (e.g. the NEURON dev build) are not on any index, so they are
+    skipped. Inline comments are stripped, as they are not valid in a constraints file.
+    """
+    return "".join(
+        f"{INLINE_COMMENT_REGEX.sub('', line)}\n"
+        for line in override_lines
+        if not UNPUBLISHED_PIN_REGEX.search(line)
+    )
 
 
 def needs_private_index(in_file: Path) -> bool:
@@ -340,10 +359,58 @@ def _render_txt(
     pin_suffix = f"=={obi_one_pin}" if obi_one_pin else ""
     blocks = [header, *(f"{line}{pin_suffix}\n" for line in obi_one_lines)]
     if override_lines:
-        blocks.append(f"# Pinned by {in_file.with_suffix(OVERRIDE_SUFFIX).name}, not resolved:\n")
+        blocks.append(
+            f"# Pinned by {in_file.with_suffix(OVERRIDE_SUFFIX).name}, not resolved"
+            " (non-dev pins constrain the resolution):\n"
+        )
         blocks += [f"{line}\n" for line in override_lines]
     blocks.append(compiled)
     return "".join(blocks)
+
+
+def uv_compile_command(
+    *,
+    tmp_in: Path,
+    tmp_out: Path,
+    tmp_constraints: Path | None,
+    override_names: frozenset[str],
+    exclude_obi_one: bool,
+    upgrade: bool,
+    extra_index: str | None,
+) -> list[str]:
+    """Return the ``uv pip compile`` command resolving ``tmp_in`` into ``tmp_out``."""
+    cmd = [
+        uv_executable(),
+        "pip",
+        "compile",
+        str(tmp_in),
+        "--output-file",
+        str(tmp_out),
+        "--python-platform",
+        PYTHON_PLATFORM,
+        "--python-version",
+        _python_floor_version(),
+        "--no-header",  # we write our own header
+        # "# via" annotations reference the temporary input path (non-reproducible).
+        "--no-annotate",
+        "--upgrade-package",
+        ALWAYS_LATEST_PACKAGE,
+    ]
+    # uv warns about an empty constraints file, which would clutter a real failure.
+    if tmp_constraints is not None:
+        cmd += ["--constraint", str(tmp_constraints)]
+    if upgrade:
+        cmd.append("--upgrade")
+    if extra_index is not None:
+        cmd += ["--extra-index-url", extra_index]
+    # Discover obi-one's closure from the local project but do not emit obi-one
+    # itself: its line is written from the .in with the release pin. Overridden
+    # packages are likewise written from the .override, with the image's version.
+    for name in sorted(override_names):
+        cmd += ["--no-emit-package", name]
+    if exclude_obi_one:
+        cmd += ["--no-emit-package", OBI_ONE_PACKAGE]
+    return cmd
 
 
 def compile_in_file(
@@ -364,59 +431,33 @@ def compile_in_file(
     resolve_input, obi_one_lines = _build_resolve_input(in_file)
     override_lines = read_override_requirements(in_file)
     override_names = frozenset(requirement_name(line) for line in override_lines)
-    out_file = in_file.with_suffix(".txt")
 
-    out_fd, out_name = tempfile.mkstemp(suffix=".txt")
-    os.close(out_fd)
-    tmp_out = Path(out_name)
-    in_fd, in_name = tempfile.mkstemp(suffix=".in")
-    tmp_in = Path(in_name)
-    with os.fdopen(in_fd, "w", encoding="utf-8") as tmp_in_f:
-        tmp_in_f.write(resolve_input)
-    try:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_in = Path(tmp) / "resolve.in"
+        tmp_out = Path(tmp) / "resolved.txt"
+        tmp_in.write_text(resolve_input, encoding="utf-8")
+        constraints = release_pin_constraints(override_lines)
+        tmp_constraints = Path(tmp) / "constraints.txt" if constraints else None
+        if tmp_constraints is not None:
+            tmp_constraints.write_text(constraints, encoding="utf-8")
         # Seed the output with the current pins so uv preserves them, unless
         # upgrading everything.
-        if not upgrade:
-            seed = _existing_pins(out_file, override_names)
-            if seed:
-                tmp_out.write_text(seed, encoding="utf-8")
+        seed = "" if upgrade else _existing_pins(in_file.with_suffix(".txt"), override_names)
+        tmp_out.write_text(seed, encoding="utf-8")
 
-        cmd = [
-            uv_executable(),
-            "pip",
-            "compile",
-            str(tmp_in),
-            "--output-file",
-            str(tmp_out),
-            "--python-platform",
-            PYTHON_PLATFORM,
-            "--python-version",
-            _python_floor_version(),
-            "--no-header",  # we write our own header
-            # "# via" annotations reference the temporary input path (non-reproducible).
-            "--no-annotate",
-            "--upgrade-package",
-            ALWAYS_LATEST_PACKAGE,
-        ]
-        if upgrade:
-            cmd.append("--upgrade")
-        if extra_index is not None:
-            cmd += ["--extra-index-url", extra_index]
-        # Discover obi-one's closure from the local project but do not emit obi-one
-        # itself: its line is written from the .in with the release pin. Overridden
-        # packages are likewise written from the .override, with the image's version.
-        for name in sorted(override_names):
-            cmd += ["--no-emit-package", name]
-        if obi_one_lines:
-            cmd += ["--no-emit-package", OBI_ONE_PACKAGE]
-
+        cmd = uv_compile_command(
+            tmp_in=tmp_in,
+            tmp_out=tmp_out,
+            tmp_constraints=tmp_constraints,
+            override_names=override_names,
+            exclude_obi_one=bool(obi_one_lines),
+            upgrade=upgrade,
+            extra_index=extra_index,
+        )
         # Output is captured so that parallel compiles do not interleave; on failure
         # it is available as CalledProcessError.stderr.
         subprocess.run(cmd, check=True, cwd=REPO_ROOT, capture_output=True, text=True)
         compiled = tmp_out.read_text(encoding="utf-8")
-    finally:
-        tmp_out.unlink(missing_ok=True)
-        tmp_in.unlink(missing_ok=True)
 
     return _render_txt(
         in_file,
@@ -540,8 +581,8 @@ def main(argv: list[str] | None = None) -> int:
     pairing_error = check_in_txt_pairing(in_files)
     if skipped:
         print(
-            f"\nSkipped {len(skipped)} file(s) with unresolvable dependencies "
-            "(e.g. private packages needing CodeArtifact auth). "
+            f"\nSkipped {len(skipped)} file(s) that could not be resolved, see the errors above "
+            "(e.g. private packages needing CodeArtifact auth, or a conflicting override pin). "
             "Regenerate them in an authenticated environment.",
             file=sys.stderr,
         )
