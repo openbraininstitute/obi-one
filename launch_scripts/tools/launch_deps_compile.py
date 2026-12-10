@@ -237,8 +237,8 @@ def _codeartifact_index_url() -> str | None:
 def extra_index_for(in_file: Path) -> str | None:
     """Return the extra index URL to compile ``in_file`` with, if any.
 
-    The index is ranked above PyPI (uv's first-index strategy), so private names cannot
-    be taken from a same-named PyPI package.
+    Resolution uses uv's ``unsafe-best-match`` strategy so that versions CodeArtifact has
+    not mirrored yet are taken from PyPI.
     """
     return _codeartifact_index_url() if needs_private_index(in_file) else None
 
@@ -402,7 +402,8 @@ def uv_compile_command(
     if upgrade:
         cmd.append("--upgrade")
     if extra_index is not None:
-        cmd += ["--extra-index-url", extra_index]
+        # CodeArtifact lags PyPI for new releases; first-index would not fall back to PyPI.
+        cmd += ["--extra-index-url", extra_index, "--index-strategy", "unsafe-best-match"]
     # Discover obi-one's closure from the local project but do not emit obi-one
     # itself: its line is written from the .in with the release pin. Overridden
     # packages are likewise written from the .override, with the image's version.

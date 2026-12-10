@@ -409,6 +409,7 @@ class TestPrivateIndex:
         monkeypatch.setattr(launch_deps_compile.subprocess, "run", fake_run)
         launch_deps_compile.compile_in_file(in_file, extra_index=extra_index)
         assert ("--extra-index-url" in commands[0]) is (extra_index is not None)
+        assert ("unsafe-best-match" in commands[0]) is (extra_index is not None)
 
 
 class TestUvExecutable:
