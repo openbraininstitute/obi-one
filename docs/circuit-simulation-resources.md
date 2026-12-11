@@ -32,17 +32,17 @@ The layout of an edges file is not trusted. An edge population is counted per ce
 `app/services/resource_estimation/circuit_simulation.py`, with `R` the ranks of a node (`ranks_per_instance`), `M` its memory (`memory_per_instance_gb`), and the counts of the `Simulation`:
 
 ```
-per_node = peak_memory_safety_factor * R * (gb_per_rank + gb_per_replay_spike_per_rank * spikes + gb_per_rank_with_lfp if LFP)
-split    = peak_memory_safety_factor * (gb_per_cell * cells + gb_per_synapse * synapses
-                                        + gb_per_replayed_synapse * replayed + lfp_weights_factor * LFP weights)
-nodes    = max(ceil(split / ((1 - reserved_node_memory_fraction) * M - per_node)), ceil(min_gb_per_cell * cells / M))
+gb_on_every_node      = peak_memory_safety_factor * R * (gb_per_rank + gb_per_replay_spike_per_rank * spikes + gb_per_rank_with_lfp if LFP)
+gb_split_across_nodes = peak_memory_safety_factor * (gb_per_cell * cells + gb_per_synapse * synapses
+                                                     + gb_per_replayed_synapse * replayed + lfp_weights_factor * LFP weights)
+nodes                 = max(ceil(gb_split_across_nodes / ((1 - reserved_node_memory_fraction) * M - gb_on_every_node)), ceil(min_gb_per_cell * cells / M))
 ```
 
-The terms are the fields of the frozen pydantic model `MemoryModel`, whose defaults are the values below; `MEMORY_MODEL` is the instance the estimator uses, and its methods `per_node_gb` and `split_gb` compute the two parts.
+The terms are the fields of the frozen pydantic model `MemoryModel`, whose defaults are the values below; `MEMORY_MODEL` is the instance the estimator uses, and its methods of the same names compute the two parts.
 
-`per_node` is paid on every node whatever their number, since every rank holds it. The LFP weights are those of the simulated cells: the weight matrix of each recording array covers its whole circuit (generation refuses arrays of another circuit), so it counts for the simulated share of the circuit's cells, times `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`, up to all of it.
+`gb_on_every_node` is paid on every node whatever their number, since every rank holds it. The LFP weights are those of the simulated cells: the weight matrix of each recording array covers its whole circuit (generation refuses arrays of another circuit), so it counts for the simulated share of the circuit's cells, times `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`, up to all of it.
 
-The estimator takes the smallest instance type whose `max_neurons` covers the simulated cells and that can run the simulation. A type refuses it, with an error that says why, if `per_node` is more than the usable memory of a node (spike inputs every rank must hold, whatever the number of nodes), or if the nodes are more than `max_instances`; when every type refuses it, the estimate fails with the refusal of the largest. A simulation without a synapse count (`number_synapses` 0: from before the counts, or not countable) gets `uncounted_gb_per_cell` per cell.
+The estimator takes the smallest instance type whose `max_neurons` covers the simulated cells and that can run the simulation. A type refuses it, with an error that says why, if `gb_on_every_node` is more than the usable memory of a node (spike inputs every rank must hold, whatever the number of nodes), or if the nodes are more than `max_instances`; when every type refuses it, the estimate fails with the refusal of the largest. A simulation without a synapse count (`number_synapses` 0: from before the counts, or not countable) gets `uncounted_gb_per_cell` per cell.
 
 ## Constants
 
@@ -71,7 +71,7 @@ The terms were fitted with non-negative least squares on relative errors over 76
 | `MAX_INDEX_BYTES` (`circuit_synapses.py`) | 32 MB | The most index read per edge population, its node and range datasets, `INDEX_ROW_BYTES` a row: a population of 1M cells sorted by target. Above it the population is counted in total. | Chosen so the service reads at most a few tens of MB. The largest indices read exactly are those of rCA1 (456k cells, 14.6 MB per population). |
 | `INDEX_ROW_BYTES` (`circuit_synapses.py`) | 16 B | The size of a row of `node_id_to_ranges` or `range_to_edge_id`: two 64-bit integers. | The SONATA index layout. |
 | `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE` (`circuit_synapses.py`) | 2.5 | How many times denser than average a subset may be: a node set's synapses per cell, or replayed sources' synapses per source, against the population's average. Where only a total is known, a subset with a fraction `f` of the members is given `min(1, 2.5 × f)` of it. | The uniform share against the exact counts of 371 populations: the cells of one layer or m-type (contiguous 10% blocks of node ids) hold up to 2.2 times the mean in SSCX, random 1% samples up to 2 times. |
-| `SYNAPSES_PER_CELL_FILE_NAME` (`GenerateSimulationTask`) | `synapses_per_cell.npz` | The synapses per cell of a staged circuit, in its entity cache directory, by population and source, as `CircuitSynapses.from_circuit_config_file` gives them and `CircuitSynapses.save` writes them: a `uint32` per cell and source counted exactly, a total per source counted in total. | 5.2 MB for the whole rCA1 circuit (456k cells, 3 sources), saved in 11 ms and loaded in 9 ms; populations counted in total store one number. |
+| `SYNAPSES_PER_CELL_FILE_NAME` (`GenerateSimulationTask`) | `synapses_per_cell.npz` | The synapses per cell of a staged circuit, in its entity cache directory, by population and source, as `CircuitSynapses.from_circuit_config` gives them and `CircuitSynapses.save` writes them: a `uint32` per cell and source counted exactly, a total per source counted in total. | 5.2 MB for the whole rCA1 circuit (456k cells, 3 sources), saved in 11 ms and loaded in 9 ms; populations counted in total store one number. |
 | `REMOTE_BLOCK_SIZE` (`obi_one/db_sdk/circuit.py`) | 256 KB | Bytes per range request of a remote file. | An index is about 100 kB and a request takes the same time whatever its size: 4.5 to 5.4 s for the rCA1 slice against 6.3 to 8.6 s with 4 MB blocks; smaller gave nothing more. |
 | `SPIKE_IDS_PER_READ` (`simulation_counts.py`) | 1M | Node ids read at once from a spike file, 8 bytes each. | Bounds the memory of the count: 13.4M spikes take 0.09 s and 23 MB. |
 

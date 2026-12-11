@@ -5,7 +5,7 @@ from pathlib import Path
 
 from entitysdk import Client, MultipartUploadTransferConfig, models
 from entitysdk.models.asset import Asset
-from entitysdk.types import AssetLabel, ContentType, OpenFileStrategy
+from entitysdk.types import AssetLabel, ContentType
 
 from obi_one.core.exception import OBIONEError
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
@@ -193,7 +193,6 @@ def circuit_file_opener(
             entity_type=models.Circuit,
             asset_id=asset.id,
             asset_path=asset_path,
-            strategy=OpenFileStrategy.local_or_remote,
             size=sizes[Path(asset_path)].size,
             block_size=REMOTE_BLOCK_SIZE,
         )

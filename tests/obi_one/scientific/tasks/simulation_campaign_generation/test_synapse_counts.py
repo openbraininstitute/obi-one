@@ -82,15 +82,20 @@ def full_circuit(tmp_path):
 @pytest.fixture
 def db_client(full_circuit, tmp_path, monkeypatch):
     """Return a client for an entitycore circuit staged with its nodes only."""
-    staged = tmp_path / "staged"
-    shutil.copytree(full_circuit.parent, staged)
-    for edges_file in staged.rglob("edges.h5"):
-        edges_file.unlink()
     client = RemoteDBClient(circuit_dir=full_circuit.parent)
-    staged_circuit = Circuit(name="staged", path=str(staged / "circuit_config.json"))
     monkeypatch.setattr(CircuitFromID, "entity", lambda _self, _client: client.entity)
-    monkeypatch.setattr(CircuitFromID, "stage_circuit", stage_into(staged_circuit))
+    monkeypatch.setattr(
+        CircuitFromID, "stage_circuit", stage_into(nodes_only(full_circuit, tmp_path / "staged"))
+    )
     return client
+
+
+def nodes_only(full_circuit, directory):
+    """Return a copy of the circuit without its edge files, as generation stages it."""
+    shutil.copytree(full_circuit.parent, directory)
+    for edges_file in directory.rglob("edges.h5"):
+        edges_file.unlink()
+    return Circuit(name=directory.name, path=str(directory / "circuit_config.json"))
 
 
 def stage_into(staged_circuit):
@@ -147,11 +152,9 @@ def recorded(db_client):
 def test_the_synapses_onto_the_simulated_cells_are_recorded_without_replay(db_client, tmp_path):
     generate(config(), tmp_path / "out", db_client=db_client)
 
-    assert recorded(db_client) == {
+    assert recorded(db_client) == NOT_COUNTED | {
         "number_neurons": N_CELLS,
         "number_synapses": N_SYNAPSES,
-        "number_synapses_in_replay": 0,
-        "number_spikes_in_replay": 0,
     }
 
 
@@ -222,11 +225,7 @@ def test_a_circuit_that_cannot_be_read_records_no_synapse_counts(
 def test_another_circuit_is_read_again(db_client, full_circuit, tmp_path, monkeypatch):
     """Each circuit is staged into a directory of its own, where its counts are kept."""
     generate(config(), tmp_path / "out", db_client=db_client, entity_cache=True, subdirectory="0")
-    other = tmp_path / "other"
-    shutil.copytree(full_circuit.parent, other)
-    for edges_file in other.rglob("edges.h5"):
-        edges_file.unlink()
-    other_circuit = Circuit(name="other", path=str(other / "circuit_config.json"))
+    other_circuit = nodes_only(full_circuit, tmp_path / "other")
     monkeypatch.setattr(CircuitFromID, "stage_circuit", stage_into(other_circuit))
 
     generate(

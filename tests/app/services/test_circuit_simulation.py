@@ -147,6 +147,9 @@ FAILED_JOB = {
 LARGE = ClusterInstanceInfo(
     name="large", max_neurons=10**6, memory_per_instance_gb=768, ranks_per_instance=192
 )
+SMALL = ClusterInstanceInfo(
+    name="small", max_neurons=100, memory_per_instance_gb=8, ranks_per_instance=4
+)
 
 
 def _simulation(**fields):
@@ -154,27 +157,26 @@ def _simulation(**fields):
     return SimpleNamespace(recording_arrays=[], entity_id=uuid4(), **counts | fields)
 
 
-def _estimate_counted(simulation, db_client=None):
+def _estimate(simulation, db_client=None, instances=(LARGE,)):
     db_client = db_client or Mock()
     db_client.get_entity.return_value = simulation
-    with patch.object(test_module, "CLUSTER_INSTANCES_INFO", {"cell_a": [LARGE]}):
-        result = test_module.estimate_task_resources(
+    with patch.object(test_module, "CLUSTER_INSTANCES_INFO", {"cell_a": list(instances)}):
+        return test_module.estimate_task_resources(
             json_model=TaskLaunchSubmit(task_type=TaskType.circuit_simulation, config_id=uuid4()),
             db_client=db_client,
             task_definition=TASK_DEFINITIONS[TaskType.circuit_simulation_neurodamus_cluster],
             compute_cell="cell_a",
         )
-    return result.instances
 
 
 def test_the_failed_job_gets_the_two_nodes_it_ran_on():
     simulation = _simulation(**FAILED_JOB)
 
-    assert _estimate_counted(simulation) == 2
+    assert _estimate(simulation).instances == 2
     # It does not fit one node: what the model gives it is more than the usable memory.
-    one_node = test_module.MEMORY_MODEL.per_node_gb(
+    one_node = test_module.MEMORY_MODEL.gb_on_every_node(
         LARGE.ranks_per_instance, 0, lfp=False
-    ) + test_module.MEMORY_MODEL.split_gb(9_587, 219_103_973, 0, 0.0)
+    ) + test_module.MEMORY_MODEL.gb_split_across_nodes(9_587, 219_103_973, 0, 0.0)
     assert (
         one_node
         > (1 - test_module.MEMORY_MODEL.reserved_node_memory_fraction)
@@ -187,9 +189,9 @@ def test_replaying_every_source_costs_more_than_replaying_a_few():
     cells, synapses = FAILED_JOB["number_neurons"], FAILED_JOB["number_synapses"]
     every_source = FAILED_JOB | {"number_synapses_in_replay": 200_306_893}
 
-    assert model.split_gb(cells, synapses, 200_306_893, 0.0) > model.split_gb(
-        cells, synapses, FAILED_JOB["number_synapses_in_replay"], 0.0
-    )
+    assert model.gb_split_across_nodes(
+        cells, synapses, 200_306_893, 0.0
+    ) > model.gb_split_across_nodes(cells, synapses, FAILED_JOB["number_synapses_in_replay"], 0.0)
     assert test_module.simulation_nodes(_simulation(**every_source), LARGE, Mock()) == 2
 
 
@@ -206,14 +208,14 @@ def test_a_large_spike_file_costs_on_every_node():
         "number_spikes_in_replay": 13_361_900,
     }
 
-    assert _estimate_counted(_simulation(**poisson)) == 3
+    assert _estimate(_simulation(**poisson)).instances == 3
 
 
 def test_spike_inputs_that_no_node_can_hold_are_refused():
     too_many = FAILED_JOB | {"number_spikes_in_replay": 100_000_000}
 
     with pytest.raises(ApiError) as exc_info:
-        _estimate_counted(_simulation(**too_many))
+        _estimate(_simulation(**too_many))
 
     assert exc_info.value.error_code == ApiErrorCode.RESOURCE_ESTIMATION_ERROR
     assert "100,000,000 spikes" in exc_info.value.message
@@ -224,7 +226,7 @@ def test_cells_with_few_synapses_keep_the_sscx_rule():
     sscx = _simulation(number_neurons=30_190, number_synapses=30_190 * 2_650)
 
     assert (
-        _estimate_counted(sscx)
+        _estimate(sscx).instances
         == math.ceil(
             test_module.MEMORY_MODEL.min_gb_per_cell * 30_190 / LARGE.memory_per_instance_gb
         )
@@ -236,13 +238,13 @@ def test_a_simulation_without_counted_synapses_keeps_the_per_cell_rule():
     """entitycore gives 0 synapses to simulations generated before the counts existed."""
     simulation = _simulation(number_neurons=9_587)
 
-    assert _estimate_counted(simulation) == math.ceil(
+    assert _estimate(simulation).instances == math.ceil(
         test_module.MEMORY_MODEL.uncounted_gb_per_cell * 9_587 / 768
     )
 
 
 def _lfp_client(simulation, *, weights_gb, circuit_neurons):
-    array_id, circuit_id = uuid4(), simulation.entity_id
+    array_id = uuid4()
     simulation.recording_arrays = [SimpleNamespace(id=array_id)]
     weights = SimpleNamespace(
         label=AssetLabel.electrode_array_weight_matrix, size=int(weights_gb * 2**30)
@@ -251,7 +253,7 @@ def _lfp_client(simulation, *, weights_gb, circuit_neurons):
     entities = {
         models.Simulation: simulation,
         models.SimulatableExtracellularRecordingArray: SimpleNamespace(
-            id=array_id, assets=[weights, image], circuit_id=circuit_id
+            id=array_id, assets=[weights, image]
         ),
         models.Circuit: SimpleNamespace(number_neurons=circuit_neurons),
     }
@@ -283,7 +285,7 @@ def test_lfp_weights_add_to_the_memory():
     simulation = _simulation(**FAILED_JOB)
     db_client = _lfp_client(simulation, weights_gb=600, circuit_neurons=9_587)
 
-    assert _estimate_counted(simulation, db_client) == 3
+    assert _estimate(simulation, db_client).instances == 3
 
 
 def test_a_simulation_needing_more_nodes_than_available_is_refused():
@@ -322,28 +324,11 @@ def test_the_memory_model_splits_what_every_node_holds_from_what_nodes_share():
         peak_memory_safety_factor=2.0,
     )
 
-    assert model.per_node_gb(4, 2, lfp=False) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2))
-    assert model.per_node_gb(4, 2, lfp=True) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2 + 0.25))
-    assert model.split_gb(10, 100, 50, 7.0) == pytest.approx(
+    assert model.gb_on_every_node(4, 2, lfp=False) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2))
+    assert model.gb_on_every_node(4, 2, lfp=True) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2 + 0.25))
+    assert model.gb_split_across_nodes(10, 100, 50, 7.0) == pytest.approx(
         2.0 * (2.0 * 10 + 0.1 * 100 + 0.01 * 50 + 3.0 * 7.0)
     )
-
-
-SMALL = ClusterInstanceInfo(
-    name="small", max_neurons=100, memory_per_instance_gb=8, ranks_per_instance=4
-)
-
-
-def _estimate_on(instances, simulation):
-    db_client = Mock()
-    db_client.get_entity.return_value = simulation
-    with patch.object(test_module, "CLUSTER_INSTANCES_INFO", {"cell_b": instances}):
-        return test_module.estimate_task_resources(
-            json_model=TaskLaunchSubmit(task_type=TaskType.circuit_simulation, config_id=uuid4()),
-            db_client=db_client,
-            task_definition=TASK_DEFINITIONS[TaskType.circuit_simulation_neurodamus_cluster],
-            compute_cell="cell_b",
-        )
 
 
 def test_spikes_a_small_node_cannot_hold_go_to_a_larger_instance():
@@ -352,7 +337,7 @@ def test_spikes_a_small_node_cannot_hold_go_to_a_larger_instance():
         number_neurons=100, number_synapses=1_000_000, number_spikes_in_replay=50_000_000
     )
 
-    result = _estimate_on([SMALL, LARGE], simulation)
+    result = _estimate(simulation, instances=(SMALL, LARGE))
 
     assert (result.instance_type, result.instances) == ("large", 1)
 
@@ -363,7 +348,7 @@ def test_a_simulation_no_instance_can_run_gets_the_refusal_of_the_largest():
     )
 
     with pytest.raises(ApiError) as exc_info:
-        _estimate_on([SMALL, LARGE], simulation)
+        _estimate(simulation, instances=(SMALL, LARGE))
 
     assert "192 processes" in exc_info.value.message
 

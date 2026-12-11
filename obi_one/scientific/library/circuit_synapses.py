@@ -110,17 +110,6 @@ class CircuitSynapses(BaseModel):
     estimated: dict[str, dict[str, int]] = {}
 
     @classmethod
-    def from_circuit_config_file(
-        cls,
-        circuit_config_path: str | Path,
-        open_edges_file: Callable[[str], io.IOBase] | None = None,
-    ) -> Self:
-        """Count the synapses of the circuit of a config file, see ``from_circuit_config``."""
-        return cls.from_circuit_config(
-            libsonata.CircuitConfig.from_file(str(circuit_config_path)), open_edges_file
-        )
-
-    @classmethod
     def from_circuit_config(
         cls,
         config: libsonata.CircuitConfig,

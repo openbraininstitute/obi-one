@@ -158,12 +158,12 @@ Fitted with non-negative least squares on relative errors over all the runs but 
 All 76 runs are within 0.85 to 1.09 times the fit. With a margin of 1.15 (the largest measured peak is 1.09 times the fit), 90% of a node's memory for the simulation and a floor of 0.03 GB per cell (the rule SSCX ran with; the 0.025 GB per cell of the production runs behind it is about twice what was measured here, and the gap is not explained):
 
 ```
-per_node = 1.15 * ranks_per_node * (34.9 MB + 41.4 B * spikes + 6.5 MB if LFP)
-split    = 1.15 * (5.55 MB * cells + 3.07 KB * synapses + 2.05 KB * replayed synapses + 1.04 * LFP weights)
-nodes    = max(ceil(split / (0.9 * node_memory - per_node)), ceil(0.03 GB * cells / node_memory))
+gb_on_every_node      = 1.15 * ranks_per_node * (34.9 MB + 41.4 B * spikes + 6.5 MB if LFP)
+gb_split_across_nodes = 1.15 * (5.55 MB * cells + 3.07 KB * synapses + 2.05 KB * replayed synapses + 1.04 * LFP weights)
+nodes                 = max(ceil(gb_split_across_nodes / (0.9 * node_memory - gb_on_every_node)), ceil(0.03 GB * cells / node_memory))
 ```
 
-Spike inputs for which `per_node` exceeds the usable memory of a node, and simulations needing more nodes than an instance type offers, are refused with an error that says why.
+Spike inputs for which `gb_on_every_node` exceeds the usable memory of a node, and simulations needing more nodes than an instance type offers, are refused with an error that says why.
 
 ### Every run against the model
 
