@@ -28,7 +28,7 @@ _NMDA_LIMITATION = (
     " (~40 % of excitatory charge at rest) is not represented."
 )
 
-# Base-algorithm titles and descriptions (from sonata_simplify 0.4.1).
+# Base-algorithm titles and descriptions (from sonata_simplify 0.4.2).
 BASE_ALGORITHM_TITLES: dict[str, str] = {
     "single_compartment": "Single-Compartment with Synapse Relocation",
     "lif": "Leaky Integrate-and-Fire (LIF)",
@@ -156,7 +156,7 @@ SIMPLIFIED_MODEL_ALGORITHMS = frozenset(
 )
 
 # E-types with a simplified model in sonata_simplify's bundled data/simplified_parameters.json
-# (sonata-simplify 0.4.1). OBI-One passes no parameters file of its own, so these are the only
+# (sonata-simplify 0.4.2). OBI-One passes no parameters file of its own, so these are the only
 # e-types the SIMPLIFIED_MODEL_ALGORITHMS can simplify.
 SIMPLIFIED_MODEL_ETYPES = frozenset(
     {"bAC", "bIR", "bNAC", "bSTUT", "cACint", "cADpyr", "cIR", "cNAC", "cSTUT", "dNAC", "dSTUT"}

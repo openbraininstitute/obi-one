@@ -164,10 +164,14 @@ class TestValidateCircuit:
         config = self._config(tmp_path, THALAMIC_ETYPES, algorithm)
         config.validate_circuit(config.initialize.circuit)
 
-    def test_neurons_outside_the_target_set_need_a_model(self, tmp_path):
-        """sonata-simplify 0.4.1 looks up a model for every neuron, also outside the target set."""
+    def test_neurons_outside_the_target_set_are_not_checked(self, tmp_path):
+        """sonata-simplify looks up a model only for the neurons it simplifies."""
         config = self._config(tmp_path, THALAMIC_ETYPES, target_ids=[2, 3, 4])
-        with pytest.raises(ConfigValidationError, match="also outside the target neuron set"):
+        config.validate_circuit(config.initialize.circuit)
+
+    def test_rejects_target_neurons_without_simplified_model(self, tmp_path):
+        config = self._config(tmp_path, THALAMIC_ETYPES, target_ids=[1, 2, 3])
+        with pytest.raises(ConfigValidationError, match=r"no simplified model for: cNAD_ltb\."):
             config.validate_circuit(config.initialize.circuit)
 
     def test_rejects_neurons_without_etype(self, tmp_path):

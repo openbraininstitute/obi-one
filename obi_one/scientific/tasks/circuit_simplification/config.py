@@ -14,7 +14,6 @@ from obi_one.core.single import SingleConfigMixin
 from obi_one.scientific.blocks.neuron_sets.specific import AllBiophysicalNeurons
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
 from obi_one.scientific.library.circuit import Circuit
-from obi_one.scientific.library.circuit_constants import TYPES_OF_BIOPHYS_NODES
 from obi_one.scientific.library.entity_property_types import MappedPropertiesGroup
 from obi_one.scientific.library.info_scan_config.config import InfoScanConfig
 from obi_one.scientific.tasks.circuit_simplification.algorithms.metadata import (
@@ -106,38 +105,38 @@ class CircuitSimplificationScanConfig(InfoScanConfig):
         return self
 
     def validate_circuit(self, circuit: Circuit) -> None:
-        """Check the algorithm has a simplified model for the e-type of every biophysical neuron.
+        """Check the algorithm has a simplified model for the e-type of every target neuron.
 
         Called on the circuit staged for the cost estimate, which every launch runs first, so a
         circuit the job would fail on is refused before anything is launched or charged.
-        sonata-simplify 0.4.1 looks up a model for every neuron of each biophysical population,
-        also outside the target neuron set, so every neuron is checked.
+        sonata-simplify looks up a model only for the neurons it simplifies, so only the target
+        neuron set (all biophysical neurons by default) is checked.
         """
         algorithm_name = self.algorithm.algorithm_name
         if not algorithm_needs_simplified_models(algorithm_name):
             return
+        target_neuron_set_ref = self.initialize.target_neuron_set
+        if target_neuron_set_ref is None:
+            target_neuron_set_ref = self.default_neuron_set_reference
+        neuron_ids = target_neuron_set_ref.block.get_neuron_ids(circuit=circuit)
         etypes: set[str] = set()
         nodes = circuit.sonata_circuit.nodes
-        for population_name in nodes.population_names:
-            population = nodes[population_name]
-            if population.type not in TYPES_OF_BIOPHYS_NODES:
+        for population_name, ids in neuron_ids.items():
+            if len(ids) == 0:
                 continue
+            population = nodes[population_name]
             if "etype" in population.property_names:
-                etypes |= population.property_values("etype", is_present=True)
+                etypes |= set(population.get(ids, properties="etype").dropna().unique())
             else:
                 etypes.add("(no e-type)")
         unsupported = sorted(etypes - SIMPLIFIED_MODEL_ETYPES)
         if not unsupported:
             return
         msg = (
-            f"The circuit has neurons of e-types that the {algorithm_name} algorithm has no"
-            f" simplified model for: {', '.join(unsupported)}. It has simplified models only for"
-            f" {', '.join(sorted(SIMPLIFIED_MODEL_ETYPES))}."
-        )
-        if self.initialize.target_neuron_set is not None:
-            msg += " Every biophysical neuron needs one, also outside the target neuron set."
-        msg += (
-            " Choose Neuron_Reduce (neuron_reduce) or NEAT (neat_reduction) instead: they"
+            f"The target neuron set has neurons of e-types that the {algorithm_name} algorithm"
+            f" has no simplified model for: {', '.join(unsupported)}. It has simplified models"
+            f" only for {', '.join(sorted(SIMPLIFIED_MODEL_ETYPES))}. Choose a target neuron set"
+            " without them, or Neuron_Reduce (neuron_reduce) or NEAT (neat_reduction): they"
             " simplify any neuron with a morphology and an e-model."
         )
         raise ConfigValidationError(msg)

@@ -347,12 +347,10 @@ def test_simplified_model_etypes_match_sonata_simplify():
     assert set(izhikevich.ETYPE_TO_IZHIKEVICH_PRESET) >= metadata.SIMPLIFIED_MODEL_ETYPES
 
 
-def test_sonata_simplify_needs_models_outside_the_target_set(tmp_path):
-    """Every neuron of a population needs a simplified model, also outside the selected ones.
+def test_sonata_simplify_needs_models_only_for_selected_neurons(tmp_path):
+    """Only the selected neurons need a simplified model (sonata-simplify#41).
 
-    That is why the check covers the whole circuit, also with a target neuron set. Once
-    sonata-simplify resolves models only for the selected neurons (sonata-simplify#41), this test
-    fails: narrow the check in CircuitSimplificationScanConfig.validate_circuit to the target set.
+    That is why CircuitSimplificationScanConfig.validate_circuit checks only the target neuron set.
     """
     sonata_simplify = pytest.importorskip("sonata_simplify")
     config = pytest.importorskip("sonata_simplify.config")
@@ -360,16 +358,22 @@ def test_sonata_simplify_needs_models_outside_the_target_set(tmp_path):
 
     stage_circuit_with_etypes(tmp_path / "circuit", ["dAD_ltb"] + ["cADpyr"] * 9)
     bundled = config.SimplifiedParameters.from_json(sonata_simplify.default_params_path())
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    with pytest.raises(ValueError, match=r"No simplified model registered for etype\(s\)"):
+    nodes_file = tmp_path / "circuit" / "S1nonbarrel_neurons" / "nodes.h5"
+
+    def reduce(name, node_ids):
+        output_dir = tmp_path / name
+        output_dir.mkdir()
         single_compartment.SingleCompartmentReducer().reduce_nodes(
             SimpleNamespace(simplified_params=bundled),
-            tmp_path / "circuit" / "S1nonbarrel_neurons" / "nodes.h5",
+            nodes_file,
             output_dir,
             "S1nonbarrel_neurons",
-            node_ids=[1, 2, 3],
+            node_ids=node_ids,
         )
+
+    reduce("without_dad", [1, 2, 3])
+    with pytest.raises(ValueError, match=r"No simplified model registered for etype\(s\)"):
+        reduce("with_dad", [0, 1])
 
 
 def test_filter_algorithms_match_sonata_simplify():
