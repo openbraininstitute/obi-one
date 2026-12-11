@@ -273,10 +273,9 @@ class EModelEFeatureExtractionTask(Task):
         )
         if not targets:
             msg = (
-                "No extraction targets were built: `extraction_amplitudes` is empty "
-                "for every configured protocol. Populate the amplitudes from the "
-                "recordings (mapped-electrical-cell-recording-properties endpoint) "
-                "before launching the task."
+                "No extraction targets were built: no amplitudes are selected for any protocol."
+                " Select amplitudes for each protocol. If none are offered, the recordings have"
+                " no usable sweeps for that protocol (e.g. they end during the step)."
             )
             raise ValueError(msg)
         configuration = TargetsConfiguration(files=files, targets=targets, protocols_rheobase=[])

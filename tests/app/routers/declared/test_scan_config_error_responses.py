@@ -332,3 +332,22 @@ class TestScanType:
         assert type(scan) is SCAN_GENERATION_TASKS[scan_type]
         assert scan.form.scan_type == scan_type
         assert len(scan.single_configs) == COORDINATES[scan_type]
+
+
+EFEATURE_GENERATE_ENDPOINT = "/generated/e-model-e-feature-extraction-scan-config-generate-grid"
+
+
+@pytest.mark.usefixtures("_stub_db_client")
+@pytest.mark.parametrize("endpoint", [COUNT_ENDPOINT, EFEATURE_GENERATE_ENDPOINT])
+def test_efeature_protocol_without_amplitudes_is_a_client_error(client, endpoint):
+    """The UI posts here before launching, so the user sees why nothing can be extracted."""
+    from tests.obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.test_config import (  # ruff: ignore[line-too-long, import-outside-top-level]
+        IVProtocol,
+        make_config,
+    )
+
+    payload = json.loads(make_config(IVProtocol()).model_dump_json())
+
+    response = client.post(endpoint, json=payload)
+
+    assert_error_envelope(response, status=422, reason="No amplitudes are selected for IV")

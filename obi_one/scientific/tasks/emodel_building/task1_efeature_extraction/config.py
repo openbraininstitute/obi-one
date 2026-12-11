@@ -6,6 +6,7 @@ from typing import ClassVar
 from entitysdk import Client
 from pydantic import Field
 
+from obi_one.core.exception import ConfigValidationError
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.single import SingleConfigMixin
 from obi_one.scientific.library.entity_property_types import MappedPropertiesGroup
@@ -75,6 +76,27 @@ class EModelEFeatureExtractionScanConfig(InfoScanConfig):
 
     def input_entities(self, db_client: Client) -> list:
         return [r.entity(db_client=db_client) for r in self.initialize.electrical_cell_recording]
+
+    def check_runnable(self) -> None:
+        """Refuse a launch without protocols, or with a protocol that has no amplitudes.
+
+        The amplitudes offered for a protocol are those of its usable sweeps in the chosen
+        recordings, so none are offered when every sweep is unusable (e.g. each one ends during
+        its step). Extraction would then have nothing to extract for that protocol.
+        """
+        protocols = self.efeatures_by_protocol.selection.protocols
+        if not protocols:
+            msg = "No protocol is selected. Select at least one protocol to extract features from."
+            raise ConfigValidationError(msg)
+        missing = [p.protocol_name for p in protocols if not p.extraction_amplitudes]
+        if missing:
+            msg = (
+                f"No amplitudes are selected for {', '.join(missing)}. Select at least one"
+                " amplitude for each protocol. If none are offered, the chosen recordings have no"
+                " usable sweeps for that protocol (e.g. they end during the step): remove it or"
+                " choose other recordings."
+            )
+            raise ConfigValidationError(msg)
 
     initialize: ExtractionInitialize = Field(
         title="Inputs",
