@@ -9,7 +9,6 @@ from entitysdk.types import AssetLabel
 from obi_one.db_sdk.registration.morphology import (
     register_morphology_with_assets_and_metrics,
     register_morphometrics,
-    upload_morphology_content,
     upload_morphology_file,
 )
 
@@ -29,13 +28,6 @@ def test_upload_morphology_file_entity_sdk_error(tmp_path):
     file_path.write_bytes(b"data")
     with pytest.raises(EntitySDKError):
         upload_morphology_file(client, uuid.uuid4(), file_path)
-
-
-def test_upload_morphology_content_entity_sdk_error():
-    client = MagicMock()
-    client.upload_content.side_effect = EntitySDKError("upload failed")
-    with pytest.raises(EntitySDKError):
-        upload_morphology_content(client, uuid.uuid4(), "file.swc", b"data")
 
 
 def test_register_morphometrics_success():
