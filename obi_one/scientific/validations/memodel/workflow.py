@@ -447,7 +447,14 @@ class MEModelValidationWorkflow(ValidationWorkflow[MEModelWorkflowContext]):
             raise InvalidValidationContextError
         # Tests that add the hold (add_hypamp) read it from the cell's emodel properties,
         # which a caller may have changed after setup, so describe what is applied now.
-        holding_current = context.template_params.emodel_properties.holding_current
+        emodel_properties = getattr(context.template_params, "emodel_properties", None)
+        if emodel_properties is None:
+            message = (
+                "The validation context's template_params has no emodel_properties, "
+                "so the holding current applied by the tests is unknown."
+            )
+            raise InvalidValidationContextError(message)
+        holding_current = emodel_properties.holding_current
         context.descriptions = {test.name: describe_test(test, holding_current) for test in tests}
 
         # Multiprocessing tests (IV/FI curves) spawn workers that reinitialize

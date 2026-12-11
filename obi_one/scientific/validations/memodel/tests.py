@@ -277,20 +277,8 @@ class ThumbnailTest(DescribedValidationTest, ValidationTest):
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        if self.protocol is None:
-            stim_factory = StimulusFactory(dt=1.0)
-            step_stimulus = stim_factory.idrest(
-                threshold_current=rheobase, threshold_percentage=130
-            )
-            recording = run_stimulus(
-                template_params,
-                step_stimulus,
-                "soma[0]",
-                0.5,
-                add_hypamp=True,
-            )
-        else:
-            recording = self.protocol.execute(template_params, rheobase)
+        protocol = self.protocol or StepProtocol()
+        recording = protocol.execute(template_params, rheobase)
         fig_path = plot_trace(
             recording,
             out_dir,

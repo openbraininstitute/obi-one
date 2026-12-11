@@ -1,8 +1,9 @@
 """Plain-text descriptions of the protocol each MEModel validation actually ran.
 
 They are stored as ``ValidationResult.description`` so the platform can show what was
-run instead of a fixed text per validation name. They are generated from the same
-protocol and criterion objects the test executes, so they cannot drift from it.
+run instead of a fixed text per validation name. Parametric validations are
+described from the objects they run; the custom tests describe themselves next to
+``run()`` and share its constants.
 
 A description is built as a ``ValidationDescription`` (a summary, labelled parameters
 and the pass condition) and stored as text with one line per part, so it reads like a

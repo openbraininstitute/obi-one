@@ -621,6 +621,20 @@ class TestMEModelValidationWorkflow:
 
         assert context.descriptions == {"Hold": "hold 0.06."}
 
+    def test_run_requires_emodel_properties_on_the_context(self, tmp_path):
+        workflow = MEModelValidationWorkflow(output_dir=tmp_path)
+        context = MEModelWorkflowContext(
+            entity_id="test-id",
+            template_params=SimpleNamespace(),
+            rheobase=0.5,
+            out_dir=tmp_path,
+        )
+        with (
+            patch.object(workflow, "get_tests", return_value=[MagicMock()]),
+            pytest.raises(InvalidValidationContextError, match="emodel_properties"),
+        ):
+            workflow.run(context)
+
     def test_run_records_a_description_per_test(self, tmp_path):
         template_params = _template_params()
         described = MagicMock()
@@ -941,7 +955,7 @@ class TestThumbnailTest:
         recording = SimpleNamespace(time=np.array([0.0, 1.0]), voltage=np.array([-70.0, 20.0]))
         with (
             patch(
-                "obi_one.scientific.validations.memodel.tests.run_stimulus",
+                "bluecellulab.validation.protocol.run_stimulus",
                 return_value=recording,
             ) as run,
             patch(
