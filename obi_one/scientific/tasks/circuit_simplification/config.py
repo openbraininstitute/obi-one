@@ -80,7 +80,7 @@ class CircuitSimplificationScanConfig(InfoScanConfig):
         return ref
 
     @property
-    def target_neuron_set_reference(self) -> BiophysicalNeuronSetReference:
+    def target_neuron_set_reference(self) -> ATOMIC_BIOPHYSICAL_NEURON_SETS_REFERENCE_UNION:
         """The target neuron set, or all biophysical neurons without one."""
         if self.initialize.target_neuron_set is not None:
             return self.initialize.target_neuron_set
