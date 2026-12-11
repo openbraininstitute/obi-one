@@ -31,7 +31,7 @@ debugpy==1.8.22
 decorator==5.3.1
 deprecation==2.1.0
 efel==5.7.34
-entitysdk==0.22.2
+entitysdk==0.22.3
 executing==2.2.1
 fasteners==0.20
 find-libpython==0.5.1
