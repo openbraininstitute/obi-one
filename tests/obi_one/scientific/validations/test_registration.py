@@ -253,7 +253,10 @@ class TestOverwriteExisting:
         mock_client.search_entity.return_value = search_iter
         mock_client.update_entity.side_effect = _entitysdk_error(status_code)
 
-        with pytest.raises(ValidationResultPermissionError, match="Not authorized"):
+        with pytest.raises(
+            ValidationResultPermissionError,
+            match=rf"Not authorized .* not found \(HTTP {status_code}\)",
+        ):
             register_outcome(
                 client=mock_client,
                 test_result=sample_test_result,

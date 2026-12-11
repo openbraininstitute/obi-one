@@ -38,17 +38,19 @@ class ValidationResultPermissionError(PermissionError):
     """
 
 
-def _is_not_writable(exc: EntitySDKError) -> bool:
-    """Return True if the server refused a write because the caller doesn't own the entity.
+def _write_refusal_status(exc: EntitySDKError) -> int | None:
+    """Return the HTTP status if the server refused a write the caller may not make, else None.
 
     entitycore answers 404 when updating an entity of another project, and 403 when deleting
-    one of its assets.
+    one of its assets. A 404 can also mean the entity or asset is really gone.
     """
     cause = exc.__cause__
-    return isinstance(cause, HTTPStatusError) and cause.response.status_code in {
+    if isinstance(cause, HTTPStatusError) and cause.response.status_code in {
         HTTPStatus.FORBIDDEN,
         HTTPStatus.NOT_FOUND,
-    }
+    }:
+        return cause.response.status_code
+    return None
 
 
 @dataclass
@@ -222,12 +224,12 @@ def _update_existing(
         if out_dir:
             _upload_details(client, entity_id, test_result.name, test_result.details, out_dir)
     except EntitySDKError as exc:
-        if _is_not_writable(exc):
+        if (status := _write_refusal_status(exc)) is not None:
             msg = (
                 f"Not authorized to overwrite ValidationResult '{test_result.name}' "
-                f"(id={entity_id}). It is likely owned by another user or a service "
-                f"account. Ask the owner to update it, or register the result under an "
-                f"entity you own."
+                f"(id={entity_id}), or it was not found (HTTP {status}). It is likely owned "
+                f"by another user or a service account, or was deleted in the meantime. "
+                f"Ask the owner to update it, or register the result under an entity you own."
             )
             raise ValidationResultPermissionError(msg) from exc
         raise
