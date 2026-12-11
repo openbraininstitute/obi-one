@@ -1,7 +1,7 @@
 import sys
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import ConfigDict, Discriminator, Field
+from pydantic import BeforeValidator, ConfigDict, Discriminator, Field
 
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.scientific.tasks.circuit_simplification.algorithms.base import SimplificationAlgorithm
@@ -14,7 +14,21 @@ from obi_one.scientific.tasks.circuit_simplification.algorithms.metadata import 
 # zero-padded ProbFilt5 mods. Only 1 is offered until simulators load synapse models shipped
 # with the circuit (openbraininstitute/prod-circuit-simulation#279).
 MAX_FILTER_POLES = 1
-FilterPoles = Annotated[int, Field(ge=1, le=MAX_FILTER_POLES)]
+
+
+def _check_filter_poles(value: Any) -> Any:
+    """Refuse more poles than offered with a message for configs stored before the limit."""
+    if isinstance(value, int) and value > MAX_FILTER_POLES:
+        msg = (
+            f"filter_poles={value} is not offered any more: only {MAX_FILTER_POLES} until"
+            " simulators load synapse models shipped with the circuit"
+            " (openbraininstitute/prod-circuit-simulation#279). Set filter_poles to 1."
+        )
+        raise ValueError(msg)
+    return value
+
+
+FilterPoles = Annotated[int, Field(ge=1, le=MAX_FILTER_POLES), BeforeValidator(_check_filter_poles)]
 
 
 class FilterAlgorithm(SimplificationAlgorithm):

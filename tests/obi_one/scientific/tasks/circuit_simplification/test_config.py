@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from obi_one.core.exception import ConfigValidationError
@@ -106,9 +108,15 @@ class TestValidateCircuit:
 
     @staticmethod
     def _config(
-        tmp_path, etypes, algorithm="single_compartment", target_ids=None
+        tmp_path, etypes, algorithm="single_compartment", target_ids=None, population_types=None
     ) -> CircuitSimplificationSingleConfig:
         config_path = stage_circuit_with_etypes(tmp_path / "circuit", etypes)
+        if population_types:
+            circuit_config = json.loads(config_path.read_text())
+            for network in circuit_config["networks"]["nodes"]:
+                for name, population in network["populations"].items():
+                    population["type"] = population_types.get(name, population["type"])
+            config_path.write_text(json.dumps(circuit_config))
         neuron_sets = {}
         target_neuron_set = None
         if target_ids is not None:
@@ -173,6 +181,23 @@ class TestValidateCircuit:
         config = self._config(tmp_path, THALAMIC_ETYPES, target_ids=[1, 2, 3])
         with pytest.raises(ConfigValidationError, match=r"no simplified model for: cNAD_ltb\."):
             config.validate_circuit(config.initialize.circuit)
+
+    def test_rejects_neurons_with_an_etype_index_of_minus_one(self, tmp_path):
+        """sonata-simplify refuses them as `<unknown>`; bluepysnap reads them as NaN."""
+        config = self._config(tmp_path, [None] + ["cADpyr"] * 9, "lif_nest")
+        with pytest.raises(
+            ConfigValidationError, match=r"no simplified model for: \(no e-type\)\."
+        ):
+            config.validate_circuit(config.initialize.circuit)
+
+    def test_checks_only_biophysical_populations(self, tmp_path):
+        """sonata-simplify checks `biophysical` populations only, not others without e-types."""
+        config = self._config(tmp_path, ["cADpyr"] * 10, population_types={"POm": "custom_glia"})
+        neuron_ids = config.target_neuron_set_reference.block.get_neuron_ids(
+            config.initialize.circuit
+        )
+        assert neuron_ids["POm"], "the default target set should cover the retyped population"
+        config.validate_circuit(config.initialize.circuit)
 
     def test_rejects_neurons_without_etype(self, tmp_path):
         config = self._config(tmp_path, None)

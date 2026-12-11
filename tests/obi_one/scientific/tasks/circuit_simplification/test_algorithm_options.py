@@ -119,6 +119,18 @@ class TestAlgorithmBlocks:
             algorithm_class(filter_poles=poles)
 
     @pytest.mark.parametrize("algorithm_class", FILTER_ALGORITHM_CLASSES)
+    @pytest.mark.parametrize("poles", [2, [1, 4]])
+    def test_stored_multi_pole_configs_get_a_clear_error(self, algorithm_class, poles):
+        """Configs stored with 2-4 poles, valid before, say why they no longer load."""
+        with pytest.raises(ValueError, match=r"filter_poles=\d is not offered any more"):
+            algorithm_class.model_validate({"filter_poles": poles})
+
+    @pytest.mark.parametrize("algorithm_class", FILTER_ALGORITHM_CLASSES)
+    def test_filter_poles_schema_offers_one_pole(self, algorithm_class):
+        schema = algorithm_class.model_json_schema()["properties"]["filter_poles"]
+        assert {"maximum": 1, "minimum": 1, "type": "integer"}.items() <= schema["anyOf"][0].items()
+
+    @pytest.mark.parametrize("algorithm_class", FILTER_ALGORITHM_CLASSES)
     def test_unknown_filter_method_rejected(self, algorithm_class):
         with pytest.raises(ValueError, match="filter_method"):
             algorithm_class(filter_method="bogus")

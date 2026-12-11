@@ -76,18 +76,21 @@ def copy_circuit_without_model_template(source_dir: Path, dest_dir: Path) -> Pat
     return dest_dir / "circuit_config.json"
 
 
-def stage_circuit_with_etypes(dest_dir: Path, etypes: list[str] | None) -> Path:
+def stage_circuit_with_etypes(dest_dir: Path, etypes: list[str | None] | None) -> Path:
     """Copy the nodes of the tiny circuit N_10__top_nodes_dim6 with other e-types.
 
-    ``etypes`` gives the e-type of each of its 10 biophysical neurons, in node order; None drops
-    the e-type property. Returns the copied config path.
+    ``etypes`` gives the e-type of each of its 10 biophysical neurons, in node order, None for
+    an enumerated index of -1, which names no e-type; None drops the e-type property. Returns
+    the copied config path.
     """
     config_path = stage_circuit_without_edges(CIRCUIT_DIR / "N_10__top_nodes_dim6", dest_dir)
     with h5py.File(dest_dir / "S1nonbarrel_neurons" / "nodes.h5", "r+") as nodes:
         group = nodes["nodes/S1nonbarrel_neurons/0"]
         del group["etype"], group["@library/etype"]
         if etypes is not None:
-            library = sorted(set(etypes))
+            library = sorted({e for e in etypes if e is not None})
+            indices = [library.index(e) if e is not None else -1 for e in etypes]
             group["@library"].create_dataset("etype", data=library, dtype=h5py.string_dtype())
-            group.create_dataset("etype", data=[library.index(e) for e in etypes], dtype="uint32")
+            dtype = "int32" if None in etypes else "uint32"
+            group.create_dataset("etype", data=indices, dtype=dtype)
     return config_path

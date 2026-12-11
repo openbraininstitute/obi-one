@@ -218,11 +218,7 @@ class CircuitSimplificationTask(Task):
 
         Returns the node set name, or None if no neuron set is configured.
         """
-        target_neuron_set_ref = self.config.initialize.target_neuron_set
-        if target_neuron_set_ref is None:
-            # Use default: all biophysical neurons
-            target_neuron_set_ref = self.config.default_neuron_set_reference
-
+        target_neuron_set_ref = self.config.target_neuron_set_reference
         if target_neuron_set_ref is None:
             return None
 

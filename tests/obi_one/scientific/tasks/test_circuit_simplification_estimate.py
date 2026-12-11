@@ -37,6 +37,7 @@ def test_estimate_circuit_simplification_count_from_target_neuron_set_size():
             target_neuron_set=SimpleNamespace(block=fake_neuron_set),
         ),
         default_neuron_set_reference=SimpleNamespace(block=fake_neuron_set),
+        target_neuron_set_reference=SimpleNamespace(block=fake_neuron_set),
         validate_circuit=Mock(),
     )
     fake_deserialized = SimpleNamespace(
@@ -75,6 +76,7 @@ def test_estimate_circuit_simplification_count_uses_default_neuron_set():
             target_neuron_set=None,
         ),
         default_neuron_set_reference=SimpleNamespace(block=default_neuron_set),
+        target_neuron_set_reference=SimpleNamespace(block=default_neuron_set),
         validate_circuit=Mock(),
     )
     fake_deserialized = SimpleNamespace(
@@ -111,6 +113,7 @@ def test_estimate_circuit_simplification_count_raises_for_empty_set():
             target_neuron_set=SimpleNamespace(block=fake_neuron_set),
         ),
         default_neuron_set_reference=SimpleNamespace(block=fake_neuron_set),
+        target_neuron_set_reference=SimpleNamespace(block=fake_neuron_set),
         validate_circuit=Mock(),
     )
     fake_deserialized = SimpleNamespace(
@@ -159,6 +162,7 @@ def test_estimate_circuit_simplification_count_with_circuit_from_id_staging():
             target_neuron_set=SimpleNamespace(block=fake_neuron_set),
         ),
         default_neuron_set_reference=SimpleNamespace(block=fake_neuron_set),
+        target_neuron_set_reference=SimpleNamespace(block=fake_neuron_set),
         validate_circuit=Mock(),
     )
     db_client.get_entity.return_value = task_config
@@ -182,7 +186,9 @@ def test_estimate_circuit_simplification_count_with_circuit_from_id_staging():
         ),
     ):
         assert estimate_circuit_simplification_count(db_client=db_client, config_id=config_id) == 2
-    fake_config.validate_circuit.assert_called_once_with(staged_circuit)
+    fake_config.validate_circuit.assert_called_once_with(
+        staged_circuit, {"pop_a": [1], "pop_b": [2]}
+    )
 
 
 def _single_compartment_config(circuit) -> CircuitSimplificationSingleConfig:
