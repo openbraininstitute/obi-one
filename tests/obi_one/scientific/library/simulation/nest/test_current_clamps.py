@@ -2,6 +2,7 @@
 
 import logging
 
+import h5py
 import numpy as np
 import pytest
 
@@ -184,6 +185,63 @@ def test_the_generators_are_kept_by_input_name(tmp_path):
         "a": "dc_generator",
         "b": "ac_generator",
     }
+
+
+IZHIKEVICH = {"a": 0.02, "b": 0.2, "c": -65.0, "d": 8.0}
+
+
+def izhikevich_network(tmp_path, inputs, capacitance=None):
+    """A network of two ``izhikevich`` cells, with ``/0/C_m`` set to *capacitance* if given."""
+    circuit = write_cells_circuit(
+        tmp_path,
+        model="nest:izhikevich",
+        params=IZHIKEVICH,
+        tstop=TSTOP,
+        sections={"inputs": inputs, "reports": {"soma": FRAMES}},
+    )
+    if capacitance is not None:
+        with h5py.File(tmp_path / "network" / "cells_nodes.h5", "a") as handle:
+            handle["nodes/cells/0"].create_dataset("C_m", data=np.asarray(capacitance))
+    return NestSonataNetwork(circuit.simulation_config)
+
+
+def izhikevich_reference(current):
+    """The potentials of an ``izhikevich`` neuron that gets ``current`` pA from 10 to 30 ms."""
+    nest.ResetKernel()
+    nest.resolution = DT
+    neuron = nest.Create("izhikevich", params=IZHIKEVICH)
+    generator = nest.Create(
+        "dc_generator", params={"amplitude": current, "start": 9.9, "stop": 29.9}
+    )
+    multimeter = nest.Create("multimeter", params={"record_from": ["V_m"], "interval": DT})
+    nest.Connect(generator, neuron, syn_spec={"delay": DT})
+    nest.Connect(multimeter, neuron, syn_spec={"delay": DT})
+    nest.Simulate(TSTOP)
+    return multimeter.get("events")["V_m"]
+
+
+def test_a_clamp_on_izhikevich_nodes_is_divided_by_their_capacitance(tmp_path):
+    network = izhikevich_network(
+        tmp_path, {"c": clamp("linear", amp_start=0.5)}, capacitance=[100.0, 250.0]
+    )
+    network.BuildNetwork()
+    network.add_report_recorders()
+    network.Simulate()
+    (path,) = network.write_reports()
+    traces = read_soma_report(path, "cells")[2].T
+    for trace, capacitance in zip(traces, (100.0, 250.0), strict=True):
+        expected = izhikevich_reference(500.0 / capacitance)
+        assert trace[1:] == pytest.approx(expected[: len(trace) - 1], abs=1e-4)
+
+
+def test_a_clamp_on_izhikevich_nodes_without_capacitance_is_an_error(tmp_path):
+    network = izhikevich_network(tmp_path, {"c": clamp("linear", amp_start=0.5)})
+    with pytest.raises(ValueError, match=r"\['izhikevich'\] without a /0/C_m attribute"):
+        network.BuildNetwork()
+
+
+def test_izhikevich_nodes_without_capacitance_build_without_a_clamp(tmp_path):
+    izhikevich_network(tmp_path, {}).BuildNetwork()
 
 
 def test_window_rounds_to_steps_and_starts_at_the_second_step():

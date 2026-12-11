@@ -28,6 +28,8 @@ from obi_one.scientific.library.simulation.nest import (
     soma_reports,
 )
 from obi_one.scientific.library.simulation.nest.constants import (
+    CAPACITANCE,
+    CAPACITANCE_FREE_MODELS,
     IGNORED_KEYS,
     NODE_TYPES,
     TYPE_NEST_CHEMICAL,
@@ -154,6 +156,8 @@ class NestSonataNetwork:
         self._replay_collections: dict = {}
         self._replay_nodes: dict = {}
         self._current_generators: dict = {}
+        # Per node population, the weight of a current clamp on each node (NaN: cannot be scaled)
+        self._clamp_weights: dict[str, np.ndarray] = {}
         self._report_recorders: dict = {}
         self._base_weights: dict = {}
         raw = json.loads(sim.expanded_json)
@@ -339,11 +343,17 @@ class NestSonataNetwork:
         templates = list(population.get_attribute("model_template", selection))
         available = population.dynamics_attribute_names
         per_node: dict[str, Any] = {}
+        clamp_weights = np.ones(len(templates))
+        inverse_capacitance = None
         collection = None
         for template_name, start, stop in _runs(templates):
             template = self.load_template(name, template_name)
             model = self._resolve_model_name(name, template["model"])
             self._check_template_parameters(name, template_name, template, model)
+            if model in CAPACITANCE_FREE_MODELS:
+                if inverse_capacitance is None:
+                    inverse_capacitance = self._inverse_capacitance(population, selection)
+                clamp_weights[start:stop] = inverse_capacitance[start:stop]
             created = nest.Create(model, n=stop - start, params=template.get("params") or None)
             for param in template.get("dynamics_params", {}):
                 if param not in available:
@@ -353,7 +363,15 @@ class NestSonataNetwork:
                     per_node[param] = self.read_dynamics(name, population, param, selection)
                 created.set([{param: float(v)} for v in per_node[param][start:stop]])
             collection = created if collection is None else collection + created
+        self._clamp_weights[name] = clamp_weights
         return collection
+
+    @staticmethod
+    def _inverse_capacitance(population: Any, selection: Any) -> np.ndarray:
+        """``1 / C_m`` (1/pF) of every node, from ``/0/C_m``; NaN for all if it is absent."""
+        if CAPACITANCE not in population.attribute_names:
+            return np.full(selection.flat_size, np.nan)
+        return 1.0 / np.asarray(population.get_attribute(CAPACITANCE, selection), dtype=float)
 
     @staticmethod
     def read_dynamics(name: str, population: Any, param: str, selection: Any) -> np.ndarray:
@@ -461,11 +479,21 @@ class NestSonataNetwork:
     def _connect_current_clamp(self, name: str, spec: Any) -> None:
         """Inject the current of a ``linear``, ``pulse`` or ``sinusoidal`` input into its nodes."""
         nest_ids = []
+        weights = []
         for population, collection in self._node_collections.items():
             ids = self._node_set_ids(spec.node_set, population)
             nest_ids.extend(np.asarray(collection.tolist(), dtype=np.int64)[ids])
+            weights.extend(self._clamp_weights[population][ids])
         if not nest_ids:
             msg = f"Input '{name}': node set '{spec.node_set}' contains no nest_point node."
+            raise ValueError(msg)
+        if np.isnan(weights).any():
+            msg = (
+                f"Input '{name}': node set '{spec.node_set}' contains nodes of "
+                f"{sorted(CAPACITANCE_FREE_MODELS)} without a /0/{CAPACITANCE} attribute. These "
+                "models have no capacitance and take a current as dv/dt, so a current clamp "
+                f"needs each node's {CAPACITANCE} (pF)."
+            )
             raise ValueError(msg)
         dt = self.dt
         window = current_clamps.Window.of(float(spec.delay), float(spec.duration), dt)
@@ -502,7 +530,14 @@ class NestSonataNetwork:
                 )
             parameters = current_clamps.step_current(steps, dt)
             generator = nest.Create("step_current_generator", params=parameters)
-        nest.Connect(generator, nest.NodeCollection(sorted(nest_ids)), "all_to_all", {"delay": dt})
+        order = np.argsort(nest_ids)
+        # NEST scales a generator's current by the weight of each connection
+        nest.Connect(
+            generator,
+            nest.NodeCollection(np.asarray(nest_ids)[order].tolist()),
+            "all_to_all",
+            {"delay": dt, "weight": np.asarray(weights)[order].reshape(-1, 1)},
+        )
         self._current_generators[name] = generator
 
     def _replay_population(

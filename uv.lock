@@ -2642,7 +2642,7 @@ requires-dist = [
     { name = "python-multipart", marker = "extra == 'service'" },
     { name = "scipy" },
     { name = "sentry-sdk", marker = "extra == 'service'", specifier = ">=2.65.0" },
-    { name = "sonata-simplify", extras = ["reduction", "simulation"], marker = "extra == 'simplification'", specifier = ">=0.4.1", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
+    { name = "sonata-simplify", extras = ["reduction", "simulation"], marker = "extra == 'simplification'", specifier = ">=0.4.2", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "starlette", marker = "extra == 'service'" },
     { name = "ultraliser", marker = "extra == 'meshing'", specifier = ">=3.0.6", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "uvicorn", marker = "extra == 'service'" },
@@ -3590,7 +3590,7 @@ wheels = [
 
 [[package]]
 name = "sonata-simplify"
-version = "0.4.1"
+version = "0.4.2"
 source = { registry = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" }
 dependencies = [
     { name = "click" },
@@ -3600,14 +3600,15 @@ dependencies = [
     { name = "scipy" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.4.1/sonata_simplify-0.4.1.tar.gz", hash = "sha512:91b0da49426203a3d8a9a37184f28fdab3b4860c432a96c1efab253bbdc0583e1733a080c9a8808127ccd19ba27a14197c3d788849a15d821b22c7d2b06a950e", size = 2743791, upload-time = "2026-12-07T16:32:28.578Z" }
+sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.4.2/sonata_simplify-0.4.2.tar.gz", hash = "sha512:be03d71f8ad8405f22153c2448f84414c3d1350113e06988fa041f9e4d2d8bf2a5c1d472381125c6e2071953d9faa458e64ffe25f6c5017cc47c8a362ebc94d5", size = 2763358, upload-time = "2026-12-11T19:17:54.407Z" }
 wheels = [
-    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.4.1/sonata_simplify-0.4.1-py3-none-any.whl", hash = "sha512:b313522284580dfad16ad93b4247f4bcc642b43a8b64f040f87870e136e6481b016f74131b884a9b2ddda14ab110d469df6924777d170fa4bd85000ac4495ef0", size = 440339, upload-time = "2026-12-07T16:32:28.03Z" },
+    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.4.2/sonata_simplify-0.4.2-py3-none-any.whl", hash = "sha512:9ee40ff37417573e561420c3a44b8c2728098c6e15ef53676cbe25b40f4d7a35cc5ab92118de4ff26aa1ae075d3208c4846611482b8abb3df6808a22e16e2d5c", size = 449639, upload-time = "2026-12-11T19:17:53.933Z" },
 ]
 
 [package.optional-dependencies]
 reduction = [
     { name = "dill" },
+    { name = "morph-tool" },
     { name = "nest-neat" },
     { name = "neuron" },
     { name = "neuron-reduce" },
