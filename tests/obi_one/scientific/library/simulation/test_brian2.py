@@ -460,6 +460,51 @@ def test_linear_current_stim():
     npt.assert_array_equal(res, [0.0, 0.0, 1.0, 2.0, 3.0, 4.0])
 
 
+def _linear_currents(amp_start, amp_end, delay, duration, simulation_length, dt):
+    config = {
+        "run": {"tstop": simulation_length, "dt": dt, "random_seed": 42},
+        "target_simulator": "Brian2",
+        "network": str(DATA / "circuit_config.json"),
+        "inputs": {
+            "linear": {
+                "input_type": "current_clamp",
+                "module": "linear",
+                "amp_start": amp_start,
+                "amp_end": amp_end,
+                "delay": delay,
+                "duration": duration,
+                "node_set": "0",
+            }
+        },
+    }
+    sc = libsonata.SimulationConfig(json.dumps(config), ".")
+    return test_module.Linear(sc.input("linear"))._get_currents(dt, simulation_length)
+
+
+@pytest.mark.parametrize("dt", [1.0, 0.1])
+def test_linear_current_stim_ends_after_duration(dt):
+    """A step from 200 to 800 ms in a 1000 ms run stops at 800 ms, not at the end of the run."""
+    res = _linear_currents(1.0, 1.0, 200, 600, 1000, dt)
+    on = np.flatnonzero(res) * dt
+    assert on[0] == pytest.approx(200)
+    assert on[-1] == pytest.approx(800)
+
+
+def test_linear_current_stim_ramp_reaches_amp_end_at_the_end():
+    """A ramp from 0 to 1 nA over 200-600 ms reaches 1 nA at 600 ms and then stops."""
+    res = _linear_currents(0.0, 1.0, 200, 400, 1000, 1.0)
+    assert res[400] == pytest.approx(0.5)
+    assert res[600] == pytest.approx(1.0)
+    assert not res[601:].any()
+
+
+def test_linear_current_stim_past_the_end_of_the_run():
+    """A ramp cut by the end of the run stops at the value it has reached by then."""
+    res = _linear_currents(0.0, 1.0, 600, 800, 1000, 1.0)
+    assert not res[600]
+    assert res[1000] == pytest.approx(0.5)
+
+
 # `frequency` is in hertz while `dt`, `delay`, `width` and `duration` are in milliseconds, so a
 # pulse every 0.5 ms is 2000 Hz, not 2 Hz. See `test_pulse_frequency_is_in_hertz` for a case at a
 # rate a caller would actually ask for.

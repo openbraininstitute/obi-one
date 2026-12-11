@@ -188,7 +188,7 @@ class Linear(CurrentStimulator):
         ret = np.zeros(n_total, dtype=np.float32)
         n_delay = math.ceil(self.config.delay / dt)
         if self.config.delay + self.config.duration <= simulation_length:
-            n_ramp = math.ceil((self.config.delay + self.config.duration) / dt) + 1
+            n_ramp = math.ceil(self.config.duration / dt) + 1
             amp_end = self.config.amp_end
         else:
             n_ramp = math.ceil((simulation_length - self.config.delay) / dt) + 1
