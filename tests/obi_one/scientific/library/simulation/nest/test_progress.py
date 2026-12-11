@@ -180,5 +180,5 @@ def test_tstop_off_the_time_grid_is_an_error(tmp_path, overrides):
     network = NestSonataNetwork(circuit.simulation_config)
     network.BuildNetwork()
 
-    with pytest.raises(ValueError, match=r"run.tstop \(20.06 ms\) must be a multiple of run.dt"):
+    with pytest.raises(ValueError, match=r"run.tstop \(20.06 ms\) must be a multiple of 0.1 ms"):
         network.Simulate()

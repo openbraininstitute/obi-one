@@ -1,5 +1,4 @@
 import abc
-import math
 from typing import ClassVar, override
 
 from libsonata import SimulatorType
@@ -29,6 +28,7 @@ from obi_one.scientific.library.simulation.nest.constants import (
     NEURON_TYPES,
     NODE_TYPES,
 )
+from obi_one.scientific.library.simulation.nest.steps import steps_of
 from obi_one.scientific.tasks.generate_simulations.config.base import (
     BaseSimulationScanConfig,
     BlockGroup,
@@ -246,14 +246,10 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
             self._check_neuron_sets_resolve(circuit)
 
         tstop = sonata_config["run"]["tstop"]
-        if not math.isclose(
-            round(tstop / self.timestep) * self.timestep, tstop, rel_tol=1e-9, abs_tol=1e-9
-        ):
-            msg = (
-                f"The Duration ({tstop} ms) of a NEST simulation must be a multiple of"
-                f" {self.timestep} ms."
-            )
-            raise ConfigValidationError(msg)
+        try:
+            steps_of(tstop, self.timestep, "The Duration of a NEST simulation")
+        except ValueError as error:
+            raise ConfigValidationError(str(error)) from error
 
         try:
             connection_overrides.parse_overrides(

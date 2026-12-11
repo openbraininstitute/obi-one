@@ -391,7 +391,9 @@ class TestRefusedAtGeneration:
 
         with pytest.raises(
             ConfigValidationError,
-            match=re.escape("The Duration (20.01 ms) of a NEST simulation must be a multiple"),
+            match=re.escape(
+                "The Duration of a NEST simulation (20.01 ms) must be a multiple of 0.025 ms"
+            ),
         ):
             generate(config, tmp_path / "out")
         assert not (tmp_path / "out" / "0" / "simulation_config.json").exists()
