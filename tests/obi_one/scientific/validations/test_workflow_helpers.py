@@ -293,6 +293,25 @@ class TestWorkflowSetup:
             workflow.setup(ENTITY_ID, client)
         self._assert_one_lifecycle_update(client, EntityLifecycleStatus.disqualified)
 
+    def test_invalid_hoc_declarations_disqualify(self, tmp_path):
+        client = self._default_client()
+        workflow = MEModelValidationWorkflow(output_dir=tmp_path, validation_profile="default")
+        with ExitStack() as stack:
+            for p in self._patches(
+                tmp_path, sim_config=SimulatorConfig(celsius=34.0, v_init=-70.0)
+            ):
+                stack.enter_context(p)
+            stack.enter_context(
+                patch.object(
+                    workflow_module,
+                    "extract_simulator_config_from_hoc",
+                    side_effect=ValueError("conflicting celsius values: [25.0, 34.0]"),
+                )
+            )
+            stack.enter_context(pytest.raises(MEModelLoadError, match="conflicting celsius"))
+            workflow.setup(ENTITY_ID, client)
+        self._assert_one_lifecycle_update(client, EntityLifecycleStatus.disqualified)
+
     def test_missing_nrnivmodl_does_not_disqualify(self, tmp_path):
         client = self._default_client()
         workflow = MEModelValidationWorkflow(output_dir=tmp_path, validation_profile="default")

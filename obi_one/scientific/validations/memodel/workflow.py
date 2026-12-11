@@ -417,7 +417,11 @@ class MEModelValidationWorkflow(ValidationWorkflow[MEModelWorkflowContext]):
             MEModelLoadError: If the artifact is at fault. Environment problems (a missing
                 ``nrnivmodl``) and bugs in our own code propagate unchanged.
         """
-        hoc_config = extract_simulator_config_from_hoc(downloaded.hoc_path)
+        try:
+            hoc_config = extract_simulator_config_from_hoc(downloaded.hoc_path)
+        except ValueError as error:  # conflicting or partial celsius/v_init declarations
+            message = f"HOC of MEModel {entity_id} has invalid simulator declarations: {error}"
+            raise MEModelLoadError(message) from error
         if hoc_config is None:
             simulator_config = self.validation_profile.simulator_config_fallback
             logger.warning(

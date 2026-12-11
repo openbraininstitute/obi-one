@@ -22,9 +22,9 @@ class InvalidValidationContextError(ValueError):
 class MEModelLoadError(InvalidValidationContextError):
     """Raised when the downloaded MEModel artifact itself cannot be loaded.
 
-    Only artifact faults use this error (nrnivmodl rejects the model's mechanisms, no usable
-    morphology, NEURON/HOC fails building the Cell, ``check_simulator()`` rejects the
-    configuration). Environment problems and bugs in our own code must not use it, because it
+    Only artifact faults use this error (invalid ``celsius``/``v_init`` declarations in the
+    HOC, nrnivmodl rejects the model's mechanisms, no usable morphology, NEURON/HOC fails
+    building the Cell, ``check_simulator()`` rejects the configuration). Environment problems and bugs in our own code must not use it, because it
     is what causes the MEModel to be disqualified.
     """
 
