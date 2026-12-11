@@ -93,7 +93,7 @@ def test_stage_ion_channel_models_as_circuit(monkeypatch, tmp_path):
     mock_me_model = MagicMock()
 
     monkeypatch.setattr(
-        "obi_one.scientific.library.simulation.neuron.staging.stage_sonata_from_config",
+        "obi_one.scientific.library.ion_channel_model_circuit.stage_sonata_from_config",
         mock_stage_sonata,
     )
     monkeypatch.setattr(
@@ -130,6 +130,7 @@ def test_stage_ion_channel_models_as_circuit(monkeypatch, tmp_path):
         client=mock_client,
         ion_channel_model_data={"ic1": {"id": "ic1", "conductance": 1.23}},
         output_dir=mock_output_dir,
+        radius=12.6157 / 2,
     )
     mock_me_model.assert_called_once_with(
         name="single_cell", path=str(mock_output_dir / "circuit.json")
