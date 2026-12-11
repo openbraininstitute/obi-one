@@ -25,9 +25,12 @@ from entitysdk import Client
 from entitysdk.downloaders.memodel import download_memodel
 from entitysdk.models import MEModel
 from entitysdk.schemas.memodel import DownloadedMEModel
+from entitysdk.types import EntityLifecycleStatus
 
+from obi_one.db_sdk.db_sdk import update_entity_lifecycle_status
 from obi_one.scientific.validations.base import (
     InvalidValidationContextError,
+    MEModelLoadError,
     ValidationWorkflow,
     WorkflowContext,
 )
@@ -46,7 +49,13 @@ logger = logging.getLogger(__name__)
 
 
 def _compile_mechanisms(mechanisms_dir: Path, output_dir: Path) -> None:
-    """Compile model mechanisms and fail before Cell construction on errors."""
+    """Compile model mechanisms and fail before Cell construction on errors.
+
+    Raises:
+        InvalidValidationContextError: If ``nrnivmodl`` is not installed. This is a worker
+            problem, not a fault of the model.
+        MEModelLoadError: If ``nrnivmodl`` exits non-zero for the model's mechanisms.
+    """
     logger.info("Compiling mechanisms from: %s", mechanisms_dir)
     try:
         subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
@@ -66,7 +75,7 @@ def _compile_mechanisms(mechanisms_dir: Path, output_dir: Path) -> None:
             f"stdout:\n{error.stdout or ''}\n"
             f"stderr:\n{error.stderr or ''}"
         )
-        raise InvalidValidationContextError(message) from error
+        raise MEModelLoadError(message) from error
 
 
 def _load_compiled_mechanisms(output_dir: Path) -> Path:
@@ -155,7 +164,7 @@ def _select_morphology_path(downloaded: DownloadedMEModel, entity_id: str) -> Pa
     """
     if not downloaded.morphology_paths:
         message = f"No morphology was downloaded for MEModel {entity_id}."
-        raise InvalidValidationContextError(message)
+        raise MEModelLoadError(message)
     by_suffix = {path.suffix.lower(): path for path in downloaded.morphology_paths}
     for suffix in (".asc", ".swc"):
         if suffix in by_suffix:
@@ -164,7 +173,7 @@ def _select_morphology_path(downloaded: DownloadedMEModel, entity_id: str) -> Pa
         f"No .asc or .swc morphology was downloaded for MEModel {entity_id}; "
         f"got {[p.name for p in downloaded.morphology_paths]}."
     )
-    raise InvalidValidationContextError(message)
+    raise MEModelLoadError(message)
 
 
 def _resolve_rheobase(
@@ -226,7 +235,7 @@ def _verify_simulator_configuration(simulator_config: SimulatorConfig) -> None:
             "Loaded HOC check_simulator() rejected the applied validation "
             f"configuration celsius={actual_celsius}, v_init={actual_v_init}."
         )
-        raise InvalidValidationContextError(message) from error
+        raise MEModelLoadError(message) from error
 
 
 @dataclass
@@ -292,8 +301,13 @@ class MEModelValidationWorkflow(ValidationWorkflow[MEModelWorkflowContext]):
         self.custom_tests = custom_tests or []
         self.validation_profile = get_validation_profile(validation_profile)
 
-    def setup(self, entity_id: str, client: Client) -> MEModelWorkflowContext:  # ruff: ignore[too-many-locals]
+    def setup(self, entity_id: str, client: Client) -> MEModelWorkflowContext:
         """Download and prepare the MEModel and compute required properties.
+
+        If the artifact cannot be loaded (see ``MEModelLoadError``) the MEModel is set to
+        ``disqualified`` and the error is re-raised. A successful load sets a
+        ``disqualified`` MEModel back to ``active``, as circuit validation does for circuits.
+        Other statuses (e.g. ``draft``) are left unchanged.
 
         Args:
             entity_id: MEModel entity ID on the platform.
@@ -308,9 +322,116 @@ class MEModelValidationWorkflow(ValidationWorkflow[MEModelWorkflowContext]):
 
         # Fetch metadata
         memodel = client.get_entity(entity_type=MEModel, entity_id=UUID(entity_id))
-        # Download assets into absolute output_dir
+
+        # Calibration problems are configuration errors, not a broken artifact, so they
+        # are resolved before the disqualify boundary below.
+        calibration = getattr(memodel, "calibration_result", None)
+        holding_current = _resolve_holding_current(calibration, self.validation_profile)
+        threshold_current = calibration.threshold_current if calibration else None
+
+        # A failed download may be transient (network, server), so it never disqualifies.
         downloaded = download_memodel(client, memodel=memodel, output_dir=str(self.output_dir))
-        hoc_config = extract_simulator_config_from_hoc(downloaded.hoc_path)
+
+        try:
+            cell, simulator_config = self._build_cell(
+                downloaded, entity_id, holding_current, threshold_current
+            )
+        except MEModelLoadError:
+            # The downloaded artifact cannot be built into a Cell, so no task can use
+            # it: mark it disqualified, then re-raise so the run still fails. Other errors
+            # (missing nrnivmodl, bugs in our code) are not the model's fault and propagate.
+            self._mark_disqualified(client, entity_id)
+            raise
+        if memodel.lifecycle_status == EntityLifecycleStatus.disqualified:
+            self._mark_active(client, entity_id)
+
+        rheobase = _resolve_rheobase(self.validation_profile, cell, threshold_current)
+
+        # Compute Rin for profiles that use voltage-based currents. Reuse the
+        # calibrated value when available so the workflow matches platform data;
+        # otherwise use the same calculation as the legacy validation workflow.
+        rin = self._resolve_rin(calibration, cell, rheobase)
+
+        # Prepare output directory for figures
+        cell_name = memodel.name or entity_id
+        out_dir = self.output_dir / cell_name
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        if rin is None:
+            logger.info("Setup complete. Rheobase=%.4f nA", rheobase)
+        else:
+            logger.info("Setup complete. Rheobase=%.4f nA, Rin=%.4f MOhm", rheobase, rin)
+
+        return MEModelWorkflowContext(
+            entity_id=entity_id,
+            template_params=cell.template_params,
+            rheobase=rheobase,
+            rin=rin,
+            simulator_config=simulator_config,
+            out_dir=out_dir,
+            extra={"cell": cell, "memodel": memodel},
+        )
+
+    @staticmethod
+    def _mark_disqualified(client: Client, entity_id: str) -> None:
+        """Set the MEModel to ``disqualified`` without masking the load error.
+
+        Called while a load error is being handled. If the lifecycle update itself
+        fails (e.g. the client may not edit this entity), that is logged here so the
+        caller can still re-raise the original load error.
+        """
+        try:
+            update_entity_lifecycle_status(
+                client=client,
+                entity_id=UUID(entity_id),
+                entity_type=MEModel,
+                lifecycle_status=EntityLifecycleStatus.disqualified,
+            )
+        except Exception:
+            logger.exception("Could not mark MEModel %s as disqualified", entity_id)
+        else:
+            logger.info("MEModel %s marked as disqualified: it cannot be loaded", entity_id)
+
+    @staticmethod
+    def _mark_active(client: Client, entity_id: str) -> None:
+        """Set a previously disqualified MEModel back to ``active`` after a successful load.
+
+        A failing lifecycle update is logged and does not fail the validation run.
+        """
+        try:
+            update_entity_lifecycle_status(
+                client=client,
+                entity_id=UUID(entity_id),
+                entity_type=MEModel,
+                lifecycle_status=EntityLifecycleStatus.active,
+            )
+        except Exception:
+            logger.exception("Could not set MEModel %s back to active", entity_id)
+        else:
+            logger.info("MEModel %s set back to active: it loaded successfully", entity_id)
+
+    def _build_cell(
+        self,
+        downloaded: DownloadedMEModel,
+        entity_id: str,
+        holding_current: float,
+        threshold_current: float | None,
+    ) -> tuple[Any, SimulatorConfig]:
+        """Build a Cell from the downloaded artifact.
+
+        Covers the HOC simulator contract, mechanism compilation and loading,
+        morphology selection and Cell construction. A failure here means no task can
+        use the artifact, which the caller turns into a ``disqualified`` status.
+
+        Raises:
+            MEModelLoadError: If the artifact is at fault. Environment problems (a missing
+                ``nrnivmodl``) and bugs in our own code propagate unchanged.
+        """
+        try:
+            hoc_config = extract_simulator_config_from_hoc(downloaded.hoc_path)
+        except ValueError as error:  # conflicting or partial celsius/v_init declarations
+            message = f"HOC of MEModel {entity_id} has invalid simulator declarations: {error}"
+            raise MEModelLoadError(message) from error
         if hoc_config is None:
             simulator_config = self.validation_profile.simulator_config_fallback
             logger.warning(
@@ -342,19 +463,11 @@ class MEModelValidationWorkflow(ValidationWorkflow[MEModelWorkflowContext]):
         from bluecellulab.simulation.neuron_globals import (  # ruff: ignore[import-outside-top-level]
             set_neuron_globals,
         )
-        from bluecellulab.tools import (  # ruff: ignore[import-outside-top-level]
-            calculate_input_resistance,
-        )
 
         set_neuron_globals(
             temperature=simulator_config.celsius,
             v_init=simulator_config.v_init,
         )
-
-        # Get holding/threshold from calibration if available
-        calibration = getattr(memodel, "calibration_result", None)
-        holding_current = _resolve_holding_current(calibration, self.validation_profile)
-        threshold_current = calibration.threshold_current if calibration else None
 
         emodel_properties = EmodelProperties(
             threshold_current=threshold_current or 0.1,
@@ -364,60 +477,56 @@ class MEModelValidationWorkflow(ValidationWorkflow[MEModelWorkflowContext]):
 
         morphology_path = _select_morphology_path(downloaded, entity_id)
 
-        cell = Cell(
-            template_path=downloaded.hoc_path,
-            morphology_path=morphology_path,
-            template_format="v6",
-            emodel_properties=emodel_properties,
-        )
+        try:
+            cell = Cell(
+                template_path=downloaded.hoc_path,
+                morphology_path=morphology_path,
+                template_format="v6",
+                emodel_properties=emodel_properties,
+            )
+        except RuntimeError as error:  # NEURON/HOC errors surface as RuntimeError
+            message = f"NEURON could not build a Cell for MEModel {entity_id}: {error}"
+            raise MEModelLoadError(message) from error
         _verify_simulator_configuration(simulator_config)
 
-        rheobase = _resolve_rheobase(self.validation_profile, cell, threshold_current)
+        return cell, simulator_config
 
-        # Compute Rin for profiles that use voltage-based currents. Reuse the
-        # calibrated value when available so the workflow matches platform data;
-        # otherwise use the same calculation as the legacy validation workflow.
-        rin = None
-        if self.validation_profile.requires_rin:
-            calibrated_rin = getattr(calibration, "rin", None)
-            if calibrated_rin is not None:
-                rin = float(calibrated_rin)
+    def _resolve_rin(self, calibration: Any, cell: Any, rheobase: float) -> float | None:
+        """Return Rin for profiles that need it, or None when not required.
 
-            if rin is None or not math.isfinite(rin) or rin <= 0.0:
-                rin = calculate_input_resistance(
-                    template_path=cell.template_params.template_filepath,
-                    morphology_path=cell.template_params.morph_filepath,
-                    template_format=cell.template_params.template_format,
-                    emodel_properties=cell.template_params.emodel_properties,
-                    current_delta=-0.2 * rheobase,
-                )
+        Reuses the calibrated value when present; otherwise computes it as the legacy
+        workflow did. This runs after the Cell is built, so it is not part of the
+        load/disqualify boundary: a model that loads but yields an unusable Rin is a
+        configuration error, not an unloadable artifact.
+        """
+        if not self.validation_profile.requires_rin:
+            return None
 
-            if not math.isfinite(rin) or rin <= 0.0:
-                message = (
-                    f"Validation profile '{self.validation_profile.profile_name}' "
-                    f"requires a positive finite Rin; got {rin!r}."
-                )
-                raise InvalidValidationContextError(message)
-
-        # Prepare output directory for figures
-        cell_name = memodel.name or entity_id
-        out_dir = self.output_dir / cell_name
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        if rin is None:
-            logger.info("Setup complete. Rheobase=%.4f nA", rheobase)
-        else:
-            logger.info("Setup complete. Rheobase=%.4f nA, Rin=%.4f MOhm", rheobase, rin)
-
-        return MEModelWorkflowContext(
-            entity_id=entity_id,
-            template_params=cell.template_params,
-            rheobase=rheobase,
-            rin=rin,
-            simulator_config=simulator_config,
-            out_dir=out_dir,
-            extra={"cell": cell, "memodel": memodel},
+        from bluecellulab.tools import (  # ruff: ignore[import-outside-top-level]
+            calculate_input_resistance,
         )
+
+        rin = None
+        calibrated_rin = getattr(calibration, "rin", None)
+        if calibrated_rin is not None:
+            rin = float(calibrated_rin)
+
+        if rin is None or not math.isfinite(rin) or rin <= 0.0:
+            rin = calculate_input_resistance(
+                template_path=cell.template_params.template_filepath,
+                morphology_path=cell.template_params.morph_filepath,
+                template_format=cell.template_params.template_format,
+                emodel_properties=cell.template_params.emodel_properties,
+                current_delta=-0.2 * rheobase,
+            )
+
+        if not math.isfinite(rin) or rin <= 0.0:
+            message = (
+                f"Validation profile '{self.validation_profile.profile_name}' "
+                f"requires a positive finite Rin; got {rin!r}."
+            )
+            raise InvalidValidationContextError(message)
+        return rin
 
     def get_tests(self, context: MEModelWorkflowContext) -> list[ValidationTest]:
         """Return profile-provided tests plus any custom tests.
