@@ -244,11 +244,14 @@ class TestOverwriteExisting:
         # New figure + details are re-uploaded.
         assert mock_client.upload_file.call_count >= 1
 
-    def test_permission_error_on_forbidden_update(self, mock_client, sample_test_result, tmp_path):
+    @pytest.mark.parametrize("status_code", [403, 404])
+    def test_permission_error_on_forbidden_update(
+        self, mock_client, sample_test_result, tmp_path, status_code
+    ):
         search_iter = MagicMock()
         search_iter.all.return_value = [self._existing()]
         mock_client.search_entity.return_value = search_iter
-        mock_client.update_entity.side_effect = _entitysdk_error(403)
+        mock_client.update_entity.side_effect = _entitysdk_error(status_code)
 
         with pytest.raises(ValidationResultPermissionError, match="Not authorized"):
             register_outcome(

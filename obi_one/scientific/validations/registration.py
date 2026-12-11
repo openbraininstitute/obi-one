@@ -38,10 +38,17 @@ class ValidationResultPermissionError(PermissionError):
     """
 
 
-def _is_forbidden(exc: EntitySDKError) -> bool:
-    """Return True if the error was caused by a 403 Forbidden response."""
+def _is_not_writable(exc: EntitySDKError) -> bool:
+    """Return True if the server refused a write because the caller doesn't own the entity.
+
+    entitycore answers 404 when updating an entity of another project, and 403 when deleting
+    one of its assets.
+    """
     cause = exc.__cause__
-    return isinstance(cause, HTTPStatusError) and cause.response.status_code == HTTPStatus.FORBIDDEN
+    return isinstance(cause, HTTPStatusError) and cause.response.status_code in {
+        HTTPStatus.FORBIDDEN,
+        HTTPStatus.NOT_FOUND,
+    }
 
 
 @dataclass
@@ -188,7 +195,7 @@ def _update_existing(
 
     Raises:
         ValidationResultPermissionError: If the existing result or its assets are
-            owned by another user and cannot be updated/replaced (HTTP 403).
+            owned by another user and cannot be updated/replaced (HTTP 403 or 404).
     """
     entity_id = _result_id(existing)
     # The details text is persisted separately as an asset via _upload_details below,
@@ -215,7 +222,7 @@ def _update_existing(
         if out_dir:
             _upload_details(client, entity_id, test_result.name, test_result.details, out_dir)
     except EntitySDKError as exc:
-        if _is_forbidden(exc):
+        if _is_not_writable(exc):
             msg = (
                 f"Not authorized to overwrite ValidationResult '{test_result.name}' "
                 f"(id={entity_id}). It is likely owned by another user or a service "
