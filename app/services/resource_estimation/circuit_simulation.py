@@ -21,41 +21,41 @@ class MemoryModel(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    gb_per_rank: float = 34.9 * MIB
-    gb_per_replay_spike_per_rank: float = 41.4 * BYTE
-    gb_per_rank_with_lfp: float = 6.5 * MIB
-    gb_per_cell: float = 5.55 * MIB
-    gb_per_synapse: float = 3.07 * KIB
-    gb_per_replayed_synapse: float = 2.05 * KIB
+    per_rank_gb: float = 34.9 * MIB
+    per_replay_spike_per_rank_gb: float = 41.4 * BYTE
+    per_rank_with_lfp_gb: float = 6.5 * MIB
+    per_cell_gb: float = 5.55 * MIB
+    per_synapse_gb: float = 3.07 * KIB
+    per_replayed_synapse_gb: float = 2.05 * KIB
     lfp_weights_factor: float = 1.04
     peak_memory_safety_factor: float = 1.15
     reserved_node_memory_fraction: float = 0.1
-    min_gb_per_cell: float = 0.03
-    uncounted_gb_per_cell: float = 0.09
+    per_cell_floor_gb: float = 0.03
+    per_uncounted_cell_gb: float = 0.09
 
-    def gb_per_node(self, ranks: int, spikes: int, *, lfp: bool) -> float:
+    def per_node_gb(self, ranks: int, spikes: int, *, lfp: bool) -> float:
         """Return the memory loaded in full in each node, however many nodes run the simulation.
 
         Every rank holds its own baseline and reads all the replay spikes, so each node needs
         this whole amount: more nodes do not reduce it.
         """
-        per_rank = self.gb_per_rank + self.gb_per_replay_spike_per_rank * spikes
+        per_rank = self.per_rank_gb + self.per_replay_spike_per_rank_gb * spikes
         if lfp:
-            per_rank += self.gb_per_rank_with_lfp
+            per_rank += self.per_rank_with_lfp_gb
         return self.peak_memory_safety_factor * ranks * per_rank
 
-    def gb_shared_by_nodes(
+    def shared_by_nodes_gb(
         self, cells: int, synapses: int, replayed: int, lfp_weights_gb: float
     ) -> float:
         """Return the memory shared by all the nodes, in total.
 
         Each cell, with its synapses and LFP weights, is on one rank only, so the nodes divide
-        this amount among them: each holds its share of it, on top of ``gb_per_node``.
+        this amount among them: each holds its share of it, on top of ``per_node_gb``.
         """
         return self.peak_memory_safety_factor * (
-            self.gb_per_cell * cells
-            + self.gb_per_synapse * synapses
-            + self.gb_per_replayed_synapse * replayed
+            self.per_cell_gb * cells
+            + self.per_synapse_gb * synapses
+            + self.per_replayed_synapse_gb * replayed
             + self.lfp_weights_factor * lfp_weights_gb
         )
 
@@ -85,8 +85,8 @@ def lfp_weights_gb(config: models.Simulation, db_client: Client) -> float:
     return worst_case_fraction_of_weights * weights * BYTE
 
 
-def nodes_per_cell(gb_per_cell: float, cells: int, instance: ClusterInstanceInfo) -> int:
-    return math.ceil(gb_per_cell * cells / instance.memory_per_instance_gb)
+def nodes_per_cell(per_cell_gb: float, cells: int, instance: ClusterInstanceInfo) -> int:
+    return math.ceil(per_cell_gb * cells / instance.memory_per_instance_gb)
 
 
 def simulation_nodes(
@@ -99,14 +99,14 @@ def simulation_nodes(
     # 0: not counted (simulations from before the counts, or not countable).
     synapses = config.number_synapses
     if not synapses:
-        return nodes_per_cell(MEMORY_MODEL.uncounted_gb_per_cell, cells, instance)
+        return nodes_per_cell(MEMORY_MODEL.per_uncounted_cell_gb, cells, instance)
     spikes = config.number_spikes_in_replay
     replayed = config.number_synapses_in_replay
 
-    per_node = MEMORY_MODEL.gb_per_node(
+    per_node = MEMORY_MODEL.per_node_gb(
         instance.ranks_per_instance, spikes, lfp=bool(config.recording_arrays)
     )
-    shared = MEMORY_MODEL.gb_shared_by_nodes(
+    shared = MEMORY_MODEL.shared_by_nodes_gb(
         cells, synapses, replayed, lfp_weights_gb(config, db_client)
     )
     usable = (1 - MEMORY_MODEL.reserved_node_memory_fraction) * instance.memory_per_instance_gb
@@ -124,7 +124,7 @@ def simulation_nodes(
         )
     nodes = max(
         math.ceil(shared / room),
-        nodes_per_cell(MEMORY_MODEL.min_gb_per_cell, cells, instance),
+        nodes_per_cell(MEMORY_MODEL.per_cell_floor_gb, cells, instance),
     )
     if instance.max_instances is not None and nodes > instance.max_instances:
         raise ApiError(
