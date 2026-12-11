@@ -69,7 +69,7 @@ class TestSimplificationConfig:
         "algorithm",
         [
             AdexNestAlgorithm(),
-            RossertDetailedAlgorithm(filter_poles=3, filter_method="impedance"),
+            RossertDetailedAlgorithm(filter_method="impedance"),
             RossertGifAlgorithm(strict_filters=False, failure_policy="report_only"),
         ],
     )

@@ -11,8 +11,9 @@ from obi_one.scientific.tasks.circuit_simplification.algorithms.metadata import 
 )
 
 # sonata_simplify fits 1-4 poles; 1 and 2 map to dedicated ProbFilt mods, 3-4 use the
-# zero-padded ProbFilt5 mods.
-MAX_FILTER_POLES = 4
+# zero-padded ProbFilt5 mods. Only 1 is offered until simulators load synapse models shipped
+# with the circuit (openbraininstitute/prod-circuit-simulation#279).
+MAX_FILTER_POLES = 1
 FilterPoles = Annotated[int, Field(ge=1, le=MAX_FILTER_POLES)]
 
 
@@ -23,8 +24,8 @@ class FilterAlgorithm(SimplificationAlgorithm):
         default=1,
         title="Filter poles",
         description=(
-            "Number of exponential poles of the Rössert synaptic correction filter fit"
-            f" (1-{MAX_FILTER_POLES}). More poles capture several dendritic time constants."
+            "Number of exponential poles of the Rössert synaptic correction filter fit."
+            " Only 1 for now."
         ),
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.INT_PARAMETER_SWEEP},
     )

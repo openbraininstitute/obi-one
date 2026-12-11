@@ -113,7 +113,7 @@ class TestAlgorithmBlocks:
         }
 
     @pytest.mark.parametrize("algorithm_class", FILTER_ALGORITHM_CLASSES)
-    @pytest.mark.parametrize("poles", [0, 5])
+    @pytest.mark.parametrize("poles", [0, 2])
     def test_filter_poles_out_of_range_rejected(self, algorithm_class, poles):
         with pytest.raises(ValueError, match="filter_poles"):
             algorithm_class(filter_poles=poles)
@@ -125,7 +125,7 @@ class TestAlgorithmBlocks:
 
     @pytest.mark.parametrize("algorithm_class", FILTER_ALGORITHM_CLASSES)
     def test_filter_poles_can_be_scanned(self, algorithm_class):
-        assert algorithm_class(filter_poles=[1, 2, 4]).filter_poles == [1, 2, 4]
+        assert algorithm_class(filter_poles=[1]).filter_poles == [1]
 
     def test_neat_runs_subprocess_with_task_interpreter(self):
         assert NeatReductionAlgorithm().pipeline_kwargs() == {
@@ -206,11 +206,11 @@ class TestExecuteOptions:
     ):
         config = TestTaskExecution._make_config(tmp_path, algorithm=algorithm_class.algorithm_name)
         config.algorithm = algorithm_class(
-            filter_poles=2, filter_method="impedance", strict_filters=False
+            filter_poles=1, filter_method="impedance", strict_filters=False
         )
         kwargs = _run(config, tmp_path, mock_pipeline)
         assert kwargs["simplification_mode"] == algorithm_class.algorithm_name
-        assert kwargs["filter_poles"] == 2
+        assert kwargs["filter_poles"] == 1
         assert kwargs["filter_method"] == "impedance"
         assert kwargs["strict_filters"] is False
 
