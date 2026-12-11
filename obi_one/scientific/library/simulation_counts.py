@@ -67,9 +67,9 @@ def replayed_synapses(
 def replay_spike_files(sonata_config: dict, directory: Path) -> list[Path]:
     """Return the spike files of the replay inputs in a SONATA simulation config."""
     return [
-        Path(directory, config["spike_file"])
+        Path(directory, config[SONATA.SPIKE_FILE])
         for config in sonata_config.get("inputs", {}).values()
-        if config.get("module") == SONATA.SPIKE_STIMULUS_MODULE and config.get("spike_file")
+        if config.get("module") == SONATA.SPIKE_STIMULUS_MODULE and config.get(SONATA.SPIKE_FILE)
     ]
 
 

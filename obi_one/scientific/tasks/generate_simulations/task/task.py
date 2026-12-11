@@ -586,7 +586,7 @@ class GenerateSimulationTask(Task):
                     )
                 except Exception:  # ruff: ignore[blind-except]
                     # The counts are optional: the estimator falls back to the neurons.
-                    L.warning("The synapses of circuit %s are not counted", circuit, exc_info=True)
+                    L.exception("The synapses of circuit %s are not counted", circuit)
 
             db_client.update_entity(
                 entity_id=self.config.single_entity.id,

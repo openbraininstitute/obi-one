@@ -67,7 +67,11 @@ def lfp_weights_gb(config: models.Simulation, db_client: Client) -> float:
         matrices = db_client.select_assets(
             array, {"label": AssetLabel.electrode_array_weight_matrix}
         )
-        weights += sum(asset.size or 0 for asset in matrices)
+        for asset in matrices:
+            if asset.size is None:
+                msg = f"The weight matrix {asset.id} of recording array {array.id} has no size"
+                raise ApiError(message=msg, error_code=ApiErrorCode.RESOURCE_ESTIMATION_ERROR)
+            weights += asset.size
     return worst_case_fraction_of_weights * weights * BYTE
 
 
@@ -160,14 +164,19 @@ def estimate_task_resources(
             error_code=ApiErrorCode.RESOURCE_ESTIMATION_ERROR,
         )
 
-    instance = instances[0]
-    n_nodes = simulation_nodes(config, instance, db_client)
-    instance_type = instance.name
-
-    return task_definition.resources.model_copy(
-        update={
-            "instances": n_nodes,
-            "instance_type": instance_type,
-            "compute_cell": compute_cell,
-        }
-    )  # ty:ignore[invalid-return-type]
+    # The smallest instance type that can run the simulation, e.g. whose nodes hold its spikes
+    refusal = None
+    for instance in instances:
+        try:
+            n_nodes = simulation_nodes(config, instance, db_client)
+        except ApiError as e:
+            refusal = e
+            continue
+        return task_definition.resources.model_copy(
+            update={
+                "instances": n_nodes,
+                "instance_type": instance.name,
+                "compute_cell": compute_cell,
+            }
+        )  # ty:ignore[invalid-return-type]
+    raise refusal  # ty:ignore[invalid-raise]
