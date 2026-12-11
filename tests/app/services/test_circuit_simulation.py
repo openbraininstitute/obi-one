@@ -59,7 +59,7 @@ def test_estimate_task_resources_success():
 
 
 def test_estimate_task_resources_scales_instances_with_mem_per_cell():
-    """Uncounted simulations should request enough nodes for uncounted_gb_per_cell * neurons."""
+    """Uncounted simulations should request enough nodes for per_uncounted_cell_gb * neurons."""
     number_neurons = 5_000
     memory_per_instance_gb = 100
     json_model = TaskLaunchSubmit(task_type=TaskType.circuit_simulation, config_id=uuid4())
@@ -76,7 +76,7 @@ def test_estimate_task_resources_scales_instances_with_mem_per_cell():
         ]
     }
     expected_instances = math.ceil(
-        test_module.MEMORY_MODEL.uncounted_gb_per_cell * number_neurons / memory_per_instance_gb
+        test_module.MEMORY_MODEL.per_uncounted_cell_gb * number_neurons / memory_per_instance_gb
     )
 
     with patch.object(test_module, "CLUSTER_INSTANCES_INFO", mocked_instances):
@@ -174,9 +174,9 @@ def test_the_failed_job_gets_the_two_nodes_it_ran_on():
 
     assert _estimate(simulation).instances == 2
     # It does not fit one node: what the model gives it is more than the usable memory.
-    one_node = test_module.MEMORY_MODEL.gb_per_node(
+    one_node = test_module.MEMORY_MODEL.per_node_gb(
         LARGE.ranks_per_instance, 0, lfp=False
-    ) + test_module.MEMORY_MODEL.gb_shared_by_nodes(9_587, 219_103_973, 0, 0.0)
+    ) + test_module.MEMORY_MODEL.shared_by_nodes_gb(9_587, 219_103_973, 0, 0.0)
     assert (
         one_node
         > (1 - test_module.MEMORY_MODEL.reserved_node_memory_fraction)
@@ -189,7 +189,7 @@ def test_replaying_every_source_costs_more_than_replaying_a_few():
     cells, synapses = FAILED_JOB["number_neurons"], FAILED_JOB["number_synapses"]
     every_source = FAILED_JOB | {"number_synapses_in_replay": 200_306_893}
 
-    assert model.gb_shared_by_nodes(cells, synapses, 200_306_893, 0.0) > model.gb_shared_by_nodes(
+    assert model.shared_by_nodes_gb(cells, synapses, 200_306_893, 0.0) > model.shared_by_nodes_gb(
         cells, synapses, FAILED_JOB["number_synapses_in_replay"], 0.0
     )
     assert test_module.simulation_nodes(_simulation(**every_source), LARGE, Mock()) == 2
@@ -228,7 +228,7 @@ def test_cells_with_few_synapses_keep_the_sscx_rule():
     assert (
         _estimate(sscx).instances
         == math.ceil(
-            test_module.MEMORY_MODEL.min_gb_per_cell * 30_190 / LARGE.memory_per_instance_gb
+            test_module.MEMORY_MODEL.per_cell_floor_gb * 30_190 / LARGE.memory_per_instance_gb
         )
         == 2
     )
@@ -239,7 +239,7 @@ def test_a_simulation_without_counted_synapses_keeps_the_per_cell_rule():
     simulation = _simulation(number_neurons=9_587)
 
     assert _estimate(simulation).instances == math.ceil(
-        test_module.MEMORY_MODEL.uncounted_gb_per_cell * 9_587 / 768
+        test_module.MEMORY_MODEL.per_uncounted_cell_gb * 9_587 / 768
     )
 
 
@@ -314,19 +314,19 @@ def test_the_memory_model_is_frozen():
 
 def test_the_memory_model_splits_what_every_node_holds_from_what_nodes_share():
     model = test_module.MemoryModel(
-        gb_per_rank=1.0,
-        gb_per_replay_spike_per_rank=0.5,
-        gb_per_rank_with_lfp=0.25,
-        gb_per_cell=2.0,
-        gb_per_synapse=0.1,
-        gb_per_replayed_synapse=0.01,
+        per_rank_gb=1.0,
+        per_replay_spike_per_rank_gb=0.5,
+        per_rank_with_lfp_gb=0.25,
+        per_cell_gb=2.0,
+        per_synapse_gb=0.1,
+        per_replayed_synapse_gb=0.01,
         lfp_weights_factor=3.0,
         peak_memory_safety_factor=2.0,
     )
 
-    assert model.gb_per_node(4, 2, lfp=False) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2))
-    assert model.gb_per_node(4, 2, lfp=True) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2 + 0.25))
-    assert model.gb_shared_by_nodes(10, 100, 50, 7.0) == pytest.approx(
+    assert model.per_node_gb(4, 2, lfp=False) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2))
+    assert model.per_node_gb(4, 2, lfp=True) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2 + 0.25))
+    assert model.shared_by_nodes_gb(10, 100, 50, 7.0) == pytest.approx(
         2.0 * (2.0 * 10 + 0.1 * 100 + 0.01 * 50 + 3.0 * 7.0)
     )
 

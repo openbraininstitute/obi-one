@@ -158,12 +158,12 @@ Fitted with non-negative least squares on relative errors over all the runs but 
 All 76 runs are within 0.85 to 1.09 times the fit. With a margin of 1.15 (the largest measured peak is 1.09 times the fit), 90% of a node's memory for the simulation and a floor of 0.03 GB per cell (the rule SSCX ran with; the 0.025 GB per cell of the production runs behind it is about twice what was measured here, and the gap is not explained):
 
 ```
-gb_per_node        = 1.15 * ranks_per_node * (34.9 MB + 41.4 B * spikes + 6.5 MB if LFP)
-gb_shared_by_nodes = 1.15 * (5.55 MB * cells + 3.07 KB * synapses + 2.05 KB * replayed synapses + 1.04 * LFP weights)
-nodes              = max(ceil(gb_shared_by_nodes / (0.9 * node_memory - gb_per_node)), ceil(0.03 GB * cells / node_memory))
+per_node_gb        = 1.15 * ranks_per_node * (34.9 MB + 41.4 B * spikes + 6.5 MB if LFP)
+shared_by_nodes_gb = 1.15 * (5.55 MB * cells + 3.07 KB * synapses + 2.05 KB * replayed synapses + 1.04 * LFP weights)
+nodes              = max(ceil(shared_by_nodes_gb / (0.9 * node_memory - per_node_gb)), ceil(0.03 GB * cells / node_memory))
 ```
 
-Spike inputs for which `gb_per_node` exceeds the usable memory of a node, and simulations needing more nodes than an instance type offers, are refused with an error that says why.
+Spike inputs for which `per_node_gb` exceeds the usable memory of a node, and simulations needing more nodes than an instance type offers, are refused with an error that says why.
 
 ### Every run against the model
 
@@ -311,7 +311,7 @@ The local PR service launched each Simulation (`task_type` `circuit_simulation`,
 | sscx_hex0 | no stimulus, 300 ms | 2 | 1,224 / 1,390 MB | 229 GB | 205 GB | 236 GB | 0 | 24 min |
 
 - No run came close to a node's memory; the closest, tight_1node on one node, peaked at about 549 GB against 667 GB estimated and 691 GB usable.
-- For rCA1 the fit is 1% to 6% above the measured RSS and the estimate 16% to 21% above. For SSCX the fit is 10% below the measured RSS (about 4% below once the roughly 15 GB a node of shared libraries counted per rank is taken out) and the estimate 3% above (10% without the shared libraries). The SSCX job got its 2 nodes from `min_gb_per_cell`, which gives it 459 GB of room for the 229 GB it used; on one node it would have needed about 460 of 691 GB.
+- For rCA1 the fit is 1% to 6% above the measured RSS and the estimate 16% to 21% above. For SSCX the fit is 10% below the measured RSS (about 4% below once the roughly 15 GB a node of shared libraries counted per rank is taken out) and the estimate 3% above (10% without the shared libraries). The SSCX job got its 2 nodes from `per_cell_floor_gb`, which gives it 459 GB of room for the 229 GB it used; on one node it would have needed about 460 of 691 GB.
 - SSCX measured 0.015 GB per cell (RSS), as in the image (0.013 to 0.016), against the 0.025 GB of production runs.
 - `number_synapses_in_replay` is above the connections neurodamus replays: 27.3M against 10.6M for ca1_job (the 2.5 worst-case factor on 5.5% of the sources), 174.3M synapses against 166.8M connections when every source is replayed.
 

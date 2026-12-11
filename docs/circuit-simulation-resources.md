@@ -32,17 +32,17 @@ The layout of an edges file is not trusted. An edge population is counted per ce
 `app/services/resource_estimation/circuit_simulation.py`, with `R` the ranks of a node (`ranks_per_instance`), `M` its memory (`memory_per_instance_gb`), and the counts of the `Simulation`:
 
 ```
-gb_per_node        = peak_memory_safety_factor * R * (gb_per_rank + gb_per_replay_spike_per_rank * spikes + gb_per_rank_with_lfp if LFP)
-gb_shared_by_nodes = peak_memory_safety_factor * (gb_per_cell * cells + gb_per_synapse * synapses
-                                                  + gb_per_replayed_synapse * replayed + lfp_weights_factor * LFP weights)
-nodes              = max(ceil(gb_shared_by_nodes / ((1 - reserved_node_memory_fraction) * M - gb_per_node)), ceil(min_gb_per_cell * cells / M))
+per_node_gb        = peak_memory_safety_factor * R * (per_rank_gb + per_replay_spike_per_rank_gb * spikes + per_rank_with_lfp_gb if LFP)
+shared_by_nodes_gb = peak_memory_safety_factor * (per_cell_gb * cells + per_synapse_gb * synapses
+                                                  + per_replayed_synapse_gb * replayed + lfp_weights_factor * LFP weights)
+nodes              = max(ceil(shared_by_nodes_gb / ((1 - reserved_node_memory_fraction) * M - per_node_gb)), ceil(per_cell_floor_gb * cells / M))
 ```
 
 The terms are the fields of the frozen pydantic model `MemoryModel`, whose defaults are the values below; `MEMORY_MODEL` is the instance the estimator uses, and its methods of the same names compute the two parts.
 
-`gb_per_node` is paid on every node whatever their number, since every rank holds it. The LFP weights are those of the simulated cells: the weight matrix of each recording array covers its whole circuit (generation refuses arrays of another circuit), so it counts for the simulated share of the circuit's cells, times `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`, up to all of it.
+`per_node_gb` is paid on every node whatever their number, since every rank holds it. The LFP weights are those of the simulated cells: the weight matrix of each recording array covers its whole circuit (generation refuses arrays of another circuit), so it counts for the simulated share of the circuit's cells, times `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`, up to all of it.
 
-The estimator takes the smallest instance type whose `max_neurons` covers the simulated cells and that can run the simulation. A type refuses it, with an error that says why, if `gb_per_node` is more than the usable memory of a node (spike inputs every rank must hold, whatever the number of nodes), or if the nodes are more than `max_instances`; when every type refuses it, the estimate fails with the refusal of the largest. A simulation without a synapse count (`number_synapses` 0: from before the counts, or not countable) gets `uncounted_gb_per_cell` per cell.
+The estimator takes the smallest instance type whose `max_neurons` covers the simulated cells and that can run the simulation. A type refuses it, with an error that says why, if `per_node_gb` is more than the usable memory of a node (spike inputs every rank must hold, whatever the number of nodes), or if the nodes are more than `max_instances`; when every type refuses it, the estimate fails with the refusal of the largest. A simulation without a synapse count (`number_synapses` 0: from before the counts, or not countable) gets `per_uncounted_cell_gb` per cell.
 
 ## Constants
 
@@ -52,17 +52,17 @@ The terms were fitted with non-negative least squares on relative errors over 76
 
 | Field | Value | Represents | How it was obtained |
 |---|---|---|---|
-| `gb_per_rank` | 34.9 MB | An MPI rank: NEURON, neurodamus, Python and MPI, before any cell. | Fit; 1 to 16 ranks on the same 48 rCA1 cells. |
-| `gb_per_replay_spike_per_rank` | 41.4 B | A spike of the replay files, on every rank: each reads all the files whole while it sets the replay up, about 2.6 copies of the 16 bytes of a spike. | Not fitted: the exact peak (`VmHWM`) of a rank, 16 ranks, 13.4M spikes against 267k. With fewer ranks a rank's share of the model hides this transient. |
-| `gb_per_rank_with_lfp` | 6.5 MB | What a rank adds with an LFP report, whatever the electrodes. | Fit; LFP with 16 to 1,024 electrodes on 48 and 128 rCA1 and 400 SSCX cells, neurodamus 4.3.0. |
-| `gb_per_cell` | 5.55 MB | A cell without its synapses: sections, mechanisms, its share of the model. | Fit; separated from the synapses by SSCX (2.4k synapses per cell) against rCA1 (19k). |
-| `gb_per_synapse` | 3.07 KB | A synapse, loaded and instantiated. neurodamus 4.2.11 and 4.3.0 create every synapse, replayed or not. | Fit; 288k to 4.9M synapses. |
-| `gb_per_replayed_synapse` | 2.05 KB | The spike train (`VecStim`) and `NetCon` of a replayed connection, counted per replayed synapse: a connection has one synapse or more (1.1 in the CA3 projection), so this errs on the safe side. | Fit; 0 to 100% of the CA3 (and VPM, POm) sources replayed. |
+| `per_rank_gb` | 34.9 MB | An MPI rank: NEURON, neurodamus, Python and MPI, before any cell. | Fit; 1 to 16 ranks on the same 48 rCA1 cells. |
+| `per_replay_spike_per_rank_gb` | 41.4 B | A spike of the replay files, on every rank: each reads all the files whole while it sets the replay up, about 2.6 copies of the 16 bytes of a spike. | Not fitted: the exact peak (`VmHWM`) of a rank, 16 ranks, 13.4M spikes against 267k. With fewer ranks a rank's share of the model hides this transient. |
+| `per_rank_with_lfp_gb` | 6.5 MB | What a rank adds with an LFP report, whatever the electrodes. | Fit; LFP with 16 to 1,024 electrodes on 48 and 128 rCA1 and 400 SSCX cells, neurodamus 4.3.0. |
+| `per_cell_gb` | 5.55 MB | A cell without its synapses: sections, mechanisms, its share of the model. | Fit; separated from the synapses by SSCX (2.4k synapses per cell) against rCA1 (19k). |
+| `per_synapse_gb` | 3.07 KB | A synapse, loaded and instantiated. neurodamus 4.2.11 and 4.3.0 create every synapse, replayed or not. | Fit; 288k to 4.9M synapses. |
+| `per_replayed_synapse_gb` | 2.05 KB | The spike train (`VecStim`) and `NetCon` of a replayed connection, counted per replayed synapse: a connection has one synapse or more (1.1 in the CA3 projection), so this errs on the safe side. | Fit; 0 to 100% of the CA3 (and VPM, POm) sources replayed. |
 | `lfp_weights_factor` | 1.04 | The LFP weights of the simulated cells (segments × electrodes × 8 bytes), as neurodamus copies them for CoreNEURON. | Fit; summed and per-cell LFP cost the same. |
 | `peak_memory_safety_factor` | 1.15 | The factor on the fitted peak memory. | The largest measured peak was 1.09 times the fit, runs repeated in different sessions differ by 2 to 4%, and the CA1 job `01a1cb34` ran out of memory on one node at about 1.06 times the fit (about 4 GB on each of 192 ranks, against 722 GB). |
 | `reserved_node_memory_fraction` | 0.1 | The share of a node's memory kept for the system, the 750 MB Slurm reserves on cell_a (`MemSpecLimit`) and MPI; the simulation gets the rest. | Chosen, not measured. |
-| `min_gb_per_cell` | 0.03 GB | A floor: the rule SSCX simulations ran with. | The lowest memory per cell of production runs was about 0.025 GB ([sheet](https://openbraininstitute.sharepoint.com/:x:/s/OpenBrainInstitute/IQBgZ53Oe1GhQZQOjc6b_NqlAfobEWCRSznthvhc3X4CHZA?e=ayfe1a)), with some margin. The image measured SSCX at 0.013 to 0.016 GB per cell, a gap not explained, and circuits other than rCA1 and SSCX were not measured. |
-| `uncounted_gb_per_cell` | 0.09 GB | The rule for simulations without a synapse count. | The 0.03 rule tripled for the CA3 projections of rCA1. |
+| `per_cell_floor_gb` | 0.03 GB | A floor: the rule SSCX simulations ran with. | The lowest memory per cell of production runs was about 0.025 GB ([sheet](https://openbraininstitute.sharepoint.com/:x:/s/OpenBrainInstitute/IQBgZ53Oe1GhQZQOjc6b_NqlAfobEWCRSznthvhc3X4CHZA?e=ayfe1a)), with some margin. The image measured SSCX at 0.013 to 0.016 GB per cell, a gap not explained, and circuits other than rCA1 and SSCX were not measured. |
+| `per_uncounted_cell_gb` | 0.09 GB | The rule for simulations without a synapse count. | The 0.03 rule tripled for the CA3 projections of rCA1. |
 
 ### Counting
 
@@ -93,7 +93,7 @@ The Azure pools autoscale with the active tasks and allocate their VMs in the su
 - The CA1 job (9,587 cells, 219.1M synapses, 5.4% of the CA3 sources replayed) gets 2 nodes of cell_a: it ran out of memory on one node and ran on two.
 - On staging PCS, five simulations generated and launched through the service ran with the nodes it gave them (1 to 3 of cell_a), at 229 to 549 GB per node against 236 to 667 GB estimated and 691 GB usable: the CA1 job's form with LFP, every CA3 source at 10 Hz, rCA1 slices on one and three nodes, and SSCX nbS1-HEX0 ([measurements](circuit-simulation-memory-measurements.md#on-staging-pcs)).
 - The same with every CA3 source spiking at 10 Hz for 5 s (13.4M spikes) gets 3: the spikes take about 100 GB of every node before the margin, 114 GB with it.
-- SSCX circuits get the `min_gb_per_cell` floor, as before. Of 122 circuits of staging and production simulated whole, 112 get the nodes of the 0.03 rule and the 10 rCA1 circuits whose synapses need them more; none get fewer.
+- SSCX circuits get the `per_cell_floor_gb` floor, as before. Of 122 circuits of staging and production simulated whole, 112 get the nodes of the 0.03 rule and the 10 rCA1 circuits whose synapses need them more; none get fewer.
 - The whole rCA1 circuit (456k cells) needs 54 nodes, more than the 20 of cell_a, and is refused; its node sets fit up to about 170k cells without replay, 110k with every CA3 source replayed.
 
 What the model does not cover: recordings (their buffers are a few MB per rank, within the noise of the runs), runs much longer than 3 s (a 3 s run used 4% more than a 100 ms one), electrical synapses (1.6% of the synapses of the thalamoreticular circuits, the only ones with them), and circuits whose cells were not measured, which the floor covers.
