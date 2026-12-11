@@ -5,12 +5,12 @@ from typing import cast
 import libsonata
 from entitysdk import Client, models
 from entitysdk.staging.circuit import stage_circuit as stage_circuit_entity
-from entitysdk.staging.ion_channel_model import stage_sonata_from_config
 from entitysdk.staging.memodel import stage_sonata_from_memodel
 
 from obi_one.core.exception import OBIONEError
 from obi_one.scientific.from_id.memodel_from_id import MEModelFromID
 from obi_one.scientific.library.circuit import Circuit
+from obi_one.scientific.library.ion_channel_model_circuit import stage_ion_channel_models
 from obi_one.scientific.library.memodel_circuit import MEModelCircuit
 from obi_one.scientific.library.simulation.neuron.schemas import (
     BluecellulabSimulationParameters,
@@ -46,32 +46,9 @@ def stage_circuit(
 def stage_ion_channel_models_as_circuit(
     *, client: Client, ion_channel_models: dict, output_dir: Path
 ) -> MEModelCircuit:
-    # build ion channel model data dict for staging sonata config
-    ion_channel_model_data_dict = {}
-    for key, ic_data in ion_channel_models.items():
-        # ic_data: IonChannelModel Block
-        # ic_data.ion_channel_model: IonChannelModelFromID  # ruff: ignore[commented-out-code]
-        # entitysdk only reads the "conductance" key, also for a max permeability
-        conductance = {}
-        if hasattr(ic_data, "conductance") and ic_data.ion_channel_model.has_conductance(
-            db_client=client
-        ):
-            conductance = {"conductance": ic_data.conductance}
-        elif hasattr(
-            ic_data, "max_permeability"
-        ) and ic_data.ion_channel_model.has_max_permeability(db_client=client):
-            conductance = {"conductance": ic_data.max_permeability}
-        ion_channel_model_data_dict[key] = {
-            "id": ic_data.ion_channel_model.id_str,
-        }
-        ion_channel_model_data_dict[key].update(conductance)
-
-    circuit_config_path = stage_sonata_from_config(
-        client=client,
-        ion_channel_model_data=ion_channel_model_data_dict,
-        output_dir=output_dir,
+    circuit_config_path = stage_ion_channel_models(
+        client=client, ion_channel_models=ion_channel_models, output_dir=output_dir
     )
-
     return MEModelCircuit(name="single_cell", path=str(circuit_config_path))
 
 

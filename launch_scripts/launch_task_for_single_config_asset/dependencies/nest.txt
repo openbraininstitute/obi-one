@@ -26,7 +26,7 @@ cycler==0.12.1
 cython==3.3.2
 deprecation==2.1.0
 efel==5.7.34
-entitysdk==0.22.2
+entitysdk==0.22.3
 executing==2.3.0
 fonttools==4.69.1
 h11==0.16.0
