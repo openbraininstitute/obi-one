@@ -179,10 +179,11 @@ def _register_draft_from_uploads(  # ruff: ignore[too-many-arguments]
             overview_image_path=overview_image_path,
             sim_designer_image_path=sim_designer_image_path,
             dry_run=dry_run,
-            # Draft carries no generated assets: compressed circuit, connectivity matrices/plots,
-            # and overview/sim-designer images are produced by the post-validation asset job, so a
-            # circuit disqualified in validation never ends up with them. A user-uploaded image is
-            # the exception and is attached synchronously by register_circuit.
+            # Generated assets (compressed circuit, connectivity matrices/plots, overview image)
+            # are produced by the post-validation asset job, so a circuit disqualified in
+            # validation never ends up with them. User-uploaded images (overview and
+            # sim-designer) are the exception and are attached synchronously by
+            # register_circuit. A sim-designer image is never generated.
             skip_additional_assets=True,
         )
     except (OSError, tarfile.TarError) as e:
@@ -245,7 +246,9 @@ def register_circuit_endpoint(  # ruff: ignore[too-many-arguments, too-many-posi
     metadata/assets — consider moving that off the request path if disk is tight.
 
     Limitation: the infrastructure layer rejects any single uploaded file larger than 2 GB,
-    so ``circuit_archive`` must stay below that size.
+    so ``circuit_archive`` must stay below that size. For larger circuits, use the SDK
+    function ``obi_one.db_sdk.registration.circuit.remote.register_circuit_with_remote_validation``,
+    which uploads directly to entitycore and runs the same remote validation.
 
     Set ``dry_run=true`` to compute circuit metadata and validate inputs without
     creating any entitycore records or triggering async validation/asset jobs.
@@ -399,8 +402,9 @@ def generate_assets_endpoint(
     """Trigger asset generation for an active circuit.
 
     Re-launchable: generates the compressed circuit, connectivity matrices and plots,
-    and the overview / sim-designer images (skipping any image the user uploaded, which
-    is attached at registration time). Does not affect readiness_status.
+    and the overview image (skipped if the user uploaded one, which is attached at
+    registration time). A sim-designer image is only ever the one the user uploaded.
+    Does not affect readiness_status.
 
     Returns ``job_id`` so clients can follow progress and logs via
     ``GET /declared/task/{job_id}`` and ``GET /declared/task/{job_id}/stream``.

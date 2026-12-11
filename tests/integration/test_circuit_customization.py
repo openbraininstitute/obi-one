@@ -33,7 +33,6 @@ EXPECTED_SYNC_ASSETS = {
     "network_stats_a",
     "network_stats_b",
     "circuit_visualization",
-    "simulation_designer_image",
 }
 
 pytestmark = pytest.mark.integration

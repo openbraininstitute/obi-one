@@ -121,8 +121,8 @@ def submit_circuit_asset_generation_job(
     """Submit a circuit asset-generation job to the launch-system.
 
     Stages the circuit and generates the compressed SONATA circuit, connectivity
-    matrices and plots, and the overview / sim-designer images (skipping any image the
-    user already uploaded at registration time).
+    matrices and plots, and the overview image (skipped if the user already uploaded one
+    at registration time). A sim-designer image is never generated.
 
     Args:
         ls_client: Launch-system HTTP client (authenticated).

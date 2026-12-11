@@ -10,9 +10,9 @@ from entitysdk.types import DerivationType
 
 from obi_one.db_sdk.registration.circuit.assets import register_sonata_circuit_asset
 from obi_one.db_sdk.registration.circuit.generate import (
+    add_sim_designer_image_asset,
     generate_additional_circuit_assets,
     generate_overview_image_asset,
-    generate_sim_designer_image_asset,
 )
 from obi_one.db_sdk.registration.circuit.links import (
     register_contributions,
@@ -512,10 +512,9 @@ def register_circuit(  # ruff: ignore[too-many-arguments, too-many-locals, compl
                 circuit_entity=registered_circuit,
             )
         if sim_designer_image_path is not None:
-            generate_sim_designer_image_asset(
-                plot_dir=None,
-                output_dir=viz_dir,
+            add_sim_designer_image_asset(
                 image_path=Path(sim_designer_image_path),
+                output_dir=viz_dir,
                 client=client,
                 circuit_entity=registered_circuit,
             )
