@@ -34,9 +34,8 @@ from obi_one.scientific.blocks.stimuli.stimulus import (
     ConstantCurrentClampSomaticStimulus,
     HyperpolarizingCurrentClampSomaticStimulus,
 )
-from obi_one.scientific.blocks.synaptic_manipulations.demo import (
-    ScaleAcetylcholineUSESynapticManipulation,
-    SynapticMgManipulation,
+from obi_one.scientific.blocks.synaptic_manipulations.connect_disconnect import (
+    DisconnectSynapticManipulation,
 )
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
     CircuitSimulationSingleConfig,
@@ -72,10 +71,19 @@ from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest impo
 # the default construction. Required-target blocks are kept out of the untargeted sweeps below.
 CIRCUIT_STIMULI = sorted(union_member_names(CircuitStimulusUnion))
 RECORDINGS = sorted(union_member_names(RecordingUnion))
-SYNAPTIC_MANIPULATIONS = sorted(union_member_names(SynapticManipulationsUnion))
-# Explicit locations are excluded: they name points on a single neuron, so they carry no
-# neuron-set reference and are not offered for circuit configurations.
-MORPHOLOGY_LOCATIONS = sorted(union_member_names(CircuitMorphologyLocationUnion))
+# Kept only so old configs load; it refuses to generate.
+DEPRECATED_SYNAPTIC_MANIPULATIONS = {"ScaleAcetylcholineUSESynapticManipulation"}
+SYNAPTIC_MANIPULATIONS = sorted(
+    union_member_names(SynapticManipulationsUnion) - DEPRECATED_SYNAPTIC_MANIPULATIONS
+)
+# Per-neuron explicit locations name their own node ids, so they carry no neuron-set reference
+# for these tests to fill in.
+LOCATIONS_WITHOUT_A_TARGET = {"PerNeuronExplicitMorphologyLocations"}
+MORPHOLOGY_LOCATIONS = sorted(
+    name
+    for name in union_member_names(CircuitMorphologyLocationUnion)
+    if name not in LOCATIONS_WITHOUT_A_TARGET
+)
 COMBINED_NEURON_SETS = sorted(
     name for name in union_member_names(NEURONSimulationNeuronSetUnion) if "Combined" in name
 )
@@ -292,7 +300,7 @@ class TestUnsetReferencesResolveToTheDefault:
 
     @pytest.mark.parametrize("name", COMBINED_NEURON_SETS)
     def test_combined_neuron_set_base_is_filled_with_its_population_default(
-        self, name, circuit, point_circuit, tmp_path
+        self, name, circuit, undeclared_point_circuit, tmp_path
     ):
         """Each combined set picks up the default for its own population type.
 
@@ -307,7 +315,7 @@ class TestUnsetReferencesResolveToTheDefault:
 
         config = build_config(
             CircuitSimulationSingleConfig,
-            circuit=point_circuit if is_point else circuit,
+            circuit=undeclared_point_circuit if is_point else circuit,
             blocks=blocks,
         )
         if is_point:
@@ -324,7 +332,7 @@ class TestUnsetReferencesResolveToTheDefault:
 
     @pytest.mark.parametrize("name", COMBINED_NEURON_SETS)
     def test_combined_neuron_set_operands_are_filled_too(
-        self, name, circuit, point_circuit, tmp_path
+        self, name, circuit, undeclared_point_circuit, tmp_path
     ):
         """``combined_with`` entries are ``(reference, operation)`` pairs whose reference can
         also be unset, and each one is filled with the same population default as the base."""
@@ -338,7 +346,7 @@ class TestUnsetReferencesResolveToTheDefault:
 
         config = build_config(
             CircuitSimulationSingleConfig,
-            circuit=point_circuit if is_point else circuit,
+            circuit=undeclared_point_circuit if is_point else circuit,
             blocks=blocks,
         )
         if is_point:
@@ -423,7 +431,7 @@ class TestNoDanglingNodeSetReferences:
         config = build_config(
             CircuitSimulationSingleConfig,
             circuit=circuit,
-            blocks={"Manip": SynapticMgManipulation()},
+            blocks={"Manip": DisconnectSynapticManipulation()},
         )
 
         result = generate(config, tmp_path)
@@ -441,8 +449,7 @@ class TestNoDanglingNodeSetReferences:
                 "Spikes": PoissonSpikeStimulus(),
                 "Voltage": SomaVoltageRecording(),
                 "Window": TimeWindowSomaVoltageRecording(start_time=0.0, end_time=10.0),
-                "Magnesium": SynapticMgManipulation(),
-                "Acetylcholine": ScaleAcetylcholineUSESynapticManipulation(),
+                "Disconnect": DisconnectSynapticManipulation(),
                 "Combined": BiophysicalCombinedNeuronSet(),
             },
         )
@@ -554,12 +561,12 @@ class TestWhichReferencesAreFilledInPlace:
         config = build_config(
             CircuitSimulationSingleConfig,
             circuit=circuit,
-            blocks={"Magnesium": SynapticMgManipulation()},
+            blocks={"Disconnect": DisconnectSynapticManipulation()},
         )
 
         result = generate(config, tmp_path)
 
-        manipulation = config.synaptic_manipulations["Magnesium"]
+        manipulation = config.synaptic_manipulations["Disconnect"]
         assert manipulation.presynaptic_neuron_set is None
         assert manipulation.postsynaptic_neuron_set is None
         assert result.sonata_config["connection_overrides"][0]["source"] == (

@@ -1,3 +1,6 @@
+import shutil
+
+import h5py
 import numpy as np
 import pytest
 from conntility import ConnectivityMatrix
@@ -5,8 +8,8 @@ from conntility import ConnectivityMatrix
 from obi_one.core.run_tasks import run_tasks_for_generated_scan
 from obi_one.core.scan_generation import GridScanGenerationTask
 from obi_one.scientific.library.circuit import Circuit
-from obi_one.scientific.tasks import connectivity_matrix_extraction
-from obi_one.scientific.tasks.connectivity_matrix_extraction import (
+from obi_one.scientific.tasks.connectivity_matrix_extraction import task
+from obi_one.scientific.tasks.connectivity_matrix_extraction.config import (
     ConnectivityMatrixExtractionScanConfig,
 )
 
@@ -164,7 +167,7 @@ def test_connectivity_matrix_extraction_suppresses_tqdm(tmp_path, monkeypatch):
         return real_from_bluepy(*args, **kwargs)
 
     monkeypatch.setattr(
-        connectivity_matrix_extraction.ConnectivityMatrix,
+        task.ConnectivityMatrix,
         "from_bluepy",
         spy_from_bluepy,
     )
@@ -172,3 +175,70 @@ def test_connectivity_matrix_extraction_suppresses_tqdm(tmp_path, monkeypatch):
     run_tasks_for_generated_scan(grid_scan)
 
     assert captured_kwargs.get("show_progress") is False
+
+
+def test_connectivity_matrix_extraction_requires_a_node_attribute(tmp_path):
+    """Without node attributes conntility writes no node table, so the matrix is unreadable."""
+    circuit = Circuit(
+        name="N_10__top_nodes_dim6",
+        path=str(CIRCUIT_DIR / "N_10__top_nodes_dim6" / "circuit_config.json"),
+    )
+    extraction_init = ConnectivityMatrixExtractionScanConfig.Initialize(
+        circuit=circuit,
+        edge_population="S1nonbarrel_neurons__S1nonbarrel_neurons__chemical",
+        node_attributes=(),
+    )
+    grid_scan = GridScanGenerationTask(
+        form=ConnectivityMatrixExtractionScanConfig(initialize=extraction_init),
+        output_root=tmp_path / "grid_scan",
+        coordinate_directory_option="VALUE",
+    )
+    grid_scan.execute()
+
+    with pytest.raises(ValueError, match="At least one node attribute is needed"):
+        run_tasks_for_generated_scan(grid_scan)
+
+
+def _extract_with_default_attributes(circuit_dir, output_root):
+    """Run the task with no node attributes configured; return the matrix it writes."""
+    extraction_init = ConnectivityMatrixExtractionScanConfig.Initialize(
+        circuit=Circuit(name="circuit", path=str(circuit_dir / "circuit_config.json")),
+        edge_population="S1nonbarrel_neurons__S1nonbarrel_neurons__chemical",
+    )
+    grid_scan = GridScanGenerationTask(
+        form=ConnectivityMatrixExtractionScanConfig(initialize=extraction_init),
+        output_root=output_root,
+        coordinate_directory_option="ZERO_INDEX",
+    )
+    grid_scan.execute()
+    run_tasks_for_generated_scan(grid_scan)
+    (matrix_file,) = output_root.rglob("connectivity_matrix.h5")
+    return ConnectivityMatrix.from_h5(str(matrix_file))
+
+
+def test_default_attributes_are_those_the_nodes_have(tmp_path):
+    cmat = _extract_with_default_attributes(
+        CIRCUIT_DIR / "N_10__top_nodes_dim6", tmp_path / "grid_scan"
+    )
+
+    assert sorted(cmat.vertex_properties) == sorted(
+        task.ConnectivityMatrixExtractionTask.DEFAULT_ATTRIBUTES
+    )
+
+
+def test_default_attributes_fall_back_to_model_template(tmp_path):
+    """Nodes with none of the defaults, as in point-neuron (e.g. NEST) exports."""
+    circuit_dir = tmp_path / "circuit"
+    shutil.copytree(CIRCUIT_DIR / "N_10__top_nodes_dim6", circuit_dir)
+    with h5py.File(circuit_dir / "S1nonbarrel_neurons" / "nodes.h5", "r+") as f:
+        group = f["nodes/S1nonbarrel_neurons/0"]
+        for name in task.ConnectivityMatrixExtractionTask.DEFAULT_ATTRIBUTES:
+            if name in group:
+                del group[name]
+            if name in group["@library"]:
+                del group["@library"][name]
+
+    cmat = _extract_with_default_attributes(circuit_dir, tmp_path / "grid_scan")
+
+    assert list(cmat.vertex_properties) == ["model_template"]
+    assert len(cmat) == 10

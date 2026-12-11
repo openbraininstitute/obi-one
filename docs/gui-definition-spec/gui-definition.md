@@ -61,9 +61,11 @@ There are two major types of such UI elements:
 
 1. `Root UI elements` appear in the left hand column of the configuration interface. 
     
-    - There are currently four supported types:
+    - There are currently five supported types:
 
         - [block_single](components/block_single/block_single.md)
+
+        - [block_info](components/block_info/block_info.md)
 
         - [block_union](components/block_union/block_union.md)
 
@@ -144,6 +146,8 @@ There are two major types of such UI elements:
         - [neuron_set_combination](components/neuron_set_combination/neuron_set_combination.md)
 
         - [morphology_section_type_selection](components/morphology_section_type_selection/morphology_section_type_selection.md)
+
+        - [per_neuron_morphology_location_selection](components/per_neuron_morphology_location_selection/per_neuron_morphology_location_selection.md)
 
         - [variable_modification](components/neuronal_modification/BySectionListMechanismVariableNeuronalManipulation.md)
 

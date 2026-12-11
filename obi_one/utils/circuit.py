@@ -25,9 +25,13 @@ from bluepysnap import BluepySnapError
 from entitysdk import types
 
 from obi_one.scientific.library.circuit import Circuit
-from obi_one.scientific.library.circuit_constants import TYPES_OF_POINT_NODES
+from obi_one.scientific.library.circuit_constants import (
+    SYNAPSE_PHYSIOLOGY_PROPERTIES,
+    TYPES_OF_POINT_NODES,
+)
 from obi_one.scientific.library.constants import MAX_SMALL_MICROCIRCUIT_SIZE, NEURON_PAIR_SIZE
 from obi_one.utils.filesystem import filter_extension
+from obi_one.utils.lazy_import import import_optional
 
 L = logging.getLogger(__name__)
 
@@ -224,18 +228,19 @@ def get_circuit_size(
         ]
 
     num_syn = np.sum([c_sonata.edges[e].size for e in edge_pops]).astype(int)
-    num_conn = np.sum(
-        [
-            len(
-                list(
-                    c_sonata.edges[e].iter_connections(
-                        target={"population": c_sonata.edges[e].target.name}
-                    )
+    # Count connections without materializing them, which would need memory proportional to
+    # the number of connections and can exhaust it for large circuits.
+    num_conn = int(
+        sum(
+            sum(
+                1
+                for _ in c_sonata.edges[e].iter_connections(
+                    target={"population": c_sonata.edges[e].target.name}
                 )
             )
             for e in edge_pops
-        ]
-    ).astype(int)
+        )
+    )
 
     return scale, num_nrn, num_syn, num_conn
 
@@ -417,7 +422,7 @@ def _any_not_empty(data_series: pd.Series) -> bool:
     return any(v not in {"", "none", "null"} for v in values)
 
 
-def get_circuit_properties(c: Circuit) -> tuple[bool, bool, bool, bool]:  # ruff: ignore[complex-structure]
+def get_circuit_properties(c: Circuit) -> tuple[bool, bool, bool, bool]:
     """Returns circuit properties derived from the circuit files.
 
     Args:
@@ -451,16 +456,7 @@ def get_circuit_properties(c: Circuit) -> tuple[bool, bool, bool, bool]:  # ruff
             break
 
     # Check electrical models
-    has_electrical_cell_models = False
-    for npop_name in c_sonata.nodes.population_names:
-        npop = c_sonata.nodes[npop_name]
-        if npop.size == 0:
-            continue
-        if "model_template" in npop.property_names and _any_not_empty(
-            npop.get(properties="model_template")
-        ):
-            has_electrical_cell_models = True
-            break
+    has_cell_models = has_electrical_cell_models(c)
 
     # Check spines
     has_spines = False
@@ -472,7 +468,41 @@ def get_circuit_properties(c: Circuit) -> tuple[bool, bool, bool, bool]:  # ruff
             has_spines = True
             break
 
-    return has_morphologies, has_point_neurons, has_electrical_cell_models, has_spines
+    return has_morphologies, has_point_neurons, has_cell_models, has_spines
+
+
+def has_electrical_cell_models(c: Circuit) -> bool:
+    """Returns True if any non-empty node population has a non-empty model_template.
+
+    Args:
+        c: A Circuit object pointing to a valid SONATA circuit.
+    """
+    c_sonata = c.sonata_circuit
+    for npop_name in c_sonata.nodes.population_names:
+        npop = c_sonata.nodes[npop_name]
+        if npop.size == 0:
+            continue
+        if "model_template" in npop.property_names and _any_not_empty(
+            npop.get(properties="model_template")
+        ):
+            return True
+    return False
+
+
+def has_synapse_physiology(c: Circuit) -> bool:
+    """Returns True if any non-empty edge population has physiological synapse properties.
+
+    Args:
+        c: A Circuit object pointing to a valid SONATA circuit.
+    """
+    c_sonata = c.sonata_circuit
+    for epop_name in c_sonata.edges.population_names:
+        epop = c_sonata.edges[epop_name]
+        if epop.size == 0:
+            continue
+        if any(prop in epop.property_names for prop in SYNAPSE_PHYSIOLOGY_PROPERTIES):
+            return True
+    return False
 
 
 def generate_overview_figure(basic_plots_dir: Path | None, output_file: Path) -> Path | None:
@@ -556,7 +586,7 @@ def run_circuit_folder_compression(
         COMPRESSED_CIRCUIT_FORMAT,
         COMPRESSED_CIRCUIT_NAME,
     )
-    from obi_one.scientific.tasks.folder_compression import (  # ruff: ignore[import-outside-top-level]
+    from obi_one.scientific.tasks.folder_compression.config import (  # ruff: ignore[import-outside-top-level]
         FolderCompressionScanConfig,
     )
 
@@ -609,7 +639,7 @@ def run_connectivity_matrix_extraction(
     from obi_one.core.scan_generation import (  # ruff: ignore[import-outside-top-level]
         GridScanGenerationTask,
     )
-    from obi_one.scientific.tasks.connectivity_matrix_extraction import (  # ruff: ignore[import-outside-top-level]
+    from obi_one.scientific.tasks.connectivity_matrix_extraction.config import (  # ruff: ignore[import-outside-top-level]
         ConnectivityMatrixExtractionScanConfig,
     )
 
@@ -639,6 +669,11 @@ def run_connectivity_matrix_extraction(
         for prop in ("synapse_class", "layer", "mtype", "etype", "x", "y", "z")
         if prop in available_node_properties
     )
+    # A matrix without node attributes has no table of its neurons, which readers require.
+    # Point populations may have none of the above (e.g. NEST exports), but every non-virtual
+    # population has a model_template.
+    if not node_attributes:
+        node_attributes = ("model_template",)
 
     matrix_init = ConnectivityMatrixExtractionScanConfig.Initialize(
         circuit=circuit,
@@ -678,7 +713,7 @@ def run_basic_connectivity_plots(
     Returns:
         Tuple of (output_dir, list of plot filenames).
     """
-    from conntility import ConnectivityMatrix  # ruff: ignore[import-outside-top-level]
+    conntility = import_optional("conntility", extra="connectivity")
 
     from obi_one.core.run_tasks import (  # ruff: ignore[import-outside-top-level]
         run_tasks_for_generated_scan,
@@ -686,10 +721,14 @@ def run_basic_connectivity_plots(
     from obi_one.core.scan_generation import (  # ruff: ignore[import-outside-top-level]
         GridScanGenerationTask,
     )
+    from obi_one.scientific.library.basic_connectivity_plots_helpers import (  # ruff: ignore[import-outside-top-level]
+        POSITIONS_2D,
+        has_columns,
+    )
     from obi_one.scientific.library.constants import (  # ruff: ignore[import-outside-top-level]
         MAX_SMALL_MICROCIRCUIT_SIZE,
     )
-    from obi_one.scientific.tasks.basic_connectivity_plots import (  # ruff: ignore[import-outside-top-level]
+    from obi_one.scientific.tasks.basic_connectivity_plots.config import (  # ruff: ignore[import-outside-top-level]
         BasicConnectivityPlotsScanConfig,
     )
 
@@ -708,7 +747,7 @@ def run_basic_connectivity_plots(
         name="connectivity_matrix",
         path=str(matrix_file),
     )
-    cmat = ConnectivityMatrix.from_h5(matrix_path.path)
+    cmat = conntility.ConnectivityMatrix.from_h5(matrix_path.path)
     if cmat.vertices.shape[0] <= MAX_SMALL_MICROCIRCUIT_SIZE:
         plot_types = (
             "nodes",
@@ -719,6 +758,9 @@ def run_basic_connectivity_plots(
         )
     else:
         plot_types = ("nodes", "connectivity_global", "connectivity_pathway")
+    if not has_columns(cmat, POSITIONS_2D):
+        # Nodes without positions (e.g. some point-neuron circuits) have no x-y network plot.
+        plot_types = tuple(pt for pt in plot_types if pt != "network_in_2D")
     plots_init = BasicConnectivityPlotsScanConfig.Initialize(
         matrix_path=matrix_path,
         plot_formats=("png",),

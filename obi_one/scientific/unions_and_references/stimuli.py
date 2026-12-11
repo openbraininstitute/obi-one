@@ -21,6 +21,10 @@ from obi_one.scientific.blocks.stimuli.spike.isi_distribution import (
     InterSpikeIntervalDistributionSpikeStimulus,
 )
 from obi_one.scientific.blocks.stimuli.spike.poisson import PoissonSpikeStimulus
+from obi_one.scientific.blocks.stimuli.spike.repeating_synchronous import (
+    FrequencyRepeatingSynchronousSpikeStimulus,
+    IntervalRepeatingSynchronousSpikeStimulus,
+)
 from obi_one.scientific.blocks.stimuli.spike.sinusoidal_poisson import (
     SinusoidalPoissonSpikeStimulus,
 )
@@ -68,6 +72,8 @@ _INJECTION_STIMULI = _RELATIVE_INJECTION_STIMULI | _ABSOLUTE_INJECTION_STIMULI
 _SPIKE_STIMULI = (
     PoissonSpikeStimulus
     | FullySynchronousSpikeStimulus
+    | FrequencyRepeatingSynchronousSpikeStimulus
+    | IntervalRepeatingSynchronousSpikeStimulus
     | SinusoidalPoissonSpikeStimulus
     | InterSpikeIntervalDistributionSpikeStimulus
     | SpikeTimeDistributionSpikeStimulus
@@ -89,6 +95,18 @@ _BRIAN2_STIMULI = (
     | MultiPulseCurrentClampSomaticStimulus
     | SimulationDtSinusoidalCurrentClampSomaticStimulus
     | Brian2DirectPoissonStimulus
+    | _SPIKE_STIMULI
+)
+
+# The NEST runner turns SONATA `linear`, `pulse` and `sinusoidal` inputs into step and AC
+# current generators, and `synapse_replay` into spike generators wired through the circuit's own
+# edges. It has no `poisson` kick, and NEST samples a sinusoid on the simulation timestep, so the
+# variant with a Timestep of its own is not offered.
+_NEST_STIMULI = (
+    ConstantCurrentClampSomaticStimulus
+    | LinearCurrentClampSomaticStimulus
+    | MultiPulseCurrentClampSomaticStimulus
+    | SimulationDtSinusoidalCurrentClampSomaticStimulus
     | _SPIKE_STIMULI
 )
 
@@ -122,6 +140,12 @@ IonChannelModelStimulusUnion = Annotated[
 
 Brian2CircuitStimulusUnion = Annotated[
     _BRIAN2_STIMULI,
+    Discriminator("type"),
+]
+
+
+NestCircuitStimulusUnion = Annotated[
+    _NEST_STIMULI,
     Discriminator("type"),
 ]
 

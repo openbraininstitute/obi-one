@@ -1,2 +1,2 @@
-obi-one[bluerecording]
-ion-channel-builder==0.0.19
+obi-one[bluerecording,bluecellulab]
+ion-channel-builder==0.0.22

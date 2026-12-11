@@ -15,8 +15,15 @@ make install
 # Run FastAPI service locally (http://127.0.0.1:8100/docs)
 make run-local
 
-# Run all tests with coverage
+# Run all tests with coverage (lib then app)
 make test-local
+
+# lib suite on host (needs install-all); app suite on host (needs install-service)
+make test-lib-local
+make test-app-local
+
+# app suite in Docker (production image; CI uses this)
+make test-app-docker
 
 # Run a single test file
 make test-file FILE=tests/path/to/test_file.py
@@ -24,7 +31,7 @@ make test-file FILE=tests/path/to/test_file.py
 # Run schema tests only
 make test-schema
 
-# Lint (check only)
+# Lint (check only); also: make lint-lib / make lint-app
 make lint
 
 # Format and auto-fix
@@ -51,7 +58,7 @@ The core uses a **block-based compositional pattern**:
 - **`ScanConfig`** (`scan_config.py`) - Abstract configuration composed of Blocks. Defines a modeling use case (e.g., `CircuitSimulationScanConfig`). Has class variables `name` and `description`. The SingleConfig it expands into comes from its `TaskSpec` in `config_task_map.TASK_SPECS`, via the `single_config_class` property.
 - **`SingleConfigMixin`** (`single.py`) - Enforces that all parameters are single values (no lists). Used for execution-ready configs after scan expansion.
 - **`Task`** (`task.py`) - Abstract execution unit with an `execute()` method.
-- **`ScanGenerationTask`** (`scan_generation.py`) - Expands a ScanConfig into SingleConfigs via Cartesian product of multi-value parameters, then runs each.
+- **`ScanGenerationTask`** (`scan_generation.py`) - Expands a ScanConfig into SingleConfigs from its multi-value parameters, then runs each: `GridScanGenerationTask` takes their Cartesian product, `CoupledScanGenerationTask` pairs their values by position. The config's `scan_type` picks one through `ScanGenerationTask.from_config` (see `docs/scan-types.md`).
 
 **Data flow:** `ScanConfig` (with list params) -> `ScanGenerationTask` -> multiple `SingleConfig` instances -> `Task.execute()` per config.
 
@@ -104,6 +111,7 @@ When registering a new **`TaskType`**:
 ## Code Conventions
 
 - Never add imports in `obi_one/**/__init__.py`. Import from the defining module.
+- Optional-extra packages: import at top level in modules only loaded with the extra (e.g. tasks gated by `requires_package`); elsewhere use `obi_one.utils.lazy_import.import_optional` at the call site.
 - Before adding any new function/helper, search `obi_one/utils/`, `obi_one/db_sdk/`, `obi_one/scientific/library/`, and entitysdk (`Client` methods, `entitysdk.registration`). Reuse; do not duplicate. If reusable DB/registration logic is missing from entitysdk, flag it for entitysdk instead of building a parallel version in obi-one.
 - Put generic helpers (filesystem, format I/O, serialization, etc.) in `obi_one/utils/`; keep them task-agnostic.
 - Put database-related (entitysdk) helpers in `obi_one/db_sdk/`, not in task modules or `obi_one/utils/`.
@@ -123,7 +131,7 @@ When registering a new **`TaskType`**:
 
 ## Testing
 
-- **pytest** with `pytest-cov`, `pytest-freezer` (time), `pytest-httpx` (HTTP mocking)
+- **pytest** with `pytest-cov`, `pytest-xdist` (`-n auto`), `pytest-freezer` (time), `pytest-httpx` (HTTP mocking)
 - Test paths: `tests/` and `examples/`
 - Tests mirror source structure: `tests/core/`, `tests/scientific/`, `tests/app/`, `tests/tasks/`
 - Tests use class-based organization (`class TestFoo:` with `def test_*` methods)
@@ -150,10 +158,11 @@ Read [`docs/gui-definition-spec/gui-definition.md`](docs/gui-definition-spec/gui
 
 - Package manager: **uv** (>=0.9.22)
 - entitysdk is always kept at latest version (`make compile-deps` enforces this)
-- Key scientific deps: bluepysnap, brainbuilder, neurom, bluecellulab, bluepyefe, connectome-utilities, caveclient
+- Key scientific deps: bluepysnap, neurom, bluepyefe, caveclient
+- Optional scientific extras include `bluecellulab` (BlueCelluLab simulation / MEModel validation), `brian2` (Brian2 SONATA simulation runner), `circuit-extraction` (brainbuilder subcircuit extraction), `emodel` (bluepyemodel + bluecellulab), `simplification` (sonata-simplify; brings bluecellulab transitively), `meshing`, `connectivity`, and `bluerecording`. The `service` extra also pulls `emodel`, `connectome-utilities` and `connectome-manipulator`.
 
 ## CI/CD
 
-- PR checks: lint, test, pip-audit, codecov upload
+- PR checks (`Tests` workflow): quality (deps + pip-audit); parallel `lib` / `app` jobs each run package lint then tests (host `install-all` vs Docker image); Codecov flags `lib` / `app`
 - Docs check: PRs must update `docs/` files (skip with `skip docs` label)
 - Docker: `make build` / `make publish`

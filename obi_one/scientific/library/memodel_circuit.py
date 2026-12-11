@@ -1,5 +1,6 @@
 import logging
 from typing import Self
+from uuid import UUID
 
 import entitysdk.client
 from entitysdk.models import MEModel
@@ -54,14 +55,15 @@ def _build_mechanism_variables_by_ion_channel_response(
                     all_section_lists = {"somatic", "apical", "basal", "axonal"}
 
                 raw[channel] = {
-                    "section_lists": list(all_section_lists),
+                    # Sorted: the response must not change between identical requests.
+                    "section_lists": sorted(all_section_lists),
                     "entity_id": None,  # Section properties don't have entity IDs
                     "variables": {},
                 }
             else:
                 channel_info = channel_mapping.channel_to_section_lists.get(channel)
                 raw[channel] = {
-                    "section_lists": channel_info.section_lists if channel_info else [],
+                    "section_lists": sorted(channel_info.section_lists) if channel_info else [],
                     "entity_id": channel_info.entity_id if channel_info else None,
                     "variables": {},
                 }
@@ -108,7 +110,7 @@ def get_memodel_mechanism_variables(
         Mapping of ion channel name to its variables, in the same shape used
         by both the MEModel and Circuit neuronal-manipulation endpoints.
     """
-    memodel = db_client.get_entity(entity_id=entity_id, entity_type=MEModel)  # ty:ignore[invalid-argument-type]
+    memodel = db_client.get_entity(entity_id=UUID(entity_id), entity_type=MEModel)
     variables, channel_mapping = get_mechanism_variables(db_client, memodel)
     return _build_mechanism_variables_by_ion_channel_response(variables, channel_mapping)
 

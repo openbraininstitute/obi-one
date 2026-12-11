@@ -5,6 +5,7 @@ from uuid import UUID
 
 from entitysdk.client import Client
 from entitysdk.models import Simulation
+from entitysdk.types import AssetLabel, ContentType
 from libsonata import SimulatorType
 from pydantic import PrivateAttr
 
@@ -17,7 +18,7 @@ from obi_one.scientific.blocks.morphology_locations.base import (
 from obi_one.scientific.blocks.neuron_sets.base import NeuronSetPopulationType
 from obi_one.scientific.blocks.neuron_sets.combined import CombinedBaseNeuronSet
 from obi_one.scientific.blocks.recordings.extracellular import (
-    ExtracellularElectrodeArrayRecordingBlock,
+    ExtracellularElectrodeArrayRecording,
 )
 from obi_one.scientific.blocks.stimuli.brian2_poisson import Brian2DirectPoissonStimulus
 from obi_one.scientific.blocks.stimuli.electric_field import SpatiallyUniformElectricFieldStimulus
@@ -33,6 +34,7 @@ from obi_one.scientific.library.compartment_sets import MaterializedCompartmentS
 from obi_one.scientific.library.ion_channel_model_circuit import CircuitFromIonChannelModels
 from obi_one.scientific.library.memodel_circuit import MEModelCircuit
 from obi_one.scientific.library.sonata_circuit_helpers import (
+    add_neuron_sets_to_sonata_circuit,
     write_circuit_compartment_set_file,
     write_circuit_node_set_file,
 )
@@ -273,8 +275,9 @@ class GenerateSimulationTask(Task):
             return
 
         for locations_block in morphology_locations.values():
-            # Explicit locations carry no target: they name points on the single neuron being
-            # simulated, so there is no neuron set to fill in.
+            # Explicit and per-neuron-explicit locations carry no target: they name points on the
+            # single neuron being simulated, or on their own named neurons, so there is no neuron
+            # set to fill in.
             if not isinstance(locations_block, GeneratedMorphologyLocationsBlock):
                 continue
 
@@ -495,32 +498,17 @@ class GenerateSimulationTask(Task):
         back to explicit neuron IDs. This keeps the written file small and, more importantly,
         means generation does not have to read node properties for the common cases.
         """
-        sonata_circuit = self._circuit.sonata_circuit  # ty:ignore[unresolved-attribute]
-
+        # 1. Add the node sets to one SONATA circuit object - raises error if already existing
         if hasattr(self.config, "neuron_sets"):
-            # circuit.sonata_circuit should be created once. Currently this would break other code.
-
             L.info("self.config.neuron_sets: %s", self.config.neuron_sets)
-
-            for neuron_set_key, neuron_set_ in self.config.neuron_sets.items():  # ty:ignore[unresolved-attribute]
-                # 1. Check that the neuron sets block name matches the dict key
-                if neuron_set_key != neuron_set_.block_name:
-                    msg = "Neuron set name mismatch! \
-                        Using sim_conf.add(neuron_set, name=neuron_set_name) should ensure this."
-                    raise OBIONEError(msg)
-
-                # 2.Add node set to SONATA circuit object - raises error if already existing
-                neuron_set_.add_node_set_definition_to_sonata_circuit(self._circuit, sonata_circuit)
-
+            neuron_sets = self.config.neuron_sets
         else:
             neuron_set = self.config.default_neuron_set_type()
             neuron_set.set_block_name(self.config.default_node_set_name)
-            neuron_set.add_node_set_definition_to_sonata_circuit(
-                self._circuit,  # ty:ignore[invalid-argument-type]
-                sonata_circuit,
-            )
+            neuron_sets = {self.config.default_node_set_name: neuron_set}
+        sonata_circuit = add_neuron_sets_to_sonata_circuit(self._circuit, neuron_sets)  # ty:ignore[invalid-argument-type]
 
-        # 3. Write node sets from SONATA circuit object to .json file
+        # 2. Write node sets from SONATA circuit object to .json file
         write_circuit_node_set_file(
             sonata_circuit,
             self.config.coordinate_output_root,  # ty:ignore[invalid-argument-type]
@@ -572,11 +560,11 @@ class GenerateSimulationTask(Task):
                 attrs_or_entity={"number_neurons": number_neurons},
             )
 
-    def _extracellular_recordings(self) -> list[ExtracellularElectrodeArrayRecordingBlock]:
+    def _extracellular_recordings(self) -> list[ExtracellularElectrodeArrayRecording]:
         return [
             recording
             for recording in getattr(self.config, "recordings", {}).values()
-            if isinstance(recording, ExtracellularElectrodeArrayRecordingBlock)
+            if isinstance(recording, ExtracellularElectrodeArrayRecording)
         ]
 
     def _recording_array_ids(self) -> list[str]:
@@ -656,8 +644,8 @@ class GenerateSimulationTask(Task):
                 entity_id=self.config.single_entity.id,
                 entity_type=Simulation,
                 file_path=Path(self.config.coordinate_output_root, self.NODE_SETS_FILE_NAME),
-                file_content_type="application/json",  # ty:ignore[invalid-argument-type]
-                asset_label="custom_node_sets",  # ty:ignore[invalid-argument-type]
+                file_content_type=ContentType.application_json,
+                asset_label=AssetLabel.custom_node_sets,
             )
 
             compartment_sets_path = Path(
@@ -671,8 +659,8 @@ class GenerateSimulationTask(Task):
                     entity_type=Simulation,
                     file_path=compartment_sets_path,
                     file_name=self.COMPARTMENT_SETS_FILE_NAME,
-                    file_content_type="application/json",  # ty:ignore[invalid-argument-type]
-                    asset_label="compartment_sets",  # ty:ignore[invalid-argument-type]
+                    file_content_type=ContentType.application_json,
+                    asset_label=AssetLabel.compartment_sets,
                 )
 
             L.info("-- Upload spike replay files")
@@ -684,8 +672,8 @@ class GenerateSimulationTask(Task):
                             entity_id=self.config.single_entity.id,
                             entity_type=Simulation,
                             file_path=Path(self.config.coordinate_output_root, spike_file),
-                            file_content_type="application/x-hdf5",  # ty:ignore[invalid-argument-type]
-                            asset_label="replay_spikes",  # ty:ignore[invalid-argument-type]
+                            file_content_type=ContentType.application_x_hdf5,
+                            asset_label=AssetLabel.replay_spikes,
                         )
 
             L.info("-- Upload sonata_simulation_config")
@@ -693,8 +681,8 @@ class GenerateSimulationTask(Task):
                 entity_id=self.config.single_entity.id,
                 entity_type=Simulation,
                 file_path=Path(self.config.coordinate_output_root, self.CONFIG_FILE_NAME),
-                file_content_type="application/json",  # ty:ignore[invalid-argument-type]
-                asset_label="sonata_simulation_config",  # ty:ignore[invalid-argument-type]
+                file_content_type=ContentType.application_json,
+                asset_label=AssetLabel.sonata_simulation_config,
             )
 
     def execute(
@@ -709,7 +697,7 @@ class GenerateSimulationTask(Task):
         self._sonata_config = self.config.base_sonata_config()
         self._check_the_simulator_runs_every_block()
         self._resolve_circuit(db_client)
-        self.config.validate_circuit(self._circuit)
+        self.config.validate_circuit(self._circuit)  # ty:ignore[invalid-argument-type]
         # Only a circuit from entitycore has an id to compare a recording array's circuit with.
         circuit = getattr(self.config.initialize, "circuit", None)
         if db_client and isinstance(circuit, CircuitFromID):
@@ -721,6 +709,7 @@ class GenerateSimulationTask(Task):
         self._add_sonata_simulation_config_inputs()
         self._add_sonata_simulation_config_reports(db_client)
         self._add_sonata_simulation_config_manipulations()
+        self.config.validate_sonata_config(self._sonata_config, self._circuit)
         self._resolve_neuron_sets_and_write_simulation_node_sets_file()
         self._write_materialized_compartment_sets_file()
         self._update_simulation_number_neurons(db_client)

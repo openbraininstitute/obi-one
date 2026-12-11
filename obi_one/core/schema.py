@@ -74,6 +74,7 @@ class SchemaKey(StrEnum):
 class UIElement(StrEnum):
     AXON_MODIFIER = "axon_modifier"
     BLOCK_DICTIONARY = "block_dictionary"
+    BLOCK_INFO = "block_info"
     BLOCK_SINGLE = "block_single"
     BLOCK_UNION = "block_union"
     BOOLEAN_INPUT = "boolean_input"
@@ -105,6 +106,7 @@ class UIElement(StrEnum):
     MORPHOLOGY_SECTION_TYPE_SELECTION = "morphology_section_type_selection"
     NEURON_IDS = "neuron_ids"
     OBJECT = "object"
+    PER_NEURON_MORPHOLOGY_LOCATION_SELECTION = "per_neuron_morphology_location_selection"
     REFERENCE = "reference"
     SELECT_EFEATURES_BY_PROTOCOL = "select_efeatures_by_protocol"
     SELECT_RECORDABLE_ION_CHANNEL_VARIABLE = "select_recordable_ion_channel_variable"

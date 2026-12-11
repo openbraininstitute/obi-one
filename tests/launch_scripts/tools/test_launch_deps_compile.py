@@ -411,7 +411,31 @@ class TestPrivateIndex:
         assert ("--extra-index-url" in commands[0]) is (extra_index is not None)
 
 
+class TestUvExecutable:
+    def test_prefers_uv_env(self, monkeypatch):
+        monkeypatch.setenv("UV", "/host/bin/uv")
+        assert launch_deps_compile.uv_executable() == "/host/bin/uv"
+
+    def test_falls_back_to_uv_on_path(self, monkeypatch):
+        monkeypatch.delenv("UV", raising=False)
+        assert launch_deps_compile.uv_executable() == "uv"
+
+
 class TestCompileInFile:
+    def test_uses_uv_env_binary(self, tmp_path, monkeypatch):
+        in_file = tmp_path / "reqs.in"
+        in_file.write_text("numpy\n", encoding="utf-8")
+        monkeypatch.setenv("UV", "/host/bin/uv")
+        commands = []
+
+        def fake_run(cmd, **_):
+            commands.append(cmd)
+            Path(cmd[cmd.index("--output-file") + 1]).write_text("", encoding="utf-8")
+
+        monkeypatch.setattr(launch_deps_compile.subprocess, "run", fake_run)
+        launch_deps_compile.compile_in_file(in_file)
+        assert commands[0][0] == "/host/bin/uv"
+
     @pytest.mark.parametrize(
         ("obi_one_pin", "expected_line"),
         [("2026.9.15", "obi-one[emodel]==2026.9.15"), (None, "obi-one[emodel]")],
@@ -449,7 +473,72 @@ class TestCompileInFile:
         assert excluded == ["neuron", "obi-one"]
         body = [line for line in content.splitlines() if not line.startswith("#")]
         assert body == ["obi-one", "neuron==9.0.2.dev64", "numpy==2.0"]
-        assert "# Pinned by reqs.override, not resolved:" in content
+        assert (
+            "# Pinned by reqs.override, not resolved (non-dev pins constrain the resolution):"
+            in content
+        )
+
+    @pytest.mark.parametrize(
+        ("override", "expected"),
+        [
+            ("libsonata==0.3.1\n", "libsonata==0.3.1\n"),
+            ("libsonata==0.3.0  # from image\n", "libsonata==0.3.0\n"),
+            ("libsonata == 0.3.0\n", "libsonata == 0.3.0\n"),
+            ("libsonata==0.3.0.post1\n", "libsonata==0.3.0.post1\n"),
+            (
+                "libsonata[x]==0.3.0; sys_platform=='linux'\n",
+                "libsonata[x]==0.3.0; sys_platform=='linux'\n",
+            ),
+            ("neuron==9.1.0.dev0+gabc\n", ""),
+            ("neuron==9.0.2.dev64\n", ""),
+            ("neuron==9.0.2+local\n", ""),
+            ("neuron==9.0.2.dev64  # dev build\n", ""),
+        ],
+    )
+    def test_override_pins_are_constraints(self, tmp_path, monkeypatch, override, expected):
+        in_file = tmp_path / "reqs.in"
+        in_file.write_text("obi-one\n", encoding="utf-8")
+        in_file.with_suffix(".override").write_text(override, encoding="utf-8")
+        constraints = []
+
+        def fake_run(cmd, **_):
+            if "--constraint" in cmd:
+                constraints.append(
+                    Path(cmd[cmd.index("--constraint") + 1]).read_text(encoding="utf-8")
+                )
+            Path(cmd[cmd.index("--output-file") + 1]).write_text("numpy==2.0\n", encoding="utf-8")
+
+        monkeypatch.setattr(launch_deps_compile.subprocess, "run", fake_run)
+        launch_deps_compile.compile_in_file(in_file)
+        assert constraints == ([expected] if expected else [])
+
+    def test_no_constraint_flag_without_override(self, tmp_path, monkeypatch):
+        in_file = tmp_path / "reqs.in"
+        in_file.write_text("obi-one\n", encoding="utf-8")
+        commands = []
+
+        def fake_run(cmd, **_):
+            commands.append(cmd)
+            Path(cmd[cmd.index("--output-file") + 1]).write_text("numpy==2.0\n", encoding="utf-8")
+
+        monkeypatch.setattr(launch_deps_compile.subprocess, "run", fake_run)
+        launch_deps_compile.compile_in_file(in_file)
+        assert "--constraint" not in commands[0]
+
+    def test_temp_dir_removed_when_uv_fails(self, tmp_path, monkeypatch):
+        in_file = tmp_path / "reqs.in"
+        in_file.write_text("obi-one\n", encoding="utf-8")
+        tmp_dirs = []
+
+        def fake_run(cmd, **_):
+            tmp_dirs.append(Path(cmd[cmd.index("--output-file") + 1]).parent)
+            raise launch_deps_compile.subprocess.CalledProcessError(1, cmd)
+
+        monkeypatch.setattr(launch_deps_compile.subprocess, "run", fake_run)
+        with pytest.raises(launch_deps_compile.subprocess.CalledProcessError):
+            launch_deps_compile.compile_in_file(in_file)
+        assert tmp_dirs
+        assert not tmp_dirs[0].exists()
 
     def test_override_seed_excludes_overridden_pin(self, tmp_path, monkeypatch):
 

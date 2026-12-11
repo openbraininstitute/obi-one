@@ -44,8 +44,12 @@ from .neuron_ids import validate_neuron_ids
 from .neuron_property_filter import validate_neuron_property_filter
 from .neuron_set_combination import validate_neuron_set_combination
 from .object import validate_object
+from .per_neuron_morphology_location_selection import (
+    validate_per_neuron_morphology_location_selection,
+)
 from .reference import validate_reference
 from .root.block_dictionary import validate_block_dictionary
+from .root.block_info import validate_block_info
 from .root.block_single import validate_block_single
 from .root.block_union import validate_root_block_union
 from .root.emodel_optimisation_parameters import validate_emodel_optimisation_parameters
@@ -104,6 +108,9 @@ VALIDATOR_BY_UI_ELEMENT: dict[UIElement, BlockElementValidator] = {
     UIElement.TASK_RESULT_SELECTOR: validate_task_result_selector,
     UIElement.ETYPE_SELECTOR: validate_etype_selector,
     UIElement.MORPHOLOGY_LOCATION_SELECTION: validate_morphology_location_selection,
+    UIElement.PER_NEURON_MORPHOLOGY_LOCATION_SELECTION: (
+        validate_per_neuron_morphology_location_selection
+    ),
     UIElement.MORPHOLOGY_SECTION_TYPE_SELECTION: validate_morphology_section_type_selection,
     UIElement.ION_CHANNEL_VARIABLE_MODIFICATION_BY_SECTION_LIST: (
         validate_ion_channel_variable_modification_by_section_list
@@ -129,6 +136,7 @@ RootElementValidator = Callable[[dict, str, str, str, dict], None]
 ROOT_VALIDATOR_BY_UI_ELEMENT: dict[UIElement, RootElementValidator] = {
     UIElement.BLOCK_SINGLE: validate_block_single,
     UIElement.BLOCK_DICTIONARY: validate_block_dictionary,
+    UIElement.BLOCK_INFO: validate_block_info,
     UIElement.BLOCK_UNION: validate_root_block_union,
     UIElement.EMODEL_OPTIMISATION_PARAMETERS: validate_emodel_optimisation_parameters,
 }

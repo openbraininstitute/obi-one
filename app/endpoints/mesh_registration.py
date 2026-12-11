@@ -1,4 +1,3 @@
-import pathlib
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -13,9 +12,11 @@ from pydantic import BaseModel
 from app.config import settings
 from app.dependencies.compute_cell import ComputeCellDep
 from app.dependencies.entitysdk import get_client
+from app.dependencies.file import TempDirDep
 from app.dependencies.launch_system import LaunchSystemClientDep
-from app.endpoints.mesh_validation import _save_upload_to_tempfile
+from app.endpoints.mesh_validation import MAX_FILE_SIZE
 from app.logger import L
+from app.services import file as file_service
 from app.types import MachinePlacementType
 from obi_one.utils.versions import release_tag_ref
 
@@ -149,9 +150,17 @@ async def register_mesh(
     ls_client: LaunchSystemClientDep,
     compute_cell: ComputeCellDep,
     file: Annotated[UploadFile, File()],
+    temp_dir: TempDirDep,
     lod_mesh_format: Annotated[str, Form()] = "obj",
 ) -> MeshRegistrationResponse:
-    temp_mesh_path = pathlib.Path(_save_upload_to_tempfile(file, suffix=".glb"))
+    temp_mesh_path = file_service.save_upload_file(
+        upload_file=file,
+        output_dir=temp_dir,
+        output_stem="input",
+        allowed_extensions={".glb"},
+        force_lower_case=True,
+        max_file_size=MAX_FILE_SIZE,
+    )
     unique_filename = f"{entity_id}_{uuid4().hex[:8]}.glb"
 
     _ensure_project_context(client)

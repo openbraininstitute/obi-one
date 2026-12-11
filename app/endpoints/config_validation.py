@@ -8,12 +8,18 @@ from pydantic import BaseModel
 
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
-from app.services.validator import run_grid_scan_validation
-from obi_one.scientific.tasks.build_synaptome import MEModelSynapticModelPlacementScanConfig
+from app.services.validator import run_scan_validation
+from obi_one.scientific.tasks.build_synaptome.config import (
+    MEModelSynapticModelPlacementScanConfig,
+)
+from obi_one.scientific.tasks.circuit_extraction.config import CircuitExtractionScanConfig
 from obi_one.scientific.tasks.create_recording_array.create_recording_array import (
     CreateExtracellularRecordingArrayScanConfig,
 )
 from obi_one.scientific.tasks.em_synapse_mapping.config import EMSynapseMappingScanConfig
+from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.config import (
+    EModelEFeatureExtractionScanConfig,
+)
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization import (
     EModelOptimizationScanConfig,
 )
@@ -29,7 +35,7 @@ from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_me_model
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_me_model_with_synapses import (  # ruff: ignore[line-too-long]
     MEModelWithSynapsesCircuitSimulationScanConfig,
 )
-from obi_one.scientific.tasks.ion_channel_modeling import IonChannelFittingScanConfig
+from obi_one.scientific.tasks.ion_channel_modeling.config import IonChannelFittingScanConfig
 from obi_one.scientific.tasks.memodel_build.config import MEModelBuildScanConfig
 from obi_one.scientific.tasks.skeletonization import SkeletonizationScanConfig
 from obi_one.scientific.tasks.synapse_parameterization.config import (
@@ -66,6 +72,8 @@ class _SharedStatePartialBase(BaseModel):
         CreateExtracellularRecordingArrayScanConfig | None
     ) = None
     synapse_parameterization_config: SynapseParameterizationScanConfig | None = None
+    circuit_extraction_config: CircuitExtractionScanConfig | None = None
+    emodel_efeature_extraction_config: EModelEFeatureExtractionScanConfig | None = None
 
 
 class ConfigValidationRequest(BaseModel):
@@ -99,6 +107,10 @@ _VALIDATION_CONFIG: dict[str, bool] = {
     "me_model_synaptic_model_placement_config": False,
     "create_extracellular_recording_array_config": False,
     "synapse_parameterization_config": False,
+    # Extract: circuit splitting (brainbuilder) and e-feature extraction (BluePyEFE) both
+    # download assets and upload results via upload_directory, which is not intercepted.
+    "circuit_extraction_config": False,
+    "emodel_efeature_extraction_config": False,
 }
 
 
@@ -157,7 +169,7 @@ async def validate_config(
         loop.run_in_executor(
             None,
             partial(
-                run_grid_scan_validation,
+                run_scan_validation,
                 config,
                 db_client,
                 execute_single_config_task=execute_task,

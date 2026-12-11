@@ -3,15 +3,6 @@ revision = 5
 requires-python = ">=3.12.2, <3.13"
 
 [[package]]
-name = "aiofiles"
-version = "25.1.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/41/c3/534eac40372d8ee36ef40df62ec129bee4fdb5ad9706e58a29be53b2c970/aiofiles-25.1.0.tar.gz", hash = "sha256:a8d728f0a29de45dc521f18f07297428d56992a742f0cd2701ba86e44d23d5b2", size = 46354, upload-time = "2025-10-09T20:51:04.358Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/bc/8a/340a1555ae33d7354dbca4faa54948d76d89a27ceef032c8c3bc661d003e/aiofiles-25.1.0-py3-none-any.whl", hash = "sha256:abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695", size = 14668, upload-time = "2025-10-09T20:51:03.174Z" },
-]
-
-[[package]]
 name = "annotated-doc"
 version = "0.0.5"
 source = { registry = "https://pypi.org/simple" }
@@ -27,6 +18,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/5f/56/a8120250d128bed162cd73c76d45f6ef9991f3e068f62a8ee060afa3104a/annotated_types-0.8.0.tar.gz", hash = "sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7", size = 15893, upload-time = "2026-07-23T20:16:13.995Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl", hash = "sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0", size = 13427, upload-time = "2026-07-23T20:16:12.938Z" },
+]
+
+[[package]]
+name = "antlr4-python3-runtime"
+version = "4.13.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/5f/2cdf6f7aca3b20d3f316e9f505292e1f256a32089bd702034c29ebde6242/antlr4_python3_runtime-4.13.2.tar.gz", hash = "sha256:909b647e1d2fc2b70180ac586df3933e38919c85f98ccc656a96cd3f25ef3916", size = 117467, upload-time = "2024-08-03T19:00:12.757Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/89/03/a851e84fcbb85214dc637b6378121ef9a0dd61b4c65264675d8a5c9b1ae7/antlr4_python3_runtime-4.13.2-py3-none-any.whl", hash = "sha256:fe3835eb8d33daece0e799090eda89719dbccee7aa39ef94eed3818cafa5a7e8", size = 144462, upload-time = "2024-08-03T19:00:11.134Z" },
 ]
 
 [[package]]
@@ -95,6 +95,38 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/b9/33/032cdc44182491aa708d06a68b62434140d8c50820a087fac7af37703357/arrow-1.4.0.tar.gz", hash = "sha256:ed0cc050e98001b8779e84d461b0098c4ac597e88704a655582b21d116e526d7", size = 152931, upload-time = "2025-10-18T17:46:46.761Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ed/c9/d7977eaacb9df673210491da99e6a247e93df98c715fc43fd136ce1d3d33/arrow-1.4.0-py3-none-any.whl", hash = "sha256:749f0769958ebdc79c173ff0b0670d59051a535fa26e8eba02953dc19eb43205", size = 68797, upload-time = "2025-10-18T17:46:45.663Z" },
+]
+
+[[package]]
+name = "astropy"
+version = "8.0.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "astropy-iers-data" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pyerfa" },
+    { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/64/4a/38a84e2a73cffab7469c46daf044edd48a1ed5dfaf084f016fe7df52cf2b/astropy-8.0.3.tar.gz", hash = "sha256:ac61e25a291a45c1611e7d21cee42bd93484febafe3bc62ecb90d2f56aba9e3f", size = 7199272, upload-time = "2026-11-17T22:41:59.732Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/77/53/ae249f53f66dfc629e8575e519ff510e05f259694d2166884b91d9f0db2a/astropy-8.0.3-cp311-abi3-macosx_10_9_x86_64.whl", hash = "sha256:864111c1a6c70af2aff0a371b8b09834d5cdc1b317f7ae087fe7be98241b7cda", size = 6679347, upload-time = "2026-11-17T22:41:38.257Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/6f/f86cfcd98aae05d87d5acb9f9f14a575e9b508309fa905ebd3c885749c7c/astropy-8.0.3-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:2aa1a29991f9c76dd5a337a2448b06a9e8c8e2be9c61bafafa3c1e2bad0130ae", size = 6666095, upload-time = "2026-11-17T22:41:41.4Z" },
+    { url = "https://files.pythonhosted.org/packages/80/ab/6b1d8906859bd79a9927423f006250b45e096070dc0e9d0c32523785822f/astropy-8.0.3-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:817043eec088715251c935a913c81cebe06e7937d7b3eea1ff3844839641836c", size = 10408624, upload-time = "2026-11-17T22:41:43.717Z" },
+    { url = "https://files.pythonhosted.org/packages/67/f4/8bf2d9d66da3f5fb15e8f1df588dbcd981932e99b3681b95222b177ae03a/astropy-8.0.3-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9ca5ea49d7146fdbf53bb9052a01362f33314a102d8af412874c14e935a7e9ee", size = 10420869, upload-time = "2026-11-17T22:41:46.64Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/27/5f736c910430839275fc680aa716d795d774f9e59654c7cbdf605ef5ed8b/astropy-8.0.3-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:c96ba9c2522511808a1e844113fde109e0fb274f4e286d81fd064957053fdc1f", size = 10378459, upload-time = "2026-11-17T22:41:49.703Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/63/e948aa1aa81d82595ad5473d26771291b75b4c24b1d3ef0114c3396ee880/astropy-8.0.3-cp311-abi3-win32.whl", hash = "sha256:fbaf2c117031cf30f115241299a4a8eb21e8d2032826371f298b7ebf3f34d000", size = 6427658, upload-time = "2026-11-17T22:41:52.562Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/fc/26f9dfcb57dc294c387727b6573ffa1e0ada641011b457adea1dfc66f47b/astropy-8.0.3-cp311-abi3-win_amd64.whl", hash = "sha256:a33f191dca8c6ecc1ab99f5dba4a30bdedefbb80cdcfe2414cb1fd8c12e9ef86", size = 6562591, upload-time = "2026-11-17T22:41:54.864Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/e4/136f8233bf417c666fc37bb1a1bfadbff4f99c433cd4f3e6f16d37ecf9bc/astropy-8.0.3-cp311-abi3-win_arm64.whl", hash = "sha256:9d2b88048874289105d753da6dfa9b753e12ab7a5cd6071bb4e8b51adc235fa0", size = 6445169, upload-time = "2026-11-17T22:41:57.141Z" },
+]
+
+[[package]]
+name = "astropy-iers-data"
+version = "0.2026.11.23.0.35.53"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/a4/b2/d4b43d2b6f20f8430156a35afac8153a95e70ff28ed9a18286aa2482c780/astropy_iers_data-0.2026.11.23.0.35.53.tar.gz", hash = "sha256:33c6f7c6b17282ae52ac91a33f4d73c8132438e85d60c140f8b441b612fd3560", size = 2011368, upload-time = "2026-11-23T00:36:44.38Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/39/3a/d22dbbc1a4ae8f99a8d8951382ba31a45807b3dfe311ac6640fcf9e6178f/astropy_iers_data-0.2026.11.23.0.35.53-py3-none-any.whl", hash = "sha256:5c7214e773c6d4197194c4f1d6d947ba93632a917b6cf29f5281856e07826cb1", size = 2009361, upload-time = "2026-11-23T00:36:42.604Z" },
 ]
 
 [[package]]
@@ -218,7 +250,7 @@ wheels = [
 
 [[package]]
 name = "bluecellulab"
-version = "2.6.110"
+version = "2.6.113"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bluepysnap" },
@@ -237,46 +269,9 @@ dependencies = [
     { name = "seaborn" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7d/94/c16b273153885a9fa1a8d2f2d069748c6bc04ea9a9dbe14d8f6be0943f9a/bluecellulab-2.6.110.tar.gz", hash = "sha256:7202e412bab5c35ed7fff7d4c0ef0635c3f894fee97e6323f0b6c85d53e776c3", size = 597022, upload-time = "2026-10-23T14:32:26.369Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/80/7c/237f74dcf0b46804c66d7f7db9cccbc308edd52ff4291b7e9209dc1a2347/bluecellulab-2.6.113.tar.gz", hash = "sha256:41d3d77155b0d3f49411f93cd2362d5800c43b97a5ec3c2b511c8c307667a9ed", size = 621902, upload-time = "2026-11-06T17:11:15.587Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e3/34/507cc1a04c49c72ab0bac208bf64e23fd55d4499eda3721e68eba194f920/bluecellulab-2.6.110-py3-none-any.whl", hash = "sha256:ea9037367f45e08b59b41e25df5eccac7cab179fc92004226ae67b6bef293672", size = 221575, upload-time = "2026-10-23T14:32:24.834Z" },
-]
-
-[[package]]
-name = "blueetl"
-version = "0.13.4"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "blueetl-core" },
-    { name = "bluepysnap" },
-    { name = "click" },
-    { name = "jsonschema" },
-    { name = "libsonata", marker = "sys_platform == 'darwin'" },
-    { name = "numpy" },
-    { name = "pandas" },
-    { name = "pyarrow" },
-    { name = "pydantic" },
-    { name = "pyyaml" },
-    { name = "xarray" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/2a/ff/6a40981ea0f4d1bd351bfc66b2da931149f3eafc310ad95daf4b315bc4d7/blueetl-0.13.4.tar.gz", hash = "sha256:83ba90bb3faeba9588594e5664e19e5b46389ab2f56a150c92cd3527bff20b39", size = 10677769, upload-time = "2024-12-05T16:31:01.348Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/fb/829c32801af998e40269f4bbdb9db6294f957e48c7c768985777baa4cc4c/blueetl-0.13.4-py3-none-any.whl", hash = "sha256:e27a244468bb7f78fea1fa7e778f0b13c8e988fae423dfe55b9db84ca1b4b727", size = 95466, upload-time = "2024-12-05T16:30:58.578Z" },
-]
-
-[[package]]
-name = "blueetl-core"
-version = "0.2.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "joblib" },
-    { name = "numpy" },
-    { name = "packaging" },
-    { name = "pandas" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a0/31/25efacef718b21b6cc00c56acc776901c8823aea624dd9ad2407bc14e790/blueetl_core-0.2.5.tar.gz", hash = "sha256:7287e5c897df0bfc6e5494a401a7ba382bf7bcc15a7c887d1b72a9111dc1165e", size = 212314, upload-time = "2024-12-04T13:09:14.769Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c7/70/efa9ef1da557d864b4ea64b1849637542c4f9194136b82607fb8d2da1b64/blueetl_core-0.2.5-py3-none-any.whl", hash = "sha256:3b917f2042332276e751e425d7a3de5ca813adb3bd2e45e8c92e8ded4be7b08d", size = 21983, upload-time = "2024-12-04T13:09:13.399Z" },
+    { url = "https://files.pythonhosted.org/packages/a1/83/8fd9daf8c3a02ea91087307362acba133b796f0c4285f7f3240bb441e639/bluecellulab-2.6.113-py3-none-any.whl", hash = "sha256:d78b43e6006ab392898f5ad31b9cb393b74181d1e818839bcb40cf66d939f320", size = 245842, upload-time = "2026-11-06T17:11:13.97Z" },
 ]
 
 [[package]]
@@ -351,7 +346,7 @@ wheels = [
 
 [[package]]
 name = "bluepysnap"
-version = "3.0.7"
+version = "3.0.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -366,7 +361,10 @@ dependencies = [
     { name = "pandas" },
     { name = "referencing" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/26/b1/58fefcd7212c9792ef2c3c544ae8c6f1825d429f16d8cafefc2ee9f4e132/bluepysnap-3.0.7.tar.gz", hash = "sha256:7671ef1e8a78dd19fb1b5743ae783a434264d5a165b37037868550d62db1577e", size = 969535, upload-time = "2026-07-24T12:07:56.578Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1e/79/c209bf0f21892ab1f06a95dd0a2b9fdd6451f767128affa09bef759c5220/bluepysnap-3.0.12.tar.gz", hash = "sha256:cbf9686310c632ba65825cd9c1c05cdf801f78bee61b752f7a07ce950093b8aa", size = 974674, upload-time = "2026-12-08T11:09:48.852Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/dc/ed/cda079de3555f4ad0b90957de08e1baeff80a3a224eb0446e9233f67509f/bluepysnap-3.0.12-py3-none-any.whl", hash = "sha256:c55ddd8a654a758855522ed005486a21b98360c965e78e7e97829f258baf9d36", size = 113786, upload-time = "2026-12-08T11:09:47.27Z" },
+]
 
 [[package]]
 name = "bluerecording"
@@ -981,16 +979,25 @@ wheels = [
 
 [[package]]
 name = "entitysdk"
-version = "0.19.35"
+version = "0.22.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx2" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ed/b0/0d0837939da3df732b590bc6d42fa862adf8d5abed859d2d82ffbd6feeaf/entitysdk-0.19.35.tar.gz", hash = "sha256:b799187478cc60281c61f45b8f562e7e883ac79e520d5e2c9723d1169ec01c0e", size = 82861, upload-time = "2026-11-03T10:02:58.122Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/15/1d/7f0c8f3334b3b5589695086228c34523284f53025eefe208a395b2786b33/entitysdk-0.22.2.tar.gz", hash = "sha256:896bf0ac69327eb0db66a53608b87c29a4ebc284610c24761a312d698672f5d6", size = 92520, upload-time = "2026-12-04T16:46:30.61Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c2/11/69647b766f5a7916da18ecc65df3a98bbf0c84f6611bb58701a26c9038f3/entitysdk-0.19.35-py3-none-any.whl", hash = "sha256:d50a50b37407d615174fadf87feb5329c6ccd061a35ab8d33019a927e39bf783", size = 117303, upload-time = "2026-11-03T10:02:56.664Z" },
+    { url = "https://files.pythonhosted.org/packages/07/b1/88718b35f23f00fa5f0d1f21f115d812644393611620bc27897ca53743b6/entitysdk-0.22.2-py3-none-any.whl", hash = "sha256:13167705a5c1da4482b2ef45bfbe36688ff54523ca1e82fe445a0ba62f870049", size = 128599, upload-time = "2026-12-04T16:46:29.374Z" },
+]
+
+[[package]]
+name = "execnet"
+version = "2.1.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/89/780e11f9588d9e7128a3f87788354c7946a9cbb1401ad38a48c4db9a4f07/execnet-2.1.2.tar.gz", hash = "sha256:63d83bfdd9a23e35b9c6a3261412324f964c2ec8dcd8d3c6916ee9373e0befcd", size = 166622, upload-time = "2025-11-12T09:56:37.75Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ab/84/02fc1827e8cdded4aa65baef11296a9bbe595c474f0d6d758af082d849fd/execnet-2.1.2-py3-none-any.whl", hash = "sha256:67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec", size = 40708, upload-time = "2025-11-12T09:56:36.333Z" },
 ]
 
 [[package]]
@@ -1781,17 +1788,17 @@ wheels = [
 
 [[package]]
 name = "libsonata"
-version = "0.2.2"
+version = "0.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e9/04/fd336ee02b5518cb401b063bf4a051c28cb2c8a6a2608d3b9ea9bcb6d858/libsonata-0.2.2.tar.gz", hash = "sha256:5d808574a1818c3d44ce164c722e5849822804bf0a90d5ea061d2432505803d2", size = 2453558, upload-time = "2026-09-23T09:41:47.631Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f9/97/0765004727ab55b4977fd5aaadcc716b0d443b73159a6fa733729c0e5d93/libsonata-0.3.1.tar.gz", hash = "sha256:b0f6fda786a8c388ab9c7e59f8217108921de7019cbe0dee5dc6f6c37da332e2", size = 2458336, upload-time = "2026-12-05T16:38:41.833Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/18/d5/de5b66a0fef04a53b1a13b13480eccfa22f13d4ff488c327d06865dc6a1d/libsonata-0.2.2-cp312-cp312-macosx_10_15_x86_64.whl", hash = "sha256:22b1994ac6c5f83126796b55c9a25bbbebea89eb117e94ad28ea0f5140f5a4b8", size = 2130364, upload-time = "2026-09-23T09:41:16.595Z" },
-    { url = "https://files.pythonhosted.org/packages/42/57/5fda07853716ad858f786ef489d3453766929816a3ae8f84575aedc1622a/libsonata-0.2.2-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:718c1faa28ade57e174e9df901665e40185217add8eacd6f28847c3ad874d1ee", size = 1842341, upload-time = "2026-09-23T09:41:18.291Z" },
-    { url = "https://files.pythonhosted.org/packages/5f/18/74b0585046572b2036fa42874028a7834f99f04e93bb5b7eaa2e8cdd0ce0/libsonata-0.2.2-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:ac4370d80a97105fe10e186e8b9923039334d15474e0cc0e7214802344e72814", size = 2371082, upload-time = "2026-09-23T09:41:19.872Z" },
-    { url = "https://files.pythonhosted.org/packages/a8/07/f88d1ef92c8b4a10624d2e4ad7067405338e3f757cc1ec9e320aae139520/libsonata-0.2.2-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:57577aa4395a4cfa77798345a72642ea05291cd4b24f5eef9127ca6c7c57759a", size = 2625854, upload-time = "2026-09-23T09:41:21.323Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/1c/f817d108de65b85834d0f978b102b17c4ec3228bddda649f6628c7ac2465/libsonata-0.3.1-cp312-cp312-macosx_10_15_x86_64.whl", hash = "sha256:eb38b77e3fbb3c6a3e8cf72561b3cdaeb90138675b345102d8d6de81f6bdc932", size = 2135595, upload-time = "2026-12-05T16:38:16.053Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/d6/a1c5ff2de4dfa953c32f55815bd50c6dd7144a6550c19c3d9e128d447c4e/libsonata-0.3.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:4720a4ceb47b3d788be180a0375fac202a762bf60eaafb5bcbe0a77c08d3d9c8", size = 1826368, upload-time = "2026-12-05T16:38:17.782Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/dd/1883acb453420b6a3500dbe24b876a3e41341e1ee9cfe8db5428ffe7c12c/libsonata-0.3.1-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:adef603e0de8dda0751833e51eea27e813e777ff4832e83343d33ee2cf950ba1", size = 2376387, upload-time = "2026-12-05T16:38:19.196Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/c9/2b66836e3e5f46a4a366e09632b56e474e8a0df9890fabe616c5196d75c4/libsonata-0.3.1-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:030df98b24820b7937fd54730b6b03bac748d670e3ecb2cfa032f0593f8909dc", size = 2629210, upload-time = "2026-12-05T16:38:20.689Z" },
 ]
 
 [[package]]
@@ -2052,7 +2059,7 @@ wheels = [
 
 [[package]]
 name = "morph-tool"
-version = "2.11.3"
+version = "2.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -2065,7 +2072,7 @@ dependencies = [
     { name = "scipy" },
     { name = "xmltodict" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ed/a9/0c35d247ffabb8fc580adce768e2758ffc2da6ae8e4bcef8e317eb5684d3/morph_tool-2.11.3.tar.gz", hash = "sha256:6ada29b017cc55bd8830c5bb7da186b5f9a1b89f5bd0fc2cd80bf39a895beead", size = 62811, upload-time = "2026-04-02T15:26:27.673Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/41/fb/f2c5cb3395453cb93636330ac1a94890d995e4bfb2b5743a14ec3cbc8429/morph_tool-2.12.0.tar.gz", hash = "sha256:a441261b37eb95fedda3a900509dd919850037bfd88881f898bc43d8a13532f9", size = 67900, upload-time = "2026-12-11T11:18:53.158Z" }
 
 [[package]]
 name = "morphio"
@@ -2257,6 +2264,42 @@ wheels = [
 ]
 
 [[package]]
+name = "nest-simulator"
+version = "3.10.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cython" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0c/f0/32302457ea87020dd295cbf8049f41ec21ba4ffafbe354d6683974434049/nest_simulator-3.10.0.tar.gz", hash = "sha256:8fbd7df4a3e941784d4b1d5825ded234bdc915238faac0982c62e4cb80134d52", size = 36252767, upload-time = "2026-06-10T08:27:24.246Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/84/f7/e0bd2ff702983cee997d4419c9b5bda03497c344f7ef0cfbf2792f0a7875/nest_simulator-3.10.0-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:5c2a49270fcb1cf3017782e0a50f3016d7d835314b8ae3998091590ceaf7433d", size = 21891313, upload-time = "2026-06-10T08:26:38.939Z" },
+    { url = "https://files.pythonhosted.org/packages/5f/7d/83389f962b61d7de49917e4838cb14cd66986a37785d592fbe2fbd3bbf96/nest_simulator-3.10.0-cp312-cp312-macosx_15_0_x86_64.whl", hash = "sha256:4cf6c8b5399b92cf346ec40149b5304df23ba69a82f93c70874164fba48d6edb", size = 23802183, upload-time = "2026-06-10T08:26:42.265Z" },
+    { url = "https://files.pythonhosted.org/packages/d9/d2/03fad08b927de3ad19ce2fe2620ec2e243b73280847d5146e02a93e3b683/nest_simulator-3.10.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:c44d650e5da79e3f9ae3ab4ac79d8f7cd982b27f99ffd49ac2ff456e043774f4", size = 33522233, upload-time = "2026-06-10T08:26:46.024Z" },
+    { url = "https://files.pythonhosted.org/packages/97/f6/066cb90dc9a62022d27e6056d0ede88c9b351fda7e30ff2e402243088db8/nest_simulator-3.10.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:cd9d2eb8b6d6546848eb0724415bc20e5d5cb22caa55457b6b59bffca6dc039b", size = 31267629, upload-time = "2026-06-10T08:26:50.253Z" },
+]
+
+[[package]]
+name = "nestml"
+version = "9.0.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "antlr4-python3-runtime" },
+    { name = "astropy" },
+    { name = "jinja2" },
+    { name = "numpy" },
+    { name = "odetoolbox" },
+    { name = "scipy" },
+    { name = "semver" },
+    { name = "setuptools" },
+    { name = "sympy" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/91/89/e734420e610359787b2132bd8ec696d0e13c4e953119aba19ab4630b6ead/nestml-9.0.1-py3-none-any.whl", hash = "sha256:e6331a9d7e484c87f745b42f22c860dfd31cd4fd4096142b6a04f865f087cea4", size = 49369778, upload-time = "2026-10-29T09:12:57.297Z" },
+]
+
+[[package]]
 name = "networkx"
 version = "3.7"
 source = { registry = "https://pypi.org/simple" }
@@ -2267,7 +2310,7 @@ wheels = [
 
 [[package]]
 name = "neurodamus"
-version = "4.2.11"
+version = "4.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docopt-ng" },
@@ -2277,9 +2320,9 @@ dependencies = [
     { name = "psutil" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/96/75/f85ef405363c3a032729c73646f31d368b7c97f5b619905bf456fb1d4a5e/neurodamus-4.2.11.tar.gz", hash = "sha256:0dd685ef670f76320ee371e79d8847d56363b840821761c141df5197400d67d5", size = 205039, upload-time = "2026-10-31T15:49:48.511Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/96/e099600ae0f4e248eb2e5b91242e0f5dd771e2a93a5c028643a49722c7fb/neurodamus-4.4.1.tar.gz", hash = "sha256:85fc911876fb91da1407c424e1e8e04032cca4b3e354b85d73d59dae16f27167", size = 207694, upload-time = "2026-12-04T14:02:37.788Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ca/51/51c5b94d1f9fb450361fc6ac860e3aeb5b12ecf6250c96c1832803f4f704/neurodamus-4.2.11-py3-none-any.whl", hash = "sha256:d3e5ea823c2b93dc0c1d5880b3b19183881970e5089aeeaf2781e55fa84bc351", size = 240609, upload-time = "2026-10-31T15:49:47.069Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/49/2f76ed74b821e1fcc1c5b75d24358e09efc3ca6ae4bbc31c00d11d9865d3/neurodamus-4.4.1-py3-none-any.whl", hash = "sha256:96ad3fba99d4295d9404af74794141f1454e7ebf6202469e4ce19a280fd62ed6", size = 243222, upload-time = "2026-12-04T14:02:36.518Z" },
 ]
 
 [[package]]
@@ -2430,16 +2473,9 @@ sdist = { url = "https://files.pythonhosted.org/packages/78/20/2cba29b9a15641893
 name = "obi-one"
 source = { editable = "." }
 dependencies = [
-    { name = "aiofiles" },
-    { name = "bluecellulab" },
-    { name = "blueetl" },
     { name = "bluepyefe" },
     { name = "bluepysnap" },
-    { name = "brainbuilder" },
-    { name = "brian2" },
     { name = "caveclient" },
-    { name = "connectome-manipulator" },
-    { name = "connectome-utilities" },
     { name = "entitysdk" },
     { name = "libsonata" },
     { name = "morph-spines" },
@@ -2447,24 +2483,29 @@ dependencies = [
     { name = "neurom" },
     { name = "numpy" },
     { name = "obi-auth" },
-    { name = "obp-accounting-sdk" },
     { name = "psutil" },
     { name = "pydantic" },
     { name = "pylmesh" },
-    { name = "python-multipart" },
     { name = "scipy" },
 ]
 
 [package.optional-dependencies]
 all = [
+    { name = "bluecellulab" },
     { name = "bluepyemodel" },
+    { name = "brainbuilder" },
+    { name = "brian2" },
     { name = "cachetools" },
     { name = "connectome-analysis" },
+    { name = "connectome-manipulator" },
+    { name = "connectome-utilities" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "ipykernel" },
     { name = "jupyter" },
     { name = "jupyterlab" },
+    { name = "nest-simulator" },
+    { name = "nestml" },
     { name = "networkx" },
     { name = "notebook" },
     { name = "obi-notebook" },
@@ -2478,19 +2519,35 @@ all = [
     { name = "ultraliser" },
     { name = "uvicorn" },
 ]
+bluecellulab = [
+    { name = "bluecellulab" },
+]
 bluerecording = [
     { name = "bluerecording" },
     { name = "neurodamus" },
 ]
+brian2 = [
+    { name = "brian2" },
+]
+circuit-extraction = [
+    { name = "brainbuilder" },
+]
 connectivity = [
     { name = "connectome-analysis" },
+    { name = "connectome-manipulator" },
+    { name = "connectome-utilities" },
     { name = "networkx" },
 ]
 emodel = [
+    { name = "bluecellulab" },
     { name = "bluepyemodel" },
 ]
 meshing = [
     { name = "ultraliser" },
+]
+nest = [
+    { name = "nest-simulator" },
+    { name = "nestml" },
 ]
 notebooks = [
     { name = "ipykernel" },
@@ -2500,7 +2557,11 @@ notebooks = [
     { name = "obi-notebook" },
 ]
 service = [
+    { name = "bluecellulab" },
+    { name = "bluepyemodel" },
     { name = "cachetools" },
+    { name = "connectome-manipulator" },
+    { name = "connectome-utilities" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "obp-accounting-sdk" },
@@ -2524,6 +2585,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-freezer" },
     { name = "pytest-httpx" },
+    { name = "pytest-xdist" },
     { name = "respx" },
     { name = "ruff" },
     { name = "ty" },
@@ -2535,55 +2597,57 @@ docs = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aiofiles" },
-    { name = "bluecellulab", specifier = ">=2.6.104" },
-    { name = "blueetl" },
+    { name = "bluecellulab", marker = "extra == 'bluecellulab'", specifier = ">=2.6.113" },
+    { name = "bluecellulab", marker = "extra == 'emodel'", specifier = ">=2.6.113" },
     { name = "bluepyefe", specifier = ">=2.3.59" },
     { name = "bluepyemodel", marker = "extra == 'emodel'", specifier = ">=1.0.50" },
-    { name = "bluepysnap", specifier = ">=3.0.7" },
+    { name = "bluepysnap", specifier = ">=3.0.12" },
     { name = "bluerecording", marker = "extra == 'bluerecording'", specifier = ">=0.7.0" },
-    { name = "brainbuilder", specifier = ">=0.20.9" },
-    { name = "brian2" },
+    { name = "brainbuilder", marker = "extra == 'circuit-extraction'", specifier = ">=0.20.9" },
+    { name = "brian2", marker = "extra == 'brian2'" },
     { name = "cachetools", marker = "extra == 'service'", specifier = ">=5.5.2" },
     { name = "caveclient", specifier = ">=7.11.0" },
     { name = "connectome-analysis", marker = "extra == 'connectivity'", specifier = ">=1.0.1" },
-    { name = "connectome-manipulator", specifier = ">=1.0.4" },
-    { name = "connectome-utilities", specifier = ">=0.4.18" },
-    { name = "entitysdk", specifier = ">=0.19.33" },
+    { name = "connectome-manipulator", marker = "extra == 'connectivity'", specifier = ">=1.0.4" },
+    { name = "connectome-manipulator", marker = "extra == 'service'", specifier = ">=1.0.4" },
+    { name = "connectome-utilities", marker = "extra == 'connectivity'", specifier = ">=0.4.18" },
+    { name = "connectome-utilities", marker = "extra == 'service'", specifier = ">=0.4.18" },
+    { name = "entitysdk", specifier = ">=0.22" },
     { name = "fastapi", marker = "extra == 'service'" },
     { name = "httpx", marker = "extra == 'service'", specifier = ">=0.28.1" },
     { name = "ipykernel", marker = "extra == 'notebooks'" },
     { name = "jupyter", marker = "extra == 'notebooks'" },
     { name = "jupyterlab", marker = "extra == 'notebooks'", specifier = ">=4.4.8" },
-    { name = "libsonata", specifier = ">=0.2.0" },
+    { name = "libsonata", specifier = ">=0.3.1" },
     { name = "morph-spines", specifier = ">=1.1.0" },
     { name = "morph-tool" },
+    { name = "nest-simulator", marker = "extra == 'nest'", specifier = ">=3.8" },
+    { name = "nestml", marker = "extra == 'nest'", specifier = ">=8.0.0" },
     { name = "networkx", marker = "extra == 'connectivity'", specifier = ">=3.4.2" },
-    { name = "neurodamus", marker = "extra == 'bluerecording'", specifier = ">=4.2.11" },
+    { name = "neurodamus", marker = "extra == 'bluerecording'", specifier = ">=4.4.1" },
     { name = "neurom" },
     { name = "notebook", marker = "extra == 'notebooks'" },
     { name = "numpy" },
     { name = "obi-auth", specifier = ">=1.0.0" },
     { name = "obi-notebook", marker = "extra == 'notebooks'" },
-    { name = "obi-one", extras = ["connectivity", "emodel", "meshing", "notebooks", "service"], marker = "extra == 'all'" },
-    { name = "obp-accounting-sdk", specifier = ">=0.6.8" },
-    { name = "obp-accounting-sdk", marker = "extra == 'service'", specifier = ">=0.6.8" },
+    { name = "obi-one", extras = ["bluecellulab", "brian2", "circuit-extraction", "connectivity", "emodel", "meshing", "nest", "notebooks", "service"], marker = "extra == 'all'" },
+    { name = "obi-one", extras = ["emodel"], marker = "extra == 'service'" },
+    { name = "obp-accounting-sdk", marker = "extra == 'service'", specifier = ">=0.7.0" },
     { name = "psutil", specifier = ">=6.1.0" },
     { name = "pydantic", specifier = ">=2.10.6" },
     { name = "pydantic-core", marker = "extra == 'service'" },
     { name = "pydantic-settings", marker = "extra == 'service'", specifier = ">=2.8.1" },
     { name = "pyjwt", marker = "extra == 'service'", specifier = ">=2.10.1" },
-    { name = "pylmesh" },
-    { name = "python-multipart", specifier = ">=0.0.26" },
+    { name = "pylmesh", specifier = ">=0.1.3" },
     { name = "python-multipart", marker = "extra == 'service'" },
     { name = "scipy" },
     { name = "sentry-sdk", marker = "extra == 'service'", specifier = ">=2.65.0" },
-    { name = "sonata-simplify", extras = ["reduction", "simulation"], marker = "extra == 'simplification'", specifier = ">=0.2.6", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
+    { name = "sonata-simplify", extras = ["reduction", "simulation"], marker = "extra == 'simplification'", specifier = ">=0.4.1", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "starlette", marker = "extra == 'service'" },
-    { name = "ultraliser", marker = "extra == 'meshing'", specifier = ">=2.1.9", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
+    { name = "ultraliser", marker = "extra == 'meshing'", specifier = ">=3.0.6", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "uvicorn", marker = "extra == 'service'" },
 ]
-provides-extras = ["emodel", "connectivity", "meshing", "simplification", "notebooks", "service", "all", "bluerecording"]
+provides-extras = ["bluecellulab", "brian2", "circuit-extraction", "emodel", "connectivity", "meshing", "simplification", "nest", "notebooks", "service", "all", "bluerecording"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2593,6 +2657,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-freezer", specifier = ">=0.4.9" },
     { name = "pytest-httpx", specifier = ">=0.35.0" },
+    { name = "pytest-xdist" },
     { name = "respx", specifier = ">=0.22.0" },
     { name = "ruff" },
     { name = "ty", specifier = ">=0.0.35" },
@@ -2604,15 +2669,21 @@ docs = [
 
 [[package]]
 name = "obp-accounting-sdk"
-version = "0.6.8"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/35/4b/5c2839462cee59097a00830f471a11f225a2a138c236c9d145bc26043a1c/obp_accounting_sdk-0.6.8.tar.gz", hash = "sha256:dd895d3250a1767274550b714620e193196dfc52c834c8357234b6cd57697cf4", size = 37055, upload-time = "2026-10-14T10:24:18.303Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/12/7d/88d516105f3ed68136d094ab27e3efe0d0fe51a3a76b24d6bac881893598/obp_accounting_sdk-0.7.0.tar.gz", hash = "sha256:8107d31221a73aa1d8e6c9ff52ecb4558fd54d41be1942128f174dac10efe92a", size = 37396, upload-time = "2026-11-17T12:45:57.376Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d2/d0/8d16eff282e7730131e61fffc2c2c68cde56b473bf8331bf71ed637f7265/obp_accounting_sdk-0.6.8-py3-none-any.whl", hash = "sha256:ec746ff2d30d598722fe87d0d665c3be81ea2f221881e112383b473618c8013a", size = 27877, upload-time = "2026-10-14T10:24:16.684Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/fd/c656e6e14964d34fd906f0258c91cd1471a55d42de1930c5660a5401992c/obp_accounting_sdk-0.7.0-py3-none-any.whl", hash = "sha256:8ad209938b0f8837ff6849bb069ba9585e6cb8b9500bb5734006a02306446e62", size = 28096, upload-time = "2026-11-17T12:45:56.101Z" },
 ]
+
+[[package]]
+name = "odetoolbox"
+version = "3.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e2/77/5d09573760b550f57f4a189131ba961c73360b90476cf9b6780d0ee5c341/odetoolbox-3.1.0.tar.gz", hash = "sha256:6d5e912589c787932b086e2001f4d73093a5981133522d50fdabc52b3bef9ae3", size = 65864, upload-time = "2026-11-24T10:15:49.781Z" }
 
 [[package]]
 name = "opentelemetry-api"
@@ -2945,6 +3016,24 @@ wheels = [
 ]
 
 [[package]]
+name = "pyerfa"
+version = "2.0.1.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/71/39/63cc8291b0cf324ae710df41527faf7d331bce573899199d926b3e492260/pyerfa-2.0.1.5.tar.gz", hash = "sha256:17d6b24fe4846c65d5e7d8c362dcb08199dc63b30a236aedd73875cc83e1f6c0", size = 818430, upload-time = "2024-11-11T15:22:30.852Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7d/d9/3448a57cb5bd19950de6d6ab08bd8fbb3df60baa71726de91d73d76c481b/pyerfa-2.0.1.5-cp39-abi3-macosx_10_9_x86_64.whl", hash = "sha256:b282d7c60c4c47cf629c484c17ac504fcb04abd7b3f4dfcf53ee042afc3a5944", size = 341818, upload-time = "2024-11-11T15:22:16.467Z" },
+    { url = "https://files.pythonhosted.org/packages/11/4a/31a363370478b63c6289a34743f2ba2d3ae1bd8223e004d18ab28fb92385/pyerfa-2.0.1.5-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:be1aeb70390dd03a34faf96749d5cabc58437410b4aab7213c512323932427df", size = 329370, upload-time = "2024-11-11T15:22:17.829Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/96/b6210fc624123c8ae13e1eecb68fb75e3f3adff216d95eee1c7b05843e3e/pyerfa-2.0.1.5-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:b0603e8e1b839327d586c8a627cdc634b795e18b007d84f0cda5500a0908254e", size = 692794, upload-time = "2024-11-11T15:22:19.429Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/e0/050018d855d26d3c0b4a7d1b2ed692be758ce276d8289e2a2b44ba1014a5/pyerfa-2.0.1.5-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:0e43c7194e3242083f2350b46c09fd4bf8ba1bcc0ebd1460b98fc47fe2389906", size = 738711, upload-time = "2024-11-11T15:22:20.661Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/f5/ff91ee77308793ae32fa1e1de95e9edd4551456dd888b4e87c5938657ca5/pyerfa-2.0.1.5-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:07b80cd70701f5d066b1ac8cce406682cfcd667a1186ec7d7ade597239a6021d", size = 722966, upload-time = "2024-11-11T15:22:21.905Z" },
+    { url = "https://files.pythonhosted.org/packages/2c/56/b22b35c8551d2228ff8d445e63787112927ca13f6dc9e2c04f69d742c95b/pyerfa-2.0.1.5-cp39-abi3-win32.whl", hash = "sha256:d30b9b0df588ed5467e529d851ea324a67239096dd44703125072fd11b351ea2", size = 339955, upload-time = "2024-11-11T15:22:23.087Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/11/97233cf23ad5411ac6f13b1d6ee3888f90ace4f974d9bf9db887aa428912/pyerfa-2.0.1.5-cp39-abi3-win_amd64.whl", hash = "sha256:66292d437dcf75925b694977aa06eb697126e7b86553e620371ed3e48b5e0ad0", size = 349410, upload-time = "2024-11-11T15:22:24.817Z" },
+]
+
+[[package]]
 name = "pyflagser"
 version = "0.4.7"
 source = { registry = "https://pypi.org/simple" }
@@ -3096,6 +3185,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/4e/42/f53c58570e80d503ade9dd42ce57f2915d14bcbe25f6308138143950d1d6/pytest_httpx-0.36.2.tar.gz", hash = "sha256:05a56527484f7f4e8c856419ea379b8dc359c36801c4992fdb330f294c690356", size = 57683, upload-time = "2026-04-09T13:57:19.837Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1e/55/1fa65f8e4fceb19dd6daa867c162ad845d547f6058cd92b4b02384a44777/pytest_httpx-0.36.2-py3-none-any.whl", hash = "sha256:d42ebd5679442dc7bfb0c48e0767b6562e9bc4534d805127b0084171886a5e22", size = 20315, upload-time = "2026-04-09T13:57:18.587Z" },
+]
+
+[[package]]
+name = "pytest-xdist"
+version = "3.8.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "execnet" },
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/78/b4/439b179d1ff526791eb921115fca8e44e596a13efeda518b9d845a619450/pytest_xdist-3.8.0.tar.gz", hash = "sha256:7e578125ec9bc6050861aa93f2d59f1d8d085595d6551c2c90b6f4fad8d3a9f1", size = 88069, upload-time = "2025-07-01T13:30:59.346Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ca/31/d4e37e9e550c2b92a9cbc2e4d0b7420a27224968580b5a447f420847c975/pytest_xdist-3.8.0-py3-none-any.whl", hash = "sha256:202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88", size = 46396, upload-time = "2025-07-01T13:30:56.632Z" },
 ]
 
 [[package]]
@@ -3429,6 +3531,15 @@ wheels = [
 ]
 
 [[package]]
+name = "semver"
+version = "3.1.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ec/a0/3d3f51a1304c0e8c93e06a23308f566f2d52d62f92dac903b85ef79dea6f/semver-3.1.2.tar.gz", hash = "sha256:bea193552413194252d33ff26ce0962b76669bd1c6fb17e8e203ac37f072feaf", size = 293659, upload-time = "2026-11-15T17:01:42.931Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ab/60/27e29790ff15ea0a485b8dc200d514328294f956e4abc3d43d88c0b5338d/semver-3.1.2-py3-none-any.whl", hash = "sha256:45d107c3fa880910441dfab9d555046cba2829a25feeadfe4a1566439635c510", size = 19100, upload-time = "2026-11-15T17:01:41.321Z" },
+]
+
+[[package]]
 name = "send2trash"
 version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3479,7 +3590,7 @@ wheels = [
 
 [[package]]
 name = "sonata-simplify"
-version = "0.2.6"
+version = "0.4.1"
 source = { registry = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" }
 dependencies = [
     { name = "click" },
@@ -3489,9 +3600,9 @@ dependencies = [
     { name = "scipy" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.2.6/sonata_simplify-0.2.6.tar.gz", hash = "sha512:a74ecf0a35bddf427bbf325b5de0323a1743b6b0c11c0a1696945afb0910dea443867991df141619afee8e4713d852eb48d5ee8d714026f284fc88673465b40b", size = 2651029, upload-time = "2026-10-26T07:46:09.821Z" }
+sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.4.1/sonata_simplify-0.4.1.tar.gz", hash = "sha512:91b0da49426203a3d8a9a37184f28fdab3b4860c432a96c1efab253bbdc0583e1733a080c9a8808127ccd19ba27a14197c3d788849a15d821b22c7d2b06a950e", size = 2743791, upload-time = "2026-12-07T16:32:28.578Z" }
 wheels = [
-    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.2.6/sonata_simplify-0.2.6-py3-none-any.whl", hash = "sha512:9156ca92edd4fcf331d177b9695056b3d609f3017f795de5dfdc35f66d5243c385b74b41bba72a148f4285aa344a439387bd52cdedd02163a97f0ffa2860dec3", size = 402033, upload-time = "2026-10-26T07:46:09.407Z" },
+    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/sonata-simplify/0.4.1/sonata_simplify-0.4.1-py3-none-any.whl", hash = "sha512:b313522284580dfad16ad93b4247f4bcc642b43a8b64f040f87870e136e6481b016f74131b884a9b2ddda14ab110d469df6924777d170fa4bd85000ac4495ef0", size = 440339, upload-time = "2026-12-07T16:32:28.03Z" },
 ]
 
 [package.optional-dependencies]
@@ -3770,7 +3881,7 @@ wheels = [
 
 [[package]]
 name = "ultraliser"
-version = "2.2.9"
+version = "3.0.6"
 source = { registry = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" }
 dependencies = [
     { name = "connectome-utilities" },
@@ -3782,11 +3893,13 @@ dependencies = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "scipy" },
+    { name = "tables" },
     { name = "tqdm" },
 ]
+sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/3.0.6/ultraliser-3.0.6.tar.gz", hash = "sha512:7a2cc951d30221cf855694e311f832fd266281ca4030a5926a87f4a7bfe7b682fc07476be374b0e40f06b54d49935671ad8b0a2edb206c9afb2c0834250475f3", size = 9167462, upload-time = "2026-11-26T11:15:51.681Z" }
 wheels = [
-    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/2.2.9/ultraliser-2.2.9-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha512:d8302029ea0981ec4c533426260dedb174840e3b3f56a16f5de4f7cbeafb325d92e7fe6951c59a00ac3c00fc3bd98b5738553d6cb919df658c135e50db06aae6", size = 7654415, upload-time = "2026-09-29T08:44:54.754Z" },
-    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/2.2.9/ultraliser-2.2.9-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha512:30e34eaccf2c8564b6a88fd309111e45b7df3afdccf86538f60d78288ec18bc97865c283d9300916d338636ad43adf7c5da7463ded1587bba80143a1661b8e0d", size = 8032732, upload-time = "2026-09-29T08:37:43.626Z" },
+    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/3.0.6/ultraliser-3.0.6-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha512:7d7934786b661ffcc893a303972ed2488ee4a644164c8d6c1e8dd9f755deba643529c23c564e247a173cfb6268eacfac3aa1ae7567a7774f79818f8e8e054284", size = 9104261, upload-time = "2026-11-26T11:15:50.648Z" },
+    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ultraliser/3.0.6/ultraliser-3.0.6-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha512:2e7526e1affb54a6adfba1997d5c822669606d3a6768a35c08d1b1a15118ea82a92b5691c370d90f31c38d138d1d8ca4af2d060a4fb5b34694367e630dda9d76", size = 9674887, upload-time = "2026-11-26T11:15:51.168Z" },
 ]
 
 [[package]]
@@ -3912,20 +4025,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/bf/60/bc7a980fc78837d6ef8f5940cca4cadc433364503a4c4d42e2a7a0de3231/widgetsnbextension-4.0.16.tar.gz", hash = "sha256:adeea0ae78f0856ee4945f413299801b82a0a01416303301f39a704282a37b73", size = 1111094, upload-time = "2026-08-18T08:52:55.859Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/34/95/40e17e20046b7bc820d29d09ae84ec157ec8dd6e6f6cd722626292c31b2e/widgetsnbextension-4.0.16-py3-none-any.whl", hash = "sha256:a31a8774885b96fe825462f5d6496166f0c7cae111195b6465c801d230eb5a4e", size = 2225148, upload-time = "2026-08-18T08:52:53.736Z" },
-]
-
-[[package]]
-name = "xarray"
-version = "2026.9.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
-    { name = "packaging" },
-    { name = "pandas" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/ff/f5/781c70b234f54e0401f4f7c4427a7486da38d50dbb138c7d7c55144b3d86/xarray-2026.9.0.tar.gz", hash = "sha256:6abc69694c22fa1f0fb2f357ff4e41d88beb4477ed71091f944b7dbf67ed54fe", size = 3176922, upload-time = "2026-09-29T23:06:25.807Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/3f/44/3159af4fb3c868970a412e294320ed6bb1a9fbdfa6431050eda8e0b34b6e/xarray-2026.9.0-py3-none-any.whl", hash = "sha256:fe349fa871628b1a0a5217af3fe1283a2862d5485156e6eda354fffb81c3bb7c", size = 1445445, upload-time = "2026-09-29T23:06:23.686Z" },
 ]
 
 [[package]]

@@ -10,6 +10,10 @@ from obi_one.utils.lazy_import import ClassRef, import_class
 _BLOCK_REFERENCES = "obi_one.scientific.unions_and_references"
 
 _BLOCK_REFERENCE_SPECS: dict[str, ClassRef] = {
+    "AllPopulationNeuronSetReference": (
+        f"{_BLOCK_REFERENCES}.combined_neuron_sets",
+        "AllPopulationNeuronSetReference",
+    ),
     "CombinedBiophysicalNeuronSetReference": (
         f"{_BLOCK_REFERENCES}.combined_neuron_sets",
         "CombinedBiophysicalNeuronSetReference",
@@ -64,10 +68,6 @@ _BLOCK_REFERENCE_SPECS: dict[str, ClassRef] = {
     "SynapticModelAssignerReference": (
         f"{_BLOCK_REFERENCES}.synaptic_model_assigner",
         "SynapticModelAssignerReference",
-    ),
-    "SimplificationAlgorithmReference": (
-        "obi_one.scientific.tasks.circuit_simplification.references",
-        "SimplificationAlgorithmReference",
     ),
     "ExtracellularLocationsReference": (
         f"{_BLOCK_REFERENCES}.extracellular_locations",

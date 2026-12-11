@@ -14,6 +14,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from obi_one.scientific.tasks.circuit_simplification.algorithms.metadata import (
+    ALGORITHM_EXPORT_MAP,
+)
+
 
 @pytest.fixture
 def fake_simplified_circuit(tmp_path: Path) -> Path:
@@ -67,20 +71,26 @@ def mock_pipeline(fake_simplified_circuit: Path):
 
 
 @pytest.fixture
-def mock_mechanism_compilation():
-    """Mock the mechanism compilation step added by the task launch fix.
+def simplified_output(mock_pipeline):
+    """Make the mocked pipeline write the outputs that ``execute()`` registers.
 
-    Patches ``process.get_mechanisms_dirs`` and ``process.compile_mechanisms``
-    so tests that exercise ``execute()`` with ``single_compartment`` don't
-    require a real circuit with MOD files.
+    A missing output fails the task, so tests that only check what reaches the pipeline need the
+    run to write the simplified circuit, and the export for exporter algorithms.
     """
-    with (
-        patch(
-            "obi_one.scientific.tasks.circuit_simplification.task.process.get_mechanisms_dirs",
-            return_value=[Path("/fake/mod")],
-        ),
-        patch(
-            "obi_one.scientific.tasks.circuit_simplification.task.process.compile_mechanisms",
-        ),
+
+    def write_outputs(_recipe):
+        sim_config = Path(mock_pipeline.call_args.kwargs["simulation_config"])
+        output = Path(json.loads(sim_config.read_text(encoding="utf-8"))["output"]["output_dir"])
+        directories = [output]
+        _, exporter_name = ALGORITHM_EXPORT_MAP[output.parent.name]
+        if exporter_name:
+            directories.append(output.parent / f"{output.name}_{exporter_name.replace(':', '_')}")
+        for directory in directories:
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "circuit_config.json").write_text("{}")
+
+    mock_pipeline.return_value.run_recipe.side_effect = write_outputs
+    with patch(
+        "obi_one.scientific.tasks.circuit_simplification.task.CircuitSimplificationTask._smoke_check_loadability",
     ):
-        yield
+        yield mock_pipeline

@@ -13,7 +13,7 @@ cryptography==50.0.2
 cycler==0.12.1
 deprecation==2.1.0
 efel==5.7.34
-entitysdk==0.19.35
+entitysdk==0.22.2
 find-libpython==0.5.1
 fonttools==4.66.1
 h11==0.16.0
@@ -28,7 +28,7 @@ kiwisolver==1.5.1
 libsonata==0.2.2
 matplotlib==3.11.2
 more-itertools==11.1.0
-morph-tool==2.11.3
+morph-tool==2.12.0
 morphio==3.5.0
 mpmath==1.3.0
 neo==0.14.5

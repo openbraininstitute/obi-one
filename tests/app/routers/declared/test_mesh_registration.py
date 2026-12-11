@@ -40,9 +40,9 @@ def mock_db_client():
 
 
 @pytest.fixture
-def valid_obj_file():
+def valid_glb_file():
     content = BytesIO(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3")
-    return {"file": ("mesh.obj", content, "application/octet-stream")}
+    return {"file": ("mesh.glb", content, "application/octet-stream")}
 
 
 def _make_asset(asset_id, content_type):
@@ -52,7 +52,7 @@ def _make_asset(asset_id, content_type):
     return asset
 
 
-def test_register_mesh_success(client, mock_db_client, valid_obj_file):
+def test_register_mesh_success(client, mock_db_client, valid_glb_file):
     client.app.dependency_overrides[get_client] = lambda: mock_db_client
     client.app.dependency_overrides[get_compute_cell] = lambda: FAKE_COMPUTE_CELL
 
@@ -60,14 +60,13 @@ def test_register_mesh_success(client, mock_db_client, valid_obj_file):
     mock_glb_asset.id = FAKE_GLB_ASSET_ID
 
     with (
-        patch(f"{TARGET_MODULE}._save_upload_to_tempfile", return_value="fake.glb"),
         patch(f"{TARGET_MODULE}._ensure_project_context"),
         patch(
             f"{TARGET_MODULE}.run_in_threadpool",
             side_effect=[None, mock_glb_asset, FAKE_JOB_ID],
-        ),
+        ) as mock_run,
     ):
-        response = client.post(ROUTE, files=valid_obj_file)
+        response = client.post(ROUTE, files=valid_glb_file)
 
     client.app.dependency_overrides.pop(get_client, None)
     client.app.dependency_overrides.pop(get_compute_cell, None)
@@ -78,15 +77,51 @@ def test_register_mesh_success(client, mock_db_client, valid_obj_file):
     assert body["glb_asset_id"] == str(FAKE_GLB_ASSET_ID)
     assert body["task_job_id"] == str(FAKE_JOB_ID)
     assert "activity_id" not in body
+    uploaded_path = mock_run.call_args_list[1].kwargs["file_path"]
+    assert uploaded_path.name == "input.glb"
+    assert not uploaded_path.exists()
 
 
-def test_register_mesh_missing_project_context(client, mock_db_client, valid_obj_file):
+@pytest.mark.parametrize("filename", ["mesh.obj", "mesh"])
+def test_register_mesh_rejects_non_glb_file(client, mock_db_client, filename):
+    client.app.dependency_overrides[get_client] = lambda: mock_db_client
+    client.app.dependency_overrides[get_compute_cell] = lambda: FAKE_COMPUTE_CELL
+
+    with patch(f"{TARGET_MODULE}.run_in_threadpool") as mock_run:
+        response = client.post(ROUTE, files={"file": (filename, BytesIO(b"data"))})
+
+    client.app.dependency_overrides.pop(get_client, None)
+    client.app.dependency_overrides.pop(get_compute_cell, None)
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert "Invalid file extension" in response.json()["message"]
+    mock_run.assert_not_called()
+
+
+def test_register_mesh_rejects_too_large_file(client, mock_db_client, valid_glb_file):
+    client.app.dependency_overrides[get_client] = lambda: mock_db_client
+    client.app.dependency_overrides[get_compute_cell] = lambda: FAKE_COMPUTE_CELL
+
+    with (
+        patch(f"{TARGET_MODULE}.MAX_FILE_SIZE", 4),
+        patch(f"{TARGET_MODULE}.run_in_threadpool") as mock_run,
+    ):
+        response = client.post(ROUTE, files=valid_glb_file)
+
+    client.app.dependency_overrides.pop(get_client, None)
+    client.app.dependency_overrides.pop(get_compute_cell, None)
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert "File size exceeds" in response.json()["message"]
+    mock_run.assert_not_called()
+
+
+def test_register_mesh_missing_project_context(client, mock_db_client, valid_glb_file):
     mock_db_client.project_context = None
     client.app.dependency_overrides[get_client] = lambda: mock_db_client
     client.app.dependency_overrides[get_compute_cell] = lambda: FAKE_COMPUTE_CELL
 
-    with patch(f"{TARGET_MODULE}._save_upload_to_tempfile", return_value="fake.glb"):
-        response = client.post(ROUTE, files=valid_obj_file)
+    response = client.post(ROUTE, files=valid_glb_file)
 
     client.app.dependency_overrides.pop(get_client, None)
     client.app.dependency_overrides.pop(get_compute_cell, None)
@@ -94,19 +129,18 @@ def test_register_mesh_missing_project_context(client, mock_db_client, valid_obj
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
 
 
-def test_register_mesh_upload_failure(client, mock_db_client, valid_obj_file):
+def test_register_mesh_upload_failure(client, mock_db_client, valid_glb_file):
     client.app.dependency_overrides[get_client] = lambda: mock_db_client
     client.app.dependency_overrides[get_compute_cell] = lambda: FAKE_COMPUTE_CELL
 
     with (
-        patch(f"{TARGET_MODULE}._save_upload_to_tempfile", return_value="fake.glb"),
         patch(f"{TARGET_MODULE}._ensure_project_context"),
         patch(
             f"{TARGET_MODULE}.run_in_threadpool",
             side_effect=RuntimeError("upload failed"),
         ),
     ):
-        response = client.post(ROUTE, files=valid_obj_file)
+        response = client.post(ROUTE, files=valid_glb_file)
 
     client.app.dependency_overrides.pop(get_client, None)
     client.app.dependency_overrides.pop(get_compute_cell, None)

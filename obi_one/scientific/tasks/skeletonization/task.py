@@ -24,6 +24,16 @@ from obi_one.scientific.tasks.skeletonization.utils import create_work_dir
 L = logging.getLogger(__name__)
 
 
+def morphology_description(cell_id: int | None, *, segment_spines: bool, has_spines: bool) -> str:
+    """Description of the registered morphology."""
+    neuron = "a neuron" if cell_id is None else f"neuron {cell_id}"
+    if has_spines:
+        return f"Reconstructed morphology and extracted spines of {neuron}"
+    if segment_spines:
+        return f"Reconstructed morphology of {neuron}. No spines were found."
+    return f"Reconstructed morphology of {neuron}"
+
+
 class SkeletonizationTask(Task):
     config: SkeletonizationSingleConfig
 
@@ -52,7 +62,6 @@ class SkeletonizationTask(Task):
             em_cell_mesh.em_dense_reconstruction_dataset.id,  # ty:ignore[unresolved-attribute]
             entity_type=models.EMDenseReconstructionDataset,
         )
-        cell_id = em_cell_mesh.dense_reconstruction_cell_id
         segment_spines = self.config.initialize.remove_spines_from_skeleton
         return SkeletonizationInputs(
             metadata=Metadata(
@@ -61,19 +70,13 @@ class SkeletonizationTask(Task):
                 cell_morphology_protocol_name=CELL_MORPHOLOGY_PROTOCOL_NAME,
                 cell_morphology_protocol_description=CELL_MORPHOLOGY_PROTOCOL_DESCRIPTION,
                 cell_morphology_name=self.config.initialize.cell_mesh.id_str,  # ty:ignore[unresolved-attribute]
-                cell_morphology_description=(
-                    f"Reconstructed morphology and extracted spines of neuron {cell_id}"
-                    if segment_spines
-                    else f"Reconstructed morphology of neuron {cell_id}"
-                ),
                 em_dense_reconstruction_dataset=em_dense_reconstruction_dataset,
+                dense_reconstruction_cell_id=em_cell_mesh.dense_reconstruction_cell_id,
             ),
             parameters=ProcessParameters(
                 mesh_path=em_cell_mesh_asset.path,
                 neuron_voxel_size=self.config.initialize.neuron_voxel_size,  # ty:ignore[invalid-argument-type]
-                spines_voxel_size=self.config.initialize.spines_voxel_size,  # ty:ignore[invalid-argument-type]
                 segment_spines=segment_spines,
-                write_raw_spines=self.config.initialize.write_raw_spines,
                 repair_slicing_artifacts=self.config.initialize.repair_slicing_artifacts,
             ),
         )
@@ -131,6 +134,11 @@ class SkeletonizationTask(Task):
                 client=db_client,
                 metadata=inputs.metadata,
                 outputs=outputs,
+                description=morphology_description(
+                    inputs.metadata.dense_reconstruction_cell_id,
+                    segment_spines=inputs.parameters.segment_spines,
+                    has_spines=outputs.h5_combined_morphology_file is not None,
+                ),
             )
 
             SkeletonizationTask._update_execution_activity(

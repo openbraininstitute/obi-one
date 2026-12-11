@@ -7,11 +7,12 @@ from typing import TYPE_CHECKING, Annotated, ClassVar
 
 from entitysdk.client import Client
 from entitysdk.models import Simulation, SimulationCampaign, SimulationGeneration
+from entitysdk.types import AssetLabel, ContentType
 from libsonata import SimulatorType
 from pydantic import Field, NonNegativeFloat, PositiveFloat
 
 from obi_one.core.block import Block
-from obi_one.core.exception import OBIONEError
+from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.serialization_constants import (
     COORDINATE_CONFIG_FILENAME,
@@ -68,6 +69,10 @@ class BlockGroup(StrEnum):
     CIRCUIT_COMPONENTS_BLOCK_GROUP = "Circuit components"
     CIRCUIT_MANIPULATIONS_GROUP = "Manipulations"
     EVENTS_GROUP = "Events"
+
+
+# NEURON and CoreNEURON simulate the same circuits.
+NEURON_SIMULATORS = {SimulatorType.NEURON.name, SimulatorType.CORENEURON.name}
 
 
 class BaseSimulationScanConfig(InfoScanConfig, abc.ABC):
@@ -187,12 +192,25 @@ class BaseSimulationScanConfig(InfoScanConfig, abc.ABC):
 
     initialize: Initialize
 
-    def validate_circuit(self, circuit: "Circuit | None") -> None:
+    def validate_circuit(self, circuit: "Circuit") -> None:
         """Check the resolved circuit can be simulated by this configuration's simulator.
 
-        Called by the generation task once the circuit is staged. The default accepts anything;
-        simulators with structural requirements override it to fail early with a clear message.
+        Called by the generation task once the circuit is staged. The job is dispatched on the
+        ``target_simulator`` this configuration writes, so a circuit that declares another
+        simulator would only fail once launched. A circuit that declares none is accepted.
+        Simulators with structural requirements extend this to fail early with a clear message.
         """
+        circuit_simulator = circuit.sonata_circuit.config.get("target_simulator")
+        if circuit_simulator is None:
+            return
+        simulator = self.target_simulator.name
+        accepted = NEURON_SIMULATORS if simulator in NEURON_SIMULATORS else {simulator}
+        if circuit_simulator not in accepted:
+            msg = (
+                f"Circuit '{circuit.name}' targets the {circuit_simulator} simulator, but this "
+                f"configuration simulates with {simulator}."
+            )
+            raise ConfigValidationError(msg)
 
     def validate_recordings(self, circuit: "Circuit") -> None:
         """Check the simulator's job can hold every recording this configuration asks for.
@@ -200,6 +218,14 @@ class BaseSimulationScanConfig(InfoScanConfig, abc.ABC):
         Called by the generation task once every recording has a neuron set, so the recorded
         neurons can be counted. The default accepts anything; simulators whose recordings are
         bounded by the job's memory override it to fail before anything is launched.
+        """
+
+    def validate_sonata_config(self, sonata_config: dict, circuit: "Circuit | None") -> None:
+        """Check the assembled SONATA config can be run by this configuration's simulator.
+
+        Called by the generation task once the inputs, reports and connection overrides are in
+        *sonata_config*, before it is written. The default accepts anything; simulators that
+        refuse some of them when they run override it to refuse them here instead.
         """
 
     def base_sonata_config(self, sonata_config: dict | None = None) -> dict:
@@ -288,8 +314,8 @@ class BaseSimulationScanConfig(InfoScanConfig, abc.ABC):
             entity_id=self._campaign.id,
             entity_type=SimulationCampaign,
             file_path=output_root / SCAN_CONFIG_FILENAME,
-            file_content_type="application/json",  # ty:ignore[invalid-argument-type]
-            asset_label="campaign_generation_config",  # ty:ignore[invalid-argument-type]
+            file_content_type=ContentType.application_json,
+            asset_label=AssetLabel.campaign_generation_config,
         )
 
         return self._campaign
@@ -363,8 +389,8 @@ class SimulationSingleConfigMixin(SingleConfigMixin):
             entity_id=self.single_entity.id,
             entity_type=Simulation,
             file_path=Path(self.coordinate_output_root, COORDINATE_CONFIG_FILENAME),
-            file_content_type="application/json",  # ty:ignore[invalid-argument-type]
-            asset_label="simulation_generation_config",  # ty:ignore[invalid-argument-type]
+            file_content_type=ContentType.application_json,
+            asset_label=AssetLabel.simulation_generation_config,
         )
 
         return self._single_entity

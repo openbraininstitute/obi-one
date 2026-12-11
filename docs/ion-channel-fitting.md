@@ -17,7 +17,11 @@ tags:
     - the brain region is the deepest region containing every recording's region.
 
     A set property wins even when the recordings agree. When the recordings differ in the channel, temperature, species or strain, that property has to be set; generation rejects the config before registering anything.
-- **Model** (`model_type`): one equation per gating variable (m∞, τₘ, h∞, τₕ) and the exponents of m and h in g = ḡ·mᵖ·hᵠ. The exponents can be swept; each value pair becomes its own config and its own fitted model.
+- **Model** (`model_type`), which has to match the channel of the recordings:
+    - **Hodgkin-Huxley** (`HodgkinHuxleyIonChannelModel`), for channels opened by depolarization, e.g. Kv: one equation per gating variable (m∞, τₘ, h∞, τₕ) and the exponents of m and h in g = ḡ·mᵖ·hᵠ. The exponents can be swept; each value pair becomes its own config and its own fitted model. HCN recordings are rejected.
+    - **Hyperpolarization-activated (HCN)** (`HyperpolarizationActivatedIonChannelModel`), e.g. HCN1 to HCN4: one activation gate m and no h, so g = ḡ·mᵖ (the exponent can be swept), with a non-specific current `ihcn`. The reversal potential is set (default -30 mV, can be swept) because the activation protocol cannot measure it. Only the Activation protocol of the recordings is fitted, and only HCN recordings are accepted.
+
+    Generation rejects a model that does not match the recordings, and recordings of both kinds cannot be mixed.
 
 ## Entities
 
@@ -27,6 +31,6 @@ The model links to the recordings' subject when they all share one with the mode
 
 ## Running
 
-On the platform the fit runs in Bluenaas, which takes the id of a single config. The task is also registered with the launch system (`neurodamus_image` dependencies in `launch_scripts/launch_task_for_single_config_asset/dependencies/`), and the example notebook in `examples/obi_one/scientific/tasks/ion_channel_modeling/` runs a single fit locally.
+On the platform the fit runs through the launch system (`neurodamus_image` dependencies in `launch_scripts/launch_task_for_single_config_asset/dependencies/`), which provides `neurodamus-compile-mods`. The example notebook in `examples/obi_one/scientific/tasks/ion_channel_modeling/` runs a single fit locally, which needs `obi-one[bluerecording]` or `neurodamus-compile-mods` on the `PATH` (or in `/opt/obi/`).
 
 Each fit compiles its mechanism into its own coordinate folder and plots it in a fresh Python interpreter, since NEURON loads a mechanism name only once per process and every fit of a sweep uses the same name.

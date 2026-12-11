@@ -20,6 +20,7 @@ from app.schemas.task import (
 )
 from app.types import BuiltinScript, MachineExecutorImageType, MachinePlacementType, TaskType
 from obi_one.config import settings as obi_settings
+from obi_one.db_sdk.em_cell_mesh import CONVERSION_JOB_MEMORY_GB, settle_meshes_of_failed_job
 from obi_one.utils.versions import release_tag_ref
 
 OBI_ONE_CODE_PATH = str(Path(settings.OBI_ONE_LAUNCH_PATH) / "main.py")
@@ -86,7 +87,7 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
         task_type=TaskType.circuit_single_build,
         config_type=TaskConfigType.circuit_single_build__config,
         activity_type=TaskActivityType.circuit_single_build__execution,
-        code=_obi_one_code("default.txt"),
+        code=_obi_one_code("synaptome_build.txt"),
         resources=MachineResources(
             cores=1,
             memory=8,
@@ -133,7 +134,7 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
             location=settings.OBI_ONE_REPO,
             ref=release_tag_ref(settings.APP_VERSION),
             path="obi_one/scientific/library/simulation/brian2/simulate_brian2.py",
-            dependencies="launch_scripts/launch_brian2_simulation/dependencies/default.txt",
+            dependencies="launch_scripts/launch_brian2_simulation/dependencies/brian2.txt",
             staged_directories=[],
         ),
         resources=MachineResources(
@@ -182,6 +183,22 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
         ),
     ),
     TaskDefinitionLegacy(
+        task_type=TaskType.circuit_simulation_nest_machine,
+        config_type=models.Simulation,
+        activity_type=models.SimulationExecution,
+        code=_obi_one_code("nest.txt"),
+        resources=MachineResources(
+            cores=1,
+            memory=8,
+            timelimit="02:00",
+            compute_cell="local",
+            placement_type_map={
+                "cell_a": MachinePlacementType.fargate,
+                "cell_b": MachinePlacementType.azure_container_apps,
+            },
+        ),
+    ),
+    TaskDefinitionLegacy(
         task_type=TaskType.circuit_simulation_neurodamus_cluster,
         config_type=models.Simulation,
         activity_type=models.SimulationExecution,
@@ -216,16 +233,17 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
         task_type=TaskType.memodel_build,
         config_type=TaskConfigType.memodel_build__config,
         activity_type=TaskActivityType.memodel_build__execution,
-        code=_obi_one_code("default.txt"),
+        code=_neurodamus_image_code(),
         resources=MachineResources(
             cores=4,
             memory=8,
             timelimit="00:30",
             compute_cell="local",
             placement_type_map={
-                "cell_a": MachinePlacementType.fargate,
+                "cell_a": MachinePlacementType.ecs_ec2,
                 "cell_b": MachinePlacementType.azure_container_apps,
             },
+            image_type=MachineExecutorImageType.python_3_12_openmpi5_neuron9_neurodamus,
         ),
     ),
     TaskDefinitionLegacy(
@@ -300,7 +318,7 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
         config_type=TaskConfigType.em_synapse_mapping__config,
         activity_type=TaskActivityType.em_synapse_mapping__execution,
         code=_obi_one_code(
-            "default.txt",
+            "em_synapse_mapping.txt",
             capabilities=Capabilities(
                 env_secrets=[obi_settings.cave_client_config.microns_api_key]
             ),
@@ -392,6 +410,27 @@ _TASK_DEFINITIONS: list[AnyTaskDefinition] = [
                 "cell_b": MachinePlacementType.azure_container_apps,
             },
         ),
+    ),
+    # Disk is sized for a 6 GB OBJ; the task refuses a mesh pylmesh can't hold in this memory
+    # (about 155M triangles, see conversion.py). pylmesh is single-threaded;
+    # the 4 vCPU are what Fargate pairs with 30 GB.
+    TaskDefinition(
+        task_type=TaskType.em_cell_mesh_conversion,
+        config_type=TaskConfigType.em_cell_mesh_conversion__config,
+        activity_type=TaskActivityType.em_cell_mesh_conversion__execution,
+        code=_obi_one_code("default.txt"),
+        resources=MachineResources(
+            cores=4,
+            memory=CONVERSION_JOB_MEMORY_GB,
+            timelimit="00:45",
+            compute_cell="local",
+            ephemeral_storage=30,
+            placement_type_map={
+                "cell_a": MachinePlacementType.fargate,
+                "cell_b": MachinePlacementType.azure_container_apps,
+            },
+        ),
+        on_failure=settle_meshes_of_failed_job,
     ),
     TaskDefinition(
         task_type=TaskType.circuit_simplification,

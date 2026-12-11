@@ -435,13 +435,15 @@ class TestCombinedNeuronSets:
         )
         assert DEFAULT_VIRTUAL_NODE_SET in result.node_sets
 
-    def test_point_combined_set_falls_back_to_the_point_default(self, point_circuit, tmp_path):
+    def test_point_combined_set_falls_back_to_the_point_default(
+        self, undeclared_point_circuit, tmp_path
+    ):
         """A NEURON config running a point circuit picks up the point default, not the
         biophysical one."""
         target = PointPopulationNeuronSet(population=POINT_POPULATION)
         config = build_config(
             CircuitSimulationSingleConfig,
-            circuit=point_circuit,
+            circuit=undeclared_point_circuit,
             blocks={
                 "Target": target,
                 "Combined": PointCombinedNeuronSet(base_neuron_set=None, combined_with=()),
@@ -470,11 +472,11 @@ class TestCombinedNeuronSets:
         assert DEFAULT_POINT_NODE_SET in result.node_sets
 
     def test_learning_engine_point_combined_set_falls_back_to_the_point_default(
-        self, point_circuit, tmp_path
+        self, learning_engine_point_circuit, tmp_path
     ):
         config = build_config(
             LearningEngineCircuitSimulationSingleConfig,
-            circuit=point_circuit,
+            circuit=learning_engine_point_circuit,
             blocks={"Combined": PointCombinedNeuronSet(base_neuron_set=None, combined_with=())},
         )
 

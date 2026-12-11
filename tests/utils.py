@@ -1,8 +1,5 @@
-import functools
+import shutil
 from pathlib import Path
-
-from httpx import Headers
-from starlette.testclient import TestClient
 
 DATA_DIR = Path(__file__).parent / "test_data"
 EXAMPLES_DIR = Path(__file__).parents[1] / "examples"
@@ -33,31 +30,6 @@ UNRELATED_PROJECT_HEADERS = {
 }
 
 
-class ClientProxy:
-    """Proxy TestClient to pass default headers without creating a new instance.
-
-    This can be used to avoid running the lifespan event multiple times.
-    """
-
-    def __init__(self, client: TestClient, headers: dict | None = None) -> None:
-        self._client = client
-        self._headers = headers
-        self._methods = {"request", "get", "options", "head", "post", "put", "patch", "delete"}
-
-    def __getattr__(self, name: str):
-        def decorator(f):
-            @functools.wraps(f)
-            def wrapper(*args, headers=None, **kwargs):
-                merged_headers = Headers(self._headers)
-                merged_headers.update(headers)
-                return f(*args, headers=merged_headers, **kwargs)
-
-            return wrapper
-
-        method = getattr(self._client, name)
-        return decorator(method) if name in self._methods else method
-
-
 def assert_response(response, expected_status_code=200, context=None):
     assert response.status_code == expected_status_code, (
         f"Request {response.request.method} {response.request.url}: "
@@ -70,3 +42,17 @@ def assert_request(client_method, *, expected_status_code=200, context=None, **k
     response = client_method(**kwargs)
     assert_response(response, expected_status_code=expected_status_code, context=context)
     return response
+
+
+def stage_circuit_without_edges(source_dir: Path, dest_dir: Path) -> Path:
+    """Copy a circuit's config, node sets and nodes files, but none of its edge files.
+
+    Mirrors how campaign generation stages full circuits. Returns the copied config path.
+    """
+    dest_dir.mkdir(parents=True)
+    shutil.copy(source_dir / "circuit_config.json", dest_dir)
+    shutil.copy(source_dir / "node_sets.json", dest_dir)
+    for nodes_file in source_dir.glob("*/nodes.h5"):
+        (dest_dir / nodes_file.parent.name).mkdir()
+        shutil.copy(nodes_file, dest_dir / nodes_file.parent.name)
+    return dest_dir / "circuit_config.json"

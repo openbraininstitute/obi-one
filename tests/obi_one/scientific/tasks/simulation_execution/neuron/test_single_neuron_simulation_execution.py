@@ -26,6 +26,7 @@ from obi_one.types import SimulationBackend
 from obi_one.utils.shared_cache import SharedCache
 
 _TASK = "obi_one.scientific.tasks.simulation_execution.neuron.task"
+_BASE = "obi_one.scientific.tasks.simulation_execution.task"
 
 
 @pytest.fixture
@@ -83,10 +84,10 @@ def _neurodamus_mechanism_build(tmp_path):
 @patch(f"{_TASK}.SingleNeuronSimulationExecutionTask.get_generation_single_config")
 @patch(f"{_TASK}.run_simulation")
 @patch(f"{_TASK}.get_simulation_parameters")
-@patch(f"{_TASK}.stage_simulation")
+@patch(f"{_BASE}.stage_simulation")
 @patch(f"{_TASK}.compile_mechanisms")
 @patch(f"{_TASK}.stage_memodel_as_circuit")
-@patch(f"{_TASK}.create_dir")
+@patch(f"{_BASE}.create_dir")
 def test_execute_local_does_not_register(
     mock_create_dir,
     mock_stage_circuit,
@@ -139,10 +140,10 @@ def test_execute_local_does_not_register(
 @patch(f"{_TASK}.SingleNeuronSimulationExecutionTask.get_generation_single_config")
 @patch(f"{_TASK}.run_simulation")
 @patch(f"{_TASK}.get_simulation_parameters")
-@patch(f"{_TASK}.stage_simulation")
+@patch(f"{_BASE}.stage_simulation")
 @patch(f"{_TASK}.compile_mechanisms")
 @patch(f"{_TASK}.stage_memodel_as_circuit")
-@patch(f"{_TASK}.create_dir")
+@patch(f"{_BASE}.create_dir")
 def test_execute_passes_shared_mechanisms_cache_dir(
     mock_create_dir,
     mock_stage_circuit,
@@ -193,13 +194,13 @@ def test_execute_passes_shared_mechanisms_cache_dir(
 
 
 @patch(f"{_TASK}.SingleNeuronSimulationExecutionTask.get_generation_single_config")
-@patch(f"{_TASK}.register_simulation_results")
+@patch(f"{_BASE}.register_simulation_results")
 @patch(f"{_TASK}.run_simulation")
 @patch(f"{_TASK}.get_simulation_parameters")
-@patch(f"{_TASK}.stage_simulation")
+@patch(f"{_BASE}.stage_simulation")
 @patch(f"{_TASK}.compile_mechanisms")
 @patch(f"{_TASK}.stage_memodel_as_circuit")
-@patch(f"{_TASK}.create_dir")
+@patch(f"{_BASE}.create_dir")
 def test_execute_tracked_registers_and_updates_activity(
     mock_create_dir,
     mock_stage_circuit,
@@ -223,8 +224,9 @@ def test_execute_tracked_registers_and_updates_activity(
     mock_stage_circuit.return_value = staged_circuit
     mechanism_build = _neurodamus_mechanism_build(tmp_path)
     mock_compile.return_value = mechanism_build
+    execution_activity_id = UUID("00000000-0000-4000-8000-000000000456")
     execution_activity = MagicMock()
-    execution_activity.id = "act-456"
+    execution_activity.id = execution_activity_id
     db_client.get_entity.return_value = execution_activity
     mock_stage_sim.return_value = tmp_path / "sim_config.json"
     sim_results = SimulationResults(
@@ -243,15 +245,15 @@ def test_execute_tracked_registers_and_updates_activity(
     mock_register.return_value = generated_entity
 
     task = SingleNeuronSimulationExecutionTask(config=config)
-    task.execute(db_client=db_client, execution_activity_id="act-456")
+    task.execute(db_client=db_client, execution_activity_id=execution_activity_id)
 
     db_client.get_entity.assert_called_once_with(
-        entity_id="act-456",
+        entity_id=execution_activity_id,
         entity_type=test_module.SingleNeuronSimulationExecutionTask.activity_type,
     )
     mock_register.assert_called_once()
     db_client.update_entity.assert_called_once_with(
-        entity_id="act-456",
+        entity_id=execution_activity_id,
         entity_type=test_module.SingleNeuronSimulationExecutionTask.activity_type,
         attrs_or_entity={"generated_ids": ["gen-789"]},
     )

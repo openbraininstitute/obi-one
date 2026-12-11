@@ -1,20 +1,13 @@
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import morphio
 import pytest
 
-from obi_one.core.run_tasks import run_tasks_for_generated_scan
-from obi_one.core.scan_generation import GridScanGenerationTask
-from obi_one.scientific import library
 from obi_one.scientific.library import circuit as test_module
 from obi_one.scientific.library.circuit import Circuit
-from obi_one.scientific.tasks.morphology_containerization import (
-    MorphologyContainerizationScanConfig,
-)
 
-from tests.utils import CIRCUIT_DIR
+from tests.utils import CIRCUIT_DIR, stage_circuit_without_edges
 
 
 def _patch_connectivity_matrix(monkeypatch, fake_type: type) -> None:
@@ -516,32 +509,9 @@ def test_circuit_resolves_morphologies_dir_from_components_and_manifest():
     assert morph_path.suffix in {".asc", ".swc", ".h5"}
 
 
-def test_circuit_loads_morphologies_from_an_h5_container(tmp_path):
+def test_circuit_loads_morphologies_from_an_h5_container(containerized_hex0_l5_circuit: Circuit):
     """A containerized circuit declares no per-morphology file, only `alternate_morphologies`."""
-    source = Circuit(
-        name="nbS1-O1-E2Sst-maxNsyn-HEX0-L5",
-        path=str(CIRCUIT_DIR / "nbS1-O1-E2Sst-maxNsyn-HEX0-L5" / "circuit_config.json"),
-    )
-    hoc_path = Path(library.__file__).parent
-    scan_config = MorphologyContainerizationScanConfig(
-        initialize=MorphologyContainerizationScanConfig.Initialize(
-            circuit=[source],
-            hoc_template_old=str(hoc_path / "cell_template_neurodamus.jinja2"),
-            hoc_template_new=str(hoc_path / "cell_template_neurodamus_obi.jinja2"),
-        )
-    )
-    grid_scan = GridScanGenerationTask(
-        form=scan_config,
-        output_root=tmp_path / "grid_scan",
-        coordinate_directory_option="VALUE",
-    )
-    grid_scan.execute()
-    run_tasks_for_generated_scan(grid_scan)
-
-    containerized = Circuit(
-        name=source.name,
-        path=str(tmp_path / grid_scan.output_root / source.name / "circuit_config.json"),
-    )
+    containerized = containerized_hex0_l5_circuit
     population = containerized.default_population_name
 
     # Only an .h5 container is declared, so no per-morphology file path can be resolved.
@@ -715,3 +685,17 @@ def test_load_morphology_falls_back_to_swc_without_an_h5(monkeypatch, tmp_path):
     morphology = circuit.load_morphology(0, population="All")
 
     assert len(morphology.sections) == 2
+
+
+def test_has_staged_edges():
+    circuit_dir = CIRCUIT_DIR / "N_10__top_nodes_dim6"
+    circuit = Circuit(name="full", path=str(circuit_dir / "circuit_config.json"))
+
+    assert circuit.has_staged_edges
+
+
+def test_has_no_staged_edges(tmp_path):
+    config = stage_circuit_without_edges(CIRCUIT_DIR / "N_10__top_nodes_dim6", tmp_path / "staged")
+    circuit = Circuit(name="nodes_only", path=str(config))
+
+    assert not circuit.has_staged_edges

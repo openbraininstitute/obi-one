@@ -1,4 +1,4 @@
-"""Tests for algorithm options, neuron-set targeting, provenance and resource sizing."""
+"""Tests for algorithm options, neuron-set targeting, and provenance."""
 
 import json
 import sys
@@ -7,10 +7,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.services.resource_estimation.circuit_simplification import (
-    REDUCTION_ALGORITHMS,
-    estimate_resources_for_algorithms,
-)
 from obi_one.core.info import Info
 from obi_one.scientific.blocks.neuron_sets.specific import AllBiophysicalNeurons
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
@@ -41,7 +37,7 @@ from .test_task import TestTaskExecution
 TASK = "obi_one.scientific.tasks.circuit_simplification.task.CircuitSimplificationTask"
 
 
-def _config_with_target_set(algorithms: dict) -> CircuitSimplificationScanConfig:
+def _config_with_target_set(algorithm) -> CircuitSimplificationScanConfig:
     return CircuitSimplificationScanConfig(
         info=Info(campaign_name="test", campaign_description="test"),
         initialize=CircuitSimplificationScanConfig.Initialize(
@@ -51,17 +47,16 @@ def _config_with_target_set(algorithms: dict) -> CircuitSimplificationScanConfig
             ),
         ),
         neuron_sets={"all_bio": AllBiophysicalNeurons()},
-        algorithms=algorithms,
+        algorithm=algorithm,
     )
 
 
 def _run(config, tmp_path: Path, mock_pipeline, *, target_set_name=None):
     task = CircuitSimplificationTask(config=config)
     mock_circuit = MagicMock(path=str(tmp_path / "input" / "circuit_config.json"))
-    for name in config.algorithms:
-        output = config.coordinate_output_root / name / "output"
-        output.mkdir(parents=True, exist_ok=True)
-        (output / "circuit_config.json").write_text("{}")
+    output = config.coordinate_output_root / config.algorithm.algorithm_name / "output"
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "circuit_config.json").write_text("{}")
     with (
         patch(
             "obi_one.scientific.tasks.circuit_simplification.task.circuit_db_sdk.resolve_circuit",
@@ -120,18 +115,17 @@ class TestAlgorithmBlocks:
 
 class TestTargetNeuronSet:
     def test_target_set_accepted_for_single_compartment(self):
-        config = _config_with_target_set({"sc": SingleCompartmentAlgorithm()})
+        config = _config_with_target_set(SingleCompartmentAlgorithm())
         assert config.initialize.target_neuron_set is not None
         assert config.initialize.target_neuron_set.block_name == "all_bio"
 
     def test_target_set_rejected_for_unsupported_algorithm(self):
         with pytest.raises(ValueError, match="not supported by: lif_nest"):
-            _config_with_target_set({"sc": SingleCompartmentAlgorithm(), "lif": LifNestAlgorithm()})
+            _config_with_target_set(LifNestAlgorithm())
 
     def test_execute_passes_target_set_to_pipeline(
         self,
         mock_pipeline,
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
     ):
         config = TestTaskExecution._make_config(tmp_path)
@@ -149,11 +143,10 @@ class TestExecuteOptions:
     def test_execute_forwards_filter_options(
         self,
         mock_pipeline,
-        mock_mechanism_compilation,  # ruff: ignore[unused-method-argument]
         tmp_path: Path,
     ):
         config = TestTaskExecution._make_config(tmp_path)
-        config.algorithms["single_compartment"] = SingleCompartmentAlgorithm(
+        config.algorithm = SingleCompartmentAlgorithm(
             filter_poles=2, filter_method="impedance", strict_filters=False
         )
         kwargs = _run(config, tmp_path, mock_pipeline)
@@ -200,27 +193,6 @@ class TestExecuteOptions:
         assert f"bluecellulab {versions['bluecellulab']}" in kwargs["description"]
         # Reduced-morphology outputs have no exporter and default to NEURON.
         assert kwargs["target_simulator"].name == "NEURON"
-
-
-class TestResourceEstimation:
-    def test_reduction_algorithms(self):
-        assert {"neuron_reduce", "neat_reduction"} == REDUCTION_ALGORITHMS
-
-    def test_reduction_needs_more_cores_than_point_neuron(self):
-        point = estimate_resources_for_algorithms(["lif_nest"], nbio=10_000)
-        reduction = estimate_resources_for_algorithms(["neat_reduction"], nbio=10_000)
-        assert reduction[0] > point[0]
-        assert reduction[2] >= point[2]
-
-    def test_time_adds_up_over_algorithms(self):
-        _, _, single = estimate_resources_for_algorithms(["neuron_reduce"], nbio=100_000)
-        _, _, both = estimate_resources_for_algorithms(
-            ["neuron_reduce", "neat_reduction"], nbio=100_000
-        )
-        assert both > single
-
-    def test_small_circuit_uses_minimum_preset(self):
-        assert estimate_resources_for_algorithms(["adex_brian2"], nbio=10) == (1, 4, 1)
 
 
 def test_metadata_matches_sonata_simplify():

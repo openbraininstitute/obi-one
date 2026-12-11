@@ -11,6 +11,18 @@ class SimulationBackend(StrEnum):
     neurodamus = auto()
 
 
+class ScanType(StrEnum):
+    """How the parameters of a scan that hold several values are combined into coordinates.
+
+    `grid`: every combination of their values. `coupled`: their values are paired by position,
+    the first value of each in the first coordinate and so on, so they must all hold the same
+    number of values.
+    """
+
+    grid = auto()
+    coupled = auto()
+
+
 class TaskType(StrEnum):
     """Task type identifiers."""
 
@@ -23,7 +35,9 @@ class TaskType(StrEnum):
     circuit_simulation_neurodamus_cluster = auto()
     circuit_simulation_neurodamus_machine = auto()
     circuit_simulation_brian2_machine = auto()
+    circuit_simulation_nest_machine = auto()
     circuit_synaptic_physiology_assignment = auto()
+    em_cell_mesh_conversion = auto()
     em_synapse_mapping = auto()
     efeature_extraction = auto()
     emodel_optimization = auto()
@@ -40,6 +54,7 @@ class TaskType(StrEnum):
     # Task types supported for local-only execution (via scan generation / direct dispatch)
     basic_connectivity_plots = auto()
     brian2_circuit_simulation = auto()
+    nest_circuit_simulation = auto()
     connectivity_matrix_extraction = auto()
     electrophysiology_metrics = auto()
     folder_compression = auto()
@@ -53,3 +68,4 @@ class TaskType(StrEnum):
     morphology_metrics = auto()
     circuit_simplification = auto()
     pd14_network_write = auto()
+    memodel_validation = auto()

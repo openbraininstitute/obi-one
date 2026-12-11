@@ -11,6 +11,7 @@ from obi_one.scientific.blocks.neuron_sets.deprecated import IDNeuronSet
 from obi_one.scientific.blocks.stimuli.spike.isi_distribution import (
     InterSpikeIntervalDistributionSpikeStimulus,
 )
+from obi_one.scientific.blocks.timestamps.regular import RegularTimestamps
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
 from obi_one.scientific.unions_and_references.distributions import AllDistributionsReference
 from obi_one.scientific.unions_and_references.neuron_sets import VirtualNeuronSetReference
@@ -275,6 +276,25 @@ class TestInterSpikeIntervalDistributionSpikeStimulus:
         distribution = mock_generate.call_args.args[0]
         assert isinstance(distribution, ExponentialDistribution)
         assert distribution.scale == 50.0  # ruff: ignore[float-equality-comparison]
+
+    @pytest.mark.parametrize("resample_each_repetition", [False, True])
+    def test_timestamp_offset_is_applied_once(self, monkeypatch, resample_each_repetition):
+        """Spikes land at timestamp + offset + relative spike time, for every repetition."""
+        stimulus = _make_isi_distribution_stimulus(
+            duration=25.0, resample_each_repetition=resample_each_repetition
+        )
+        stimulus.timestamp_offset = 10.0
+        _patch_distribution_ref(monkeypatch, stimulus, FloatConstantDistribution(value=20.0))
+        _patch_timestamps_ref(
+            monkeypatch,
+            stimulus,
+            RegularTimestamps(start_time=100.0, interval=50.0, number_of_repetitions=2),
+        )
+
+        spikes_by_gid = stimulus.generate_spikes_by_gid([0])
+
+        # A constant 20 ms interval gives one spike at 20 ms within the 25 ms duration
+        assert sorted(spikes_by_gid[0]) == [130.0, 180.0]
 
 
 class TestSpikeStimulusIndexingConvention:

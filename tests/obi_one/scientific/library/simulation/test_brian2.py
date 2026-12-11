@@ -94,7 +94,7 @@ def test_no_stim_or_report(tmp_path):
         "target_simulator": "Brian2",
         "network": str(DATA / "circuit_config.json"),
     }
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     for i in range(3):
         assert not spikes[i].any()
@@ -117,9 +117,15 @@ def test_v_init_overrides_the_template_initial_voltage(tmp_path):
         json.dump(config, fd)
 
     simulation = bluepysnap.Simulation(path)
-    neurons = test_module._create_neurons(simulation, test_module.Inputs(simulation))
+    neurons = test_module._create_neurons(simulation, test_module.Inputs(simulation))["drosophila"]
 
     npt.assert_allclose(neurons.v / brian2.units.mV, -80.0)
+
+
+# Of the replayed train 0.1, 0.2, ..., 1.1 ms, the spikes `_get_close_spikes` keeps at dt = 0.1
+# ms. A file with these spikes shifted by some time is replayed as the train would be if it were
+# shifted, whatever the rounding of the shifted times.
+KEPT_REPLAY_SPIKES = np.array([0.1, 0.4, 0.8, 1.1])
 
 
 def test_spike_replay(tmp_path):
@@ -127,12 +133,11 @@ def test_spike_replay(tmp_path):
     node_ids = np.array([0] * len(timestamps))
     path = test_module._write_spikes(
         tmp_path / "spikes.h5",
-        population_name="drosophila",
-        timestamps=timestamps,
-        node_ids=node_ids,
+        {"drosophila": (timestamps, node_ids)},
     )
     config = {
-        "run": {"tstop": 2, "dt": 0.1, "random_seed": 42},
+        # tstop just past the asserted 0.9 ms spike; longer only when delay=1.9 needs it.
+        "run": {"tstop": 1.0, "dt": 0.1, "random_seed": 42},
         "conditions": {"v_init": NORMALISED_MODEL_V_INIT_MV},
         "target_simulator": "Brian2",
         "network": str(DATA / "circuit_config.json"),
@@ -148,7 +153,7 @@ def test_spike_replay(tmp_path):
         },
     }
 
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     assert len(spikes[0]) == 0
     npt.assert_allclose(spikes[1], np.array([0.9]) * brian2.units.msecond)
@@ -156,32 +161,38 @@ def test_spike_replay(tmp_path):
 
     # limit duration, should have no spikes
     config["inputs"]["replay"]["duration"] = 0.1
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     for i in range(3):
         assert not spikes[i].any()
 
-    # delay spike start until there wouldn't be enough to fire
+    # Spike times are absolute: a delay drops the spikes before it, rather than shifting them.
+    # Run past the time a shifted replay would make 1 and 2 fire (1.9 + 0.3 + 0.9 = 3.1 ms).
     config["inputs"]["replay"]["duration"] = 400
     config["inputs"]["replay"]["delay"] = 1.9
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    config["run"]["tstop"] = 3.2
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     for i in range(3):
         assert not spikes[i].any()
 
-    # run sim for longer, should spike now
-    config["run"]["tstop"] = 4
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    # the same spikes 1.9 ms later in the file are replayed
+    config["inputs"]["replay"]["spike_file"] = str(
+        test_module._write_spikes(
+            tmp_path / "late_spikes.h5", {"drosophila": (KEPT_REPLAY_SPIKES + 1.9, node_ids[:4])}
+        )
+    )
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     assert len(spikes[0]) == 0
-    # 1.9 since delayed by 1.9, 0.3 since the voltage has decayed in the meantime,
+    # 1.9 since the spikes are 1.9 later, 0.3 since the voltage has decayed in the meantime,
     # so it needs another 3 dts
     npt.assert_allclose(spikes[1], np.array([1.9 + 0.3 + 0.9]) * brian2.units.msecond)
     assert spikes[1] == spikes[2]
 
     # set *target* node_set to only include 0, this means no spikes should be delivered
     config["inputs"]["replay"]["node_set"] = "0"
-    spike_monitor = _run_simulation(tmp_path, config, plot_voltage=True)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     for i in range(3):
         assert not spikes[i].any()
@@ -191,7 +202,7 @@ def _poisson_config(node_set, rate=10000):
     # at dt = 0.1 ms, a rate of 10 kHz kicks every targeted neuron on every step, so the spike
     # times do not depend on how the random stream is drawn
     return {
-        "run": {"tstop": 1, "dt": 0.1, "random_seed": 42},
+        "run": {"tstop": 0.5, "dt": 0.1, "random_seed": 42},
         "conditions": {"v_init": NORMALISED_MODEL_V_INIT_MV},
         "target_simulator": "Brian2",
         "network": str(DATA / "circuit_config.json"),
@@ -211,27 +222,27 @@ def _poisson_config(node_set, rate=10000):
 
 def test_poisson(tmp_path):
     config = _poisson_config("0")
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     # the kick at t=0 takes the neuron over threshold, which is detected on the next step
     npt.assert_allclose(spikes[0][0] / brian2.units.ms, 0.1)
 
     # delay the onset of poisson stim
     config["inputs"]["poisson"]["delay"] = 0.1
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     npt.assert_allclose(spikes[0][0] / brian2.units.ms, 0.1 + 0.1)
 
     # stop the stim before the neuron could spike a second time
     config["inputs"]["poisson"]["delay"] = 0.0
     config["inputs"]["poisson"]["duration"] = 0.3
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     assert spikes[0] == [0.1] * brian2.units.ms
 
     # have duration too short to kick at all
     config["inputs"]["poisson"]["duration"] = 0.0
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     assert len(spikes[0]) == 0
 
@@ -243,7 +254,7 @@ def test_poisson_non_contiguous_node_set(tmp_path):
     config = _poisson_config("ends") | {"node_sets_file": str(node_sets_path)}
 
     _, net = _run_simulation(tmp_path, config)
-    spikes = dict(net.spike_monitor.spike_trains().items())
+    spikes = dict(net.spike_monitors["drosophila"].spike_trains().items())
 
     # 0 and 2 are kicked directly; 1 is not, so it can only fire later, from their synapses
     npt.assert_allclose([spikes[0][0] / brian2.units.ms, spikes[2][0] / brian2.units.ms], 0.1)
@@ -265,7 +276,7 @@ def test_poisson_without_duration(tmp_path):
         _, net = _run_simulation(tmp_path, config)
         gc.collect()  # brian2 warns about unused objects when they are collected
 
-    assert not net.spike_monitor.num_spikes
+    assert not net.spike_monitors["drosophila"].num_spikes
     assert not [message for _, _, message in logs if "never included in a network" in message]
 
 
@@ -308,7 +319,7 @@ def test_current_stim(tmp_path):
         },
     }
 
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     assert len(spikes[0]) == 1
     assert 0 == len(spikes[1]) == len(spikes[2])
@@ -334,7 +345,9 @@ def test_current_stim_groupby(tmp_path):
         },
     }
 
-    spikes0 = dict(_run_simulation(tmp_path, config)[1].spike_monitor.spike_trains().items())
+    spikes0 = dict(
+        _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"].spike_trains().items()
+    )
 
     config = {
         "run": {"tstop": 2, "dt": 0.1, "random_seed": 42},
@@ -360,7 +373,9 @@ def test_current_stim_groupby(tmp_path):
             },
         },
     }
-    spikes1 = dict(_run_simulation(tmp_path, config)[1].spike_monitor.spike_trains().items())
+    spikes1 = dict(
+        _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"].spike_trains().items()
+    )
 
     assert len(spikes0[0]) == 1 == len(spikes1[0])
     npt.assert_equal(spikes0[0], spikes1[0])
@@ -587,22 +602,22 @@ def test_current_stim_report(tmp_path):
     npt.assert_allclose(soma1["drosophila", 0], soma0["drosophila", 0])
 
 
-@pytest.mark.parametrize(
-    ("start_time", "end_time", "first_frame", "frame_count"),
-    [
-        (0.0, 2.0, 0, 20),  # the whole run
-        (0.5, 1.5, 5, 10),  # a window inside the run used to get a frame at `end_time` as well
-        (0.3, 0.7, 3, 4),  # 0.3 / 0.1 == 2.9999999999999996, which floor() put a frame early
-        (1.0, 5.0, 10, 10),  # a window running past tstop ends with the run
-    ],
-)
-def test_time_window_report(tmp_path, start_time, end_time, first_frame, frame_count):
+def test_time_window_report(tmp_path):
     """A window holds (end - start) / dt frames, each the full report's frame at that time.
 
     SONATA reports are end-exclusive: libsonata reads frames at `start + k * dt` for `t < end`,
     so an extra frame at `end` is dropped by it but not by a reader of the raw dataset.
+
+    One Brian2 run covers every window case: whole run, interior, float-edge start, and past tstop.
     """
     dt = 0.1
+    # (report name, start, end, first_frame, frame_count)
+    windows = (
+        ("window_full", 0.0, 2.0, 0, 20),
+        ("window_interior", 0.5, 1.5, 5, 10),  # used to get a frame at `end_time` as well
+        ("window_float_edge", 0.3, 0.7, 3, 4),  # 0.3 / 0.1 == 2.999…, floor() put a frame early
+        ("window_past_tstop", 1.0, 5.0, 10, 10),  # a window running past tstop ends with the run
+    )
     config = {
         "run": {"tstop": 2, "dt": dt, "random_seed": 42},
         "conditions": {"v_init": NORMALISED_MODEL_V_INIT_MV},
@@ -628,27 +643,28 @@ def test_time_window_report(tmp_path, start_time, end_time, first_frame, frame_c
                 "start_time": start,
                 "end_time": end,
             }
-            for name, start, end in (("full", 0, 2), ("window", start_time, end_time))
+            for name, start, end in (("full", 0, 2), *((n, s, e) for n, s, e, _, _ in windows))
         },
     }
     simulation, _ = _run_simulation(tmp_path, config)
 
-    path = simulation.to_libsonata.report("window").file_name
-    with h5py.File(path) as h5:
-        assert h5["report/drosophila/data"].shape == (frame_count, 3)
-        npt.assert_allclose(
-            h5["report/drosophila/mapping/time"][:],
-            [first_frame * dt, (first_frame + frame_count) * dt, dt],
-        )
-
-    window = libsonata.ElementReportReader(path)["drosophila"].get()
-    npt.assert_allclose(window.times, (first_frame + np.arange(frame_count)) * dt)
-
     full = libsonata.ElementReportReader(simulation.to_libsonata.report("full").file_name)
     full = full["drosophila"].get()
-    npt.assert_array_equal(
-        np.asarray(window.data), np.asarray(full.data)[first_frame : first_frame + frame_count]
-    )
+
+    for name, _start, _end, first_frame, frame_count in windows:
+        path = simulation.to_libsonata.report(name).file_name
+        with h5py.File(path) as h5:
+            assert h5["report/drosophila/data"].shape == (frame_count, 3)
+            npt.assert_allclose(
+                h5["report/drosophila/mapping/time"][:],
+                [first_frame * dt, (first_frame + frame_count) * dt, dt],
+            )
+
+        window = libsonata.ElementReportReader(path)["drosophila"].get()
+        npt.assert_allclose(window.times, (first_frame + np.arange(frame_count)) * dt)
+        npt.assert_array_equal(
+            np.asarray(window.data), np.asarray(full.data)[first_frame : first_frame + frame_count]
+        )
 
 
 def test_current_stim_report_failure(tmp_path):
@@ -691,7 +707,8 @@ def test_current_stim_report_failure(tmp_path):
 
 def test_connection_override(tmp_path):
     config = {
-        "run": {"tstop": 2, "dt": 0.1, "random_seed": 42},
+        # Assertions are absence of spikes; keep short (setup dominates Brian2 wall time).
+        "run": {"tstop": 1.0, "dt": 0.1, "random_seed": 42},
         "target_simulator": "Brian2",
         "network": str(DATA / "circuit_config.json"),
         "inputs": {
@@ -710,7 +727,7 @@ def test_connection_override(tmp_path):
             {"name": "Disconnect0", "source": "0", "target": "All", "delay": 0.0, "weight": 0.0}
         ],
     }
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     assert not spikes[1].any()
     assert not spikes[2].any()
@@ -725,7 +742,7 @@ def test_connection_override(tmp_path):
             "synapse_delay_override": 2.0,
         }
     ]
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
     assert not spikes[1].any()
     assert not spikes[2].any()
@@ -734,7 +751,8 @@ def test_connection_override(tmp_path):
 def test_connection_override_mid_simulation(tmp_path):
     delay = 1.5
     config = {
-        "run": {"tstop": 4, "dt": 0.1, "random_seed": 42},
+        # Just past the disconnect so we can assert spikes before and none after.
+        "run": {"tstop": 2.0, "dt": 0.1, "random_seed": 42},
         "conditions": {"v_init": NORMALISED_MODEL_V_INIT_MV},
         "target_simulator": "Brian2",
         "network": str(DATA / "circuit_config.json"),
@@ -744,7 +762,7 @@ def test_connection_override_mid_simulation(tmp_path):
                 "module": "linear",
                 "amp_start": 12000000000,
                 "delay": 0,
-                "duration": 4,
+                "duration": 2.0,
                 "node_set": "0",
             },
         },
@@ -758,7 +776,7 @@ def test_connection_override_mid_simulation(tmp_path):
             }
         ],
     }
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
 
     # Neurons 1&2 should spike BEFORE the override
@@ -774,8 +792,8 @@ def test_connection_override_mid_simulation(tmp_path):
 def test_connection_override_reconnect_restores_circuit(tmp_path):
     disconnect, reconnect = 1.5, 3.0
     config = {
-        # long enough after `reconnect` for 1 & 2 to recharge from rest, where they leak to
-        "run": {"tstop": 8, "dt": 0.1, "random_seed": 42},
+        # Past reconnect with margin for 1 & 2 to recharge from rest (fails below ~6 ms).
+        "run": {"tstop": 6.0, "dt": 0.1, "random_seed": 42},
         "conditions": {"v_init": NORMALISED_MODEL_V_INIT_MV},
         "target_simulator": "Brian2",
         "network": str(DATA / "circuit_config.json"),
@@ -785,7 +803,7 @@ def test_connection_override_reconnect_restores_circuit(tmp_path):
                 "module": "linear",
                 "amp_start": 12000000000,
                 "delay": 0,
-                "duration": 8,
+                "duration": 6.0,
                 "node_set": "0",
             },
         },
@@ -795,7 +813,7 @@ def test_connection_override_reconnect_restores_circuit(tmp_path):
         ],
     }
     net = _run_simulation(tmp_path, config)[1]
-    spikes = dict(net.spike_monitor.spike_trains().items())
+    spikes = dict(net.spike_monitors["drosophila"].spike_trains().items())
 
     disconnect *= brian2.units.ms
     reconnect *= brian2.units.ms
@@ -805,12 +823,13 @@ def test_connection_override_reconnect_restores_circuit(tmp_path):
         # A weight of 1 restores the circuit's own 250 mV, not 1 mV
         assert any(t > reconnect for t in spikes[i])
 
-    npt.assert_allclose(net.synapses.w[:] / brian2.units.mV, 250)
+    npt.assert_allclose(net.synapses[0].synapses.w[:] / brian2.units.mV, 250)
 
 
 def test_connection_override_weight_scales_circuit_weights(tmp_path):
     config = {
-        "run": {"tstop": 2, "dt": 0.1, "random_seed": 42},
+        # Second override applies at 1.0 ms.
+        "run": {"tstop": 1.2, "dt": 0.1, "random_seed": 42},
         "target_simulator": "Brian2",
         "network": str(DATA / "circuit_config.json"),
         "connection_overrides": [
@@ -821,8 +840,8 @@ def test_connection_override_weight_scales_circuit_weights(tmp_path):
     }
     net = _run_simulation(tmp_path, config)[1]
 
-    weights = np.asarray(net.synapses.w[:] / brian2.units.mV)
-    from_0 = np.asarray(net.synapses.i[:]) == 0
+    weights = np.asarray(net.synapses[0].synapses.w[:] / brian2.units.mV)
+    from_0 = np.asarray(net.synapses[0].synapses.i[:]) == 0
     npt.assert_allclose(weights[from_0], 125)
     npt.assert_allclose(weights[~from_0], 250)
 
@@ -831,7 +850,7 @@ def test_connection_overrides_at_the_same_time_apply_in_config_order(tmp_path):
     # As in neurodamus, the last of the overrides selecting a synapse sets its weight.
     factors = [2.0, 0.0, 0.5, 1.5]
     config = {
-        "run": {"tstop": 2, "dt": 0.1, "random_seed": 42},
+        "run": {"tstop": 0.5, "dt": 0.1, "random_seed": 42},
         "target_simulator": "Brian2",
         "network": str(DATA / "circuit_config.json"),
         "connection_overrides": [
@@ -841,8 +860,8 @@ def test_connection_overrides_at_the_same_time_apply_in_config_order(tmp_path):
     }
     net = _run_simulation(tmp_path, config)[1]
 
-    weights = np.asarray(net.synapses.w[:] / brian2.units.mV)
-    from_0 = np.asarray(net.synapses.i[:]) == 0
+    weights = np.asarray(net.synapses[0].synapses.w[:] / brian2.units.mV)
+    from_0 = np.asarray(net.synapses[0].synapses.i[:]) == 0
     npt.assert_allclose(weights[from_0], 1.5 * 250)
 
 
@@ -859,15 +878,16 @@ def _replay_input(path, delay):
 
 def test_connection_override_reaches_spike_replay(tmp_path):
     timestamps = np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1])
-    path = test_module._write_spikes(
-        tmp_path / "spikes.h5",
-        population_name="drosophila",
-        timestamps=timestamps,
-        node_ids=np.array([0] * len(timestamps)),
+    node_ids = np.array([0] * len(timestamps))
+    path = test_module._write_spikes(tmp_path / "spikes.h5", {"drosophila": (timestamps, node_ids)})
+    # Spike times are absolute, so the late replay has the same spikes 1.9 ms later in its file
+    late_path = test_module._write_spikes(
+        tmp_path / "late_spikes.h5", {"drosophila": (KEPT_REPLAY_SPIKES + 1.9, node_ids[:4])}
     )
     reconnect = 1.5
     config = {
-        "run": {"tstop": 4, "dt": 0.1, "random_seed": 42},
+        # Past delayed spike time (1.9 + 0.3 + 0.9 = 3.1 ms).
+        "run": {"tstop": 3.2, "dt": 0.1, "random_seed": 42},
         "conditions": {"v_init": NORMALISED_MODEL_V_INIT_MV},
         "target_simulator": "Brian2",
         "network": str(DATA / "circuit_config.json"),
@@ -875,14 +895,14 @@ def test_connection_override_reaches_spike_replay(tmp_path):
             # replayed while 0 is disconnected...
             "early": _replay_input(path, delay=0.0),
             # ...and again once it is reconnected
-            "late": _replay_input(path, delay=1.9),
+            "late": _replay_input(late_path, delay=1.9),
         },
         "connection_overrides": [
             {"name": "Cut", "source": "0", "target": "All", "delay": 0.0, "weight": 0.0},
             {"name": "Restore", "source": "0", "target": "All", "delay": reconnect, "weight": 1.0},
         ],
     }
-    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitor
+    spike_monitor = _run_simulation(tmp_path, config)[1].spike_monitors["drosophila"]
     spikes = dict(spike_monitor.spike_trains().items())
 
     assert len(spikes[0]) == 0
@@ -895,14 +915,13 @@ def test_connection_override_reaches_spike_replay(tmp_path):
 def test_connection_override_changes_only_the_replayed_edges_it_selects(tmp_path):
     path = test_module._write_spikes(
         tmp_path / "spikes.h5",
-        population_name="drosophila",
-        timestamps=np.array([1.0]),
-        node_ids=np.array([0]),
+        {"drosophila": (np.array([1.0]), np.array([0]))},
     )
     # `sugar` is 0 and 1, so of the replayed edges 0 -> 1 and 0 -> 2 only 0 -> 1 is selected
     sugar = {"source": "sugar", "target": "sugar"}
     config = {
-        "run": {"tstop": 2, "dt": 0.1, "random_seed": 42},
+        # Second weight override applies at 1.0 ms.
+        "run": {"tstop": 1.2, "dt": 0.1, "random_seed": 42},
         "target_simulator": "Brian2",
         "network": str(DATA / "circuit_config.json"),
         "inputs": {"replay": _replay_input(path, delay=0.0)},

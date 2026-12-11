@@ -2,18 +2,27 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
-from obi_one.core.exception import OBIONEError
+from obi_one.core.deserialize import deserialize_obi_object_from_json_file
+from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.path import NamedPath
 from obi_one.core.scan_generation import (
+    SCAN_GENERATION_TASKS,
     CoupledScanGenerationTask,
     GridScanGenerationTask,
+    ScanGenerationTask,
+)
+from obi_one.core.serialization_constants import (
+    COORDINATE_CONFIG_FILENAME,
+    SCAN_CONFIG_FILENAME,
 )
 from obi_one.core.single import SingleCoordinateScanParams
-from obi_one.scientific.tasks.folder_compression import (
+from obi_one.scientific.tasks.folder_compression.config import (
     FolderCompressionScanConfig,
     FolderCompressionSingleConfig,
 )
+from obi_one.types import ScanType
 
 
 def make_config(**init_kwargs):
@@ -148,25 +157,132 @@ class TestCoupledScanCoordinateParameters:
         coords = scan.coordinate_parameters()
         assert len(coords) == 2  # Coupled, not Cartesian
 
-    def test_unequal_length_params_raises(self):
+    @pytest.mark.parametrize("method", ["coordinate_parameters", "coordinate_count"])
+    def test_unequal_length_params_name_each_param_with_its_length(self, method):
         config = make_config(
             file_format=["gz", "bz2"],
             file_name=["out1", "out2", "out3"],
         )
         scan = make_coupled_scan(config)
-        with pytest.raises(ValueError, match="different lengths"):
-            scan.coordinate_parameters()
+        with pytest.raises(ConfigValidationError, match="different lengths") as exc_info:
+            getattr(scan, method)()
+        message = str(exc_info.value)
+        assert "initialize.file_format (2)" in message
+        assert "initialize.file_name (3)" in message
 
-    def test_coupled_values_paired(self):
+    def test_unequal_length_params_are_refused_before_anything_is_written(self, tmp_path):
+        config = make_config(
+            file_format=["gz", "bz2"],
+            file_name=["out1", "out2", "out3"],
+        )
+        output_root = tmp_path / "scan"
+        with pytest.raises(ConfigValidationError):
+            make_coupled_scan(config, output_root=output_root).execute()
+        assert not output_root.exists()
+
+    def test_values_paired_by_position(self):
         config = make_config(
             file_format=["gz", "bz2"],
             file_name=["out1", "out2"],
         )
-        scan = make_coupled_scan(config)
-        coords = scan.coordinate_parameters()
-        # First coordinate should have first value of each param
-        first_values = {p.value for p in coords[0].scan_params}
-        assert "gz" in first_values or "out1" in first_values
+        coords = make_coupled_scan(config).coordinate_parameters()
+        assert [{p.location_str: p.value for p in coord.scan_params} for coord in coords] == [
+            {"initialize.file_format": "gz", "initialize.file_name": "out1"},
+            {"initialize.file_format": "bz2", "initialize.file_name": "out2"},
+        ]
+
+
+class TestCoordinateCount:
+    @pytest.mark.parametrize(
+        ("scan_type", "init_kwargs", "expected"),
+        [
+            (ScanType.grid, {}, 1),
+            (ScanType.grid, {"file_format": ["gz", "bz2", "xz"]}, 3),
+            (ScanType.grid, {"file_format": ["gz", "bz2"], "file_name": ["a", "b", "c"]}, 6),
+            (ScanType.coupled, {}, 1),
+            (ScanType.coupled, {"file_format": ["gz", "bz2", "xz"]}, 3),
+            (ScanType.coupled, {"file_format": ["gz", "bz2"], "file_name": ["a", "b"]}, 2),
+        ],
+    )
+    def test_counts_the_coordinates_the_scan_generates(self, scan_type, init_kwargs, expected):
+        scan = SCAN_GENERATION_TASKS[scan_type](form=make_config(**init_kwargs))
+        assert scan.coordinate_count() == expected
+        assert len(scan.coordinate_parameters()) == expected
+
+
+class TestScanTypeInTheConfig:
+    @pytest.mark.parametrize(
+        ("scan_type", "task"),
+        [
+            (None, GridScanGenerationTask),
+            (ScanType.grid, GridScanGenerationTask),
+            (ScanType.coupled, CoupledScanGenerationTask),
+        ],
+    )
+    def test_from_config_picks_the_task_of_the_scan_type(self, scan_type, task):
+        config = make_config(file_format=["gz", "bz2"])
+        config.scan_type = scan_type
+
+        assert type(ScanGenerationTask.from_config(config)) is task
+
+    @pytest.mark.parametrize("task", [GridScanGenerationTask, CoupledScanGenerationTask])
+    def test_an_unset_scan_type_takes_the_task_s_on_a_copy(self, task):
+        config = make_config(file_format=["gz", "bz2"])
+
+        scan = task(form=config)
+
+        assert scan.form.scan_type == task.scan_type
+        assert config.scan_type is None
+
+    @pytest.mark.parametrize(
+        ("task", "scan_type"),
+        [(CoupledScanGenerationTask, ScanType.grid), (GridScanGenerationTask, ScanType.coupled)],
+    )
+    def test_a_config_naming_the_other_scan_type_is_refused(self, task, scan_type):
+        config = make_config(file_format=["gz", "bz2"])
+        config.scan_type = scan_type
+
+        with pytest.raises(ValidationError, match="from_config"):
+            task(form=config)
+
+    def test_an_unset_scan_type_survives_a_save_and_reload(self):
+        config = make_config(file_format=["gz", "bz2"], file_name=["a", "b"])
+
+        reloaded = FolderCompressionScanConfig.model_validate(config.model_dump(mode="json"))
+
+        assert reloaded.scan_type is None
+        assert CoupledScanGenerationTask(form=reloaded).coordinate_count() == 2
+
+    @pytest.mark.parametrize("task", [GridScanGenerationTask, CoupledScanGenerationTask])
+    def test_a_scan_saved_before_the_field_loads_with_the_type_of_its_task(self, tmp_path, task):
+        path = tmp_path / SCAN_CONFIG_FILENAME
+        task(form=make_config(file_format=["gz", "bz2"])).serialize(path)
+        saved = json.loads(path.read_text())
+        del saved["form"]["scan_type"]
+        path.write_text(json.dumps(saved))
+
+        loaded = deserialize_obi_object_from_json_file(path)
+
+        assert type(loaded) is task
+        assert loaded.form.scan_type == task.scan_type
+
+    def test_the_saved_scan_records_its_scan_type(self, tmp_path):
+        config = make_config(file_format=["gz", "bz2"], file_name=["a", "b"])
+
+        make_coupled_scan(config, output_root=tmp_path).execute()
+
+        saved = json.loads((tmp_path / SCAN_CONFIG_FILENAME).read_text())
+        assert saved["form"]["scan_type"] == "coupled"
+
+    def test_single_configs_leave_the_scan_type_out(self, tmp_path):
+        config = make_config(file_format=["gz", "bz2"], file_name=["a", "b"])
+        scan = make_coupled_scan(config, output_root=tmp_path)
+        scan.execute()
+
+        saved_singles = list(tmp_path.rglob(COORDINATE_CONFIG_FILENAME))
+        assert len(saved_singles) == 2
+        for saved in saved_singles:
+            assert "scan_type" not in json.loads(saved.read_text())
 
 
 class TestCreateSingleConfigs:

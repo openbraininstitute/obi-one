@@ -21,6 +21,7 @@ from obi_one.scientific.tasks.generate_simulations.config.brian2.brian2_base imp
 )
 from obi_one.scientific.unions_and_references.circuit import CircuitDiscriminator
 from obi_one.scientific.unions_and_references.combined_neuron_sets import (
+    BRIAN2_NEURON_SETS_REFERENCE_TYPES,
     POINT_NEURON_SETS_REFERENCE_TYPES,
     POINT_NEURON_SETS_REFERENCE_UNION,
     Brian2SimulationNeuronSetUnion,
@@ -30,8 +31,8 @@ from obi_one.scientific.unions_and_references.distributions import (
     AllDistributionsUnion,
 )
 from obi_one.scientific.unions_and_references.manipulations import (
-    Brian2SynapticManipulationsUnion,
     SynapticManipulationsReference,
+    SynapticManipulationsUnion,
 )
 from obi_one.scientific.unions_and_references.neuron_sets import PointNeuronSetReference
 from obi_one.scientific.unions_and_references.stimuli import (
@@ -124,7 +125,7 @@ class Brian2CircuitSimulationScanConfig(Brian2SimulationScanConfig):
         description="Neuron sets for the simulation.",
         json_schema_extra={
             SchemaKey.UI_ELEMENT: UIElement.BLOCK_DICTIONARY,
-            SchemaKey.REFERENCE_TYPES: POINT_NEURON_SETS_REFERENCE_TYPES,
+            SchemaKey.REFERENCE_TYPES: BRIAN2_NEURON_SETS_REFERENCE_TYPES,
             SchemaKey.SINGULAR_NAME: "Neuron Set",
             SchemaKey.GROUP: BlockGroup.CIRCUIT_COMPONENTS_BLOCK_GROUP,
             SchemaKey.GROUP_ORDER: 0,
@@ -144,7 +145,7 @@ class Brian2CircuitSimulationScanConfig(Brian2SimulationScanConfig):
         },
     )
 
-    synaptic_manipulations: dict[str, Brian2SynapticManipulationsUnion] = Field(
+    synaptic_manipulations: dict[str, SynapticManipulationsUnion] = Field(
         title="Synaptic manipulations",
         default_factory=dict,
         description="Synaptic manipulations for the simulation.",
