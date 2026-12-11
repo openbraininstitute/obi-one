@@ -447,7 +447,7 @@ def test_get_circuit_properties_nest_point_circuit():
     assert "nest_chemical" in TYPES_OF_CHEMICAL_SYNS
 
 
-def _circuit_with_morphology_names(tmp_path, population):
+def _circuit_with_morphology_names(tmp_path, population, components=None):
     """A circuit of two nodes that name a morphology, in a population configured as given."""
     with h5py.File(tmp_path / "nodes.h5", "w") as f:
         group = f.create_group("nodes/neurons")
@@ -457,29 +457,48 @@ def _circuit_with_morphology_names(tmp_path, population):
         )
     nodes = {"nodes_file": str(tmp_path / "nodes.h5"), "populations": {"neurons": population}}
     path = tmp_path / "circuit_config.json"
-    path.write_text(json.dumps({"networks": {"nodes": [nodes], "edges": []}}))
+    config = {"networks": {"nodes": [nodes], "edges": []}}
+    if components is not None:
+        config["components"] = components
+    path.write_text(json.dumps(config))
     return Circuit(name="morphology_names", path=str(path))
 
 
 BIOPHYSICAL = {"type": "biophysical", "biophysical_neuron_models_dir": "emodels_hoc"}
 
 
+BRIAN2_POINT = {"type": "brian2_point", "point_neuron_models_dir": "models"}
+
+
 @pytest.mark.parametrize(
-    ("population", "expected"),
+    ("population", "components", "expected"),
     [
         # A Brian2 export may keep the morphology names of its source, but no morphology files
-        ({"type": "brian2_point", "point_neuron_models_dir": "models"}, False),
-        ({**BIOPHYSICAL, "morphologies_dir": "morphologies"}, True),
-        ({**BIOPHYSICAL, "alternate_morphologies": {"h5v1": "morphologies.h5"}}, True),
+        (BRIAN2_POINT, None, False),
+        # and its parent's `components`, where bluepysnap resolves "" to the config directory
+        (BRIAN2_POINT, {"morphologies_dir": ""}, False),
+        (BRIAN2_POINT, {"alternate_morphologies": {"h5v1": ""}}, False),
+        ({"type": "nest_point", "point_neuron_models_dir": "models"}, None, False),
+        ({"type": "virtual"}, None, False),
+        ({**BIOPHYSICAL, "morphologies_dir": "morphologies"}, None, True),
+        ({**BIOPHYSICAL, "alternate_morphologies": {"h5v1": "morphologies.h5"}}, None, True),
     ],
-    ids=["brian2_point", "morphologies_dir", "alternate_morphologies"],
+    ids=[
+        "brian2_point",
+        "brian2_point_empty_morphologies_dir",
+        "brian2_point_empty_alternate_morphologies",
+        "nest_point",
+        "virtual",
+        "morphologies_dir",
+        "alternate_morphologies",
+    ],
 )
-def test_get_circuit_properties_counts_morphology_names_with_a_morphology_location(
-    tmp_path, population, expected
+def test_get_circuit_properties_counts_no_morphology_names_of_point_populations(
+    tmp_path, population, components, expected
 ):
-    """Morphology names count only in a population whose morphologies can be found."""
+    """Morphology names count only in populations that can have morphologies."""
     has_morphologies, *_ = get_circuit_properties(
-        _circuit_with_morphology_names(tmp_path, population)
+        _circuit_with_morphology_names(tmp_path, population, components)
     )
 
     assert has_morphologies is expected

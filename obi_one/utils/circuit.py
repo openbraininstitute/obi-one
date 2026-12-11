@@ -30,6 +30,7 @@ from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.circuit_constants import (
     SYNAPSE_PHYSIOLOGY_PROPERTIES,
     TYPES_OF_POINT_NODES,
+    TYPES_OF_VIRTUAL_NODES,
 )
 from obi_one.scientific.library.constants import MAX_SMALL_MICROCIRCUIT_SIZE, NEURON_PAIR_SIZE
 from obi_one.utils.filesystem import filter_extension
@@ -435,15 +436,12 @@ def get_circuit_properties(c: Circuit) -> tuple[bool, bool, bool, bool]:
     """
     c_sonata = c.sonata_circuit
 
-    # Check morphologies. Morphology names only count where a morphology location is
-    # configured: a point-neuron export may keep its source's names without any morphology files.
+    # Check morphologies. Point and virtual populations have none: a point-neuron export may
+    # keep its source's morphology names, and its config the parent's `components`.
     has_morphologies = False
     for npop_name in c_sonata.nodes.population_names:
         npop = c_sonata.nodes[npop_name]
-        has_morphology_location = npop.config.get("morphologies_dir") or npop.config.get(
-            "alternate_morphologies"
-        )
-        if npop.size == 0 or not has_morphology_location:
+        if npop.size == 0 or npop.type in TYPES_OF_POINT_NODES + TYPES_OF_VIRTUAL_NODES:
             continue
         if "morphology" in npop.property_names and _any_not_empty(
             npop.get(properties="morphology")
