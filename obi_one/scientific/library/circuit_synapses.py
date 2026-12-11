@@ -142,12 +142,13 @@ class CircuitSynapses(BaseModel):
             opened = open_edges_file(path) if open_edges_file else nullcontext(path)
             with opened as edges_file, h5py.File(edges_file, "r") as f:
                 for name in names:
+                    # A population missing from its file is left out; read errors fail the count.
                     try:
                         group = f["edges"][name]
                         target = _attribute(group["target_node_id"], "node_population")
                         source = _attribute(group["source_node_id"], "node_population")
                         n_edges = group["source_node_id"].shape[0]
-                    except (KeyError, OSError, ValueError) as e:
+                    except KeyError as e:
                         L.warning("Edge population %s of %s is not counted: %s", name, path, e)
                         continue
                     if target not in sizes:
@@ -206,10 +207,6 @@ class CircuitSynapses(BaseModel):
             if population in self.population_sizes:
                 counts.update(self._population_count_by_source(population, ids))
         return dict(counts)
-
-    def count(self, node_ids: dict[str, list[int]]) -> int:
-        """Return the number of synapses onto the given cells."""
-        return round(sum(self.count_by_source(node_ids).values()))
 
     def _population_count_by_source(
         self, population: str, ids: list[int] | np.ndarray

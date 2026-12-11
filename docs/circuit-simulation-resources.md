@@ -17,7 +17,7 @@ Generation (`GenerateSimulationTask`, through `count_simulation` of `obi_one/sci
 
 Production needs entitycore 2026.11.11 or later before this code: entitycore ignores fields it does not know, so an older one would drop the replay counts without an error, and the estimate would leave replay out.
 
-Simulations that are not counted (another simulator, a local circuit, or any error while counting) record 0 for the three counts, which the estimator reads as not counted.
+Simulations that are not counted (another simulator, a local circuit, or any error while counting) record 0 for the three counts, which the estimator reads as not counted. An edge population missing from its file is left out with a warning; an error reading a file, such as a failed range request, fails the whole count, so that a partial count never undersizes a simulation.
 
 Generation runs in the API service with the nodes of the circuit staged and not its edges, which can be many GB. The synapses come from the `indices/target_to_source` index of each edges file: `node_id_to_ranges` gives each cell its ranges of `range_to_edge_id`, which give its edges. The index is read with `Client.open_file`, from the local asset store if it has the file and otherwise with HTTP range reads of `REMOTE_BLOCK_SIZE`. With the entity cache, as in the service, the simulations of a campaign share the staged circuit: the first one reads the synapses per cell and writes them into the circuit's cache directory (`GenerateSimulationTask.SYNAPSES_PER_CELL_FILE_NAME`), and the others load that file. Without it, each simulation reads the indices. Nothing is kept in the service between requests: each campaign reads the indices once.
 
@@ -42,7 +42,7 @@ The terms are the fields of the frozen pydantic model `MemoryModel`, whose defau
 
 `per_node` is paid on every node whatever their number, since every rank holds it. The LFP weights are those of the simulated cells: the weight matrix of each recording array covers its whole circuit (generation refuses arrays of another circuit), so it counts for the simulated share of the circuit's cells, times `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`, up to all of it.
 
-The estimate is refused, with an error that says why, if `per_node` is more than the usable memory of a node (spike inputs every rank must hold, whatever the number of nodes), or if the nodes are more than `max_instances`. A simulation without a synapse count (`number_synapses` 0: from before the counts, or not countable) gets `uncounted_gb_per_cell` per cell.
+The estimator takes the smallest instance type whose `max_neurons` covers the simulated cells and that can run the simulation. A type refuses it, with an error that says why, if `per_node` is more than the usable memory of a node (spike inputs every rank must hold, whatever the number of nodes), or if the nodes are more than `max_instances`; when every type refuses it, the estimate fails with the refusal of the largest. A simulation without a synapse count (`number_synapses` 0: from before the counts, or not countable) gets `uncounted_gb_per_cell` per cell.
 
 ## Constants
 

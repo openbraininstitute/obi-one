@@ -59,7 +59,7 @@ def test_estimate_task_resources_success():
 
 
 def test_estimate_task_resources_scales_instances_with_mem_per_cell():
-    """Mem estimate should request enough nodes for MEM_GB_PER_CELL * neurons."""
+    """Uncounted simulations should request enough nodes for uncounted_gb_per_cell * neurons."""
     number_neurons = 5_000
     memory_per_instance_gb = 100
     json_model = TaskLaunchSubmit(task_type=TaskType.circuit_simulation, config_id=uuid4())
@@ -251,7 +251,7 @@ def _lfp_client(simulation, *, weights_gb, circuit_neurons):
     entities = {
         models.Simulation: simulation,
         models.SimulatableExtracellularRecordingArray: SimpleNamespace(
-            assets=[weights, image], circuit_id=circuit_id
+            id=array_id, assets=[weights, image], circuit_id=circuit_id
         ),
         models.Circuit: SimpleNamespace(number_neurons=circuit_neurons),
     }
@@ -327,3 +327,51 @@ def test_the_memory_model_splits_what_every_node_holds_from_what_nodes_share():
     assert model.split_gb(10, 100, 50, 7.0) == pytest.approx(
         2.0 * (2.0 * 10 + 0.1 * 100 + 0.01 * 50 + 3.0 * 7.0)
     )
+
+
+SMALL = ClusterInstanceInfo(
+    name="small", max_neurons=100, memory_per_instance_gb=8, ranks_per_instance=4
+)
+
+
+def _estimate_on(instances, simulation):
+    db_client = Mock()
+    db_client.get_entity.return_value = simulation
+    with patch.object(test_module, "CLUSTER_INSTANCES_INFO", {"cell_b": instances}):
+        return test_module.estimate_task_resources(
+            json_model=TaskLaunchSubmit(task_type=TaskType.circuit_simulation, config_id=uuid4()),
+            db_client=db_client,
+            task_definition=TASK_DEFINITIONS[TaskType.circuit_simulation_neurodamus_cluster],
+            compute_cell="cell_b",
+        )
+
+
+def test_spikes_a_small_node_cannot_hold_go_to_a_larger_instance():
+    """100 cells replaying 50M spikes: 4 ranks of an 8 GB node cannot each read them all."""
+    simulation = _simulation(
+        number_neurons=100, number_synapses=1_000_000, number_spikes_in_replay=50_000_000
+    )
+
+    result = _estimate_on([SMALL, LARGE], simulation)
+
+    assert (result.instance_type, result.instances) == ("large", 1)
+
+
+def test_a_simulation_no_instance_can_run_gets_the_refusal_of_the_largest():
+    simulation = _simulation(
+        number_neurons=100, number_synapses=1_000_000, number_spikes_in_replay=10**9
+    )
+
+    with pytest.raises(ApiError) as exc_info:
+        _estimate_on([SMALL, LARGE], simulation)
+
+    assert "192 processes" in exc_info.value.message
+
+
+def test_a_weight_matrix_without_a_size_fails_the_estimate():
+    simulation = _simulation(**FAILED_JOB)
+    db_client = _lfp_client(simulation, weights_gb=1, circuit_neurons=9_587)
+    db_client.select_assets.side_effect = lambda *_: iter([SimpleNamespace(id=uuid4(), size=None)])
+
+    with pytest.raises(ApiError, match="has no size"):
+        test_module.lfp_weights_gb(simulation, db_client)

@@ -1,3 +1,4 @@
+import io
 import json
 import operator
 import shutil
@@ -127,7 +128,7 @@ class TestFromCircuitConfigFile:
         circuit.write_text(circuit.read_text().replace('"chemical"', '"electrical"'))
 
         assert (
-            CircuitSynapses.from_circuit_config_file(circuit).count({CELLS: list(range(N_CELLS))})
+            count(CircuitSynapses.from_circuit_config_file(circuit), {CELLS: list(range(N_CELLS))})
             == 0
         )
 
@@ -193,6 +194,34 @@ class TestFromCircuitConfigFile:
         with pytest.raises(OSError, match="206"):
             CircuitSynapses.from_circuit_config_file(circuit, refuse)
 
+    def test_a_read_error_after_the_open_fails_the_count(self, circuit, monkeypatch):
+        """A failed range request while reading a population is not a missing population."""
+
+        class FailingAfterOpen(io.FileIO):
+            opened = False
+
+            def readinto(self, buffer):
+                if self.opened:
+                    msg = "Expected 206 for a range request, got 503"
+                    raise OSError(msg)
+                return super().readinto(buffer)
+
+        class OpenedFile(h5py.File):
+            def __init__(self, edges_file, *args, **kwargs):
+                super().__init__(edges_file, *args, **kwargs)
+                edges_file.opened = True
+
+        monkeypatch.setattr(module.h5py, "File", OpenedFile)
+
+        with pytest.raises(OSError, match="503"):
+            CircuitSynapses.from_circuit_config_file(
+                circuit, lambda path: FailingAfterOpen(path, "r")
+            )
+
+
+def count(synapses, node_ids):
+    return round(sum(synapses.count_by_source(node_ids).values()))
+
 
 def exact(synapses):
     """Return each cell's exact synapses, summed over the source populations, or None."""
@@ -247,31 +276,31 @@ class TestSaveAndLoad:
 
 class TestCountSynapses:
     def test_all_the_cells(self, synapses):
-        assert synapses.count({CELLS: list(range(N_CELLS))}) == N_SYNAPSES
+        assert count(synapses, {CELLS: list(range(N_CELLS))}) == N_SYNAPSES
 
     @pytest.mark.parametrize("seed", range(10))
     def test_any_subset_of_the_cells_has_the_edges_onto_it(self, circuit, synapses, seed):
         rng = np.random.default_rng(seed)
         cells = sorted(rng.choice(N_CELLS, int(rng.integers(1, N_CELLS)), replace=False).tolist())
 
-        assert synapses.count({CELLS: cells}) == synapses_onto(circuit, cells)
+        assert count(synapses, {CELLS: cells}) == synapses_onto(circuit, cells)
 
     def test_no_cells_count_no_synapses(self, synapses):
-        assert synapses.count({CELLS: []}) == 0
-        assert synapses.count({}) == 0
+        assert count(synapses, {CELLS: []}) == 0
+        assert count(synapses, {}) == 0
 
     def test_a_population_without_synapses_counts_nothing(self, synapses):
-        assert synapses.count({"VPM": [0, 1], CELLS: [0]}) == synapses.count({CELLS: [0]})
+        assert count(synapses, {"VPM": [0, 1], CELLS: [0]}) == count(synapses, {CELLS: [0]})
 
     def test_the_estimate_is_rounded_to_an_integer(self):
         synapses = CircuitSynapses(
             population_sizes={"cells": 10}, estimated={"cells": {"virtual": 7}}
         )
 
-        assert synapses.count({"cells": [0]}) == 2
+        assert count(synapses, {"cells": [0]}) == 2
 
     def test_ids_outside_the_population_or_repeated_are_ignored(self, synapses):
-        assert synapses.count({CELLS: [0, 0, N_CELLS, -1]}) == synapses.count({CELLS: [0]})
+        assert count(synapses, {CELLS: [0, 0, N_CELLS, -1]}) == count(synapses, {CELLS: [0]})
 
 
 class TestWorstCaseShare:
@@ -297,15 +326,15 @@ class TestEstimatedSynapses:
     )
 
     def test_all_the_cells_get_the_total(self):
-        assert self.SYNAPSES.count({"cells": [0, 1, 2, 3]}) == 1010
+        assert count(self.SYNAPSES, {"cells": [0, 1, 2, 3]}) == 1010
 
     def test_a_subset_gets_its_share_times_the_margin(self):
-        assert self.SYNAPSES.count({"cells": [0]}) == round(
+        assert count(self.SYNAPSES, {"cells": [0]}) == round(
             1 + 1000 * module.WORST_CASE_SUBSET_DENSITY_VS_AVERAGE / 4
         )
 
     def test_the_share_is_capped_at_the_total(self):
-        assert self.SYNAPSES.count({"cells": [0, 1]}) == 3 + 1000
+        assert count(self.SYNAPSES, {"cells": [0, 1]}) == 3 + 1000
 
     def test_each_source_keeps_its_own_count(self):
         assert self.SYNAPSES.count_by_source({"cells": [0]}) == {
