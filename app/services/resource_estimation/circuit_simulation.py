@@ -33,14 +33,16 @@ class MemoryModel(BaseModel):
     min_gb_per_cell: float = 0.03
     uncounted_gb_per_cell: float = 0.09
 
-    def per_node_gb(self, ranks: int, spikes: int, *, lfp: bool) -> float:
+    def gb_on_every_node(self, ranks: int, spikes: int, *, lfp: bool) -> float:
         """Return the memory each node needs, however many nodes run the simulation."""
         per_rank = self.gb_per_rank + self.gb_per_replay_spike_per_rank * spikes
         if lfp:
             per_rank += self.gb_per_rank_with_lfp
         return self.peak_memory_safety_factor * ranks * per_rank
 
-    def split_gb(self, cells: int, synapses: int, replayed: int, lfp_weights_gb: float) -> float:
+    def gb_split_across_nodes(
+        self, cells: int, synapses: int, replayed: int, lfp_weights_gb: float
+    ) -> float:
         """Return the memory divided among the nodes."""
         return self.peak_memory_safety_factor * (
             self.gb_per_cell * cells
@@ -83,35 +85,39 @@ def simulation_nodes(
     config: models.Simulation,
     instance: ClusterInstanceInfo,
     db_client: Client,
-    model: MemoryModel = MEMORY_MODEL,
 ) -> int:
     """Return the number of nodes the simulation needs."""
     cells = config.number_neurons
     # 0: not counted (simulations from before the counts, or not countable).
     synapses = config.number_synapses
     if not synapses:
-        return nodes_per_cell(model.uncounted_gb_per_cell, cells, instance)
+        return nodes_per_cell(MEMORY_MODEL.uncounted_gb_per_cell, cells, instance)
     spikes = config.number_spikes_in_replay
     replayed = config.number_synapses_in_replay
 
-    per_node = model.per_node_gb(
+    on_every_node = MEMORY_MODEL.gb_on_every_node(
         instance.ranks_per_instance, spikes, lfp=bool(config.recording_arrays)
     )
-    split = model.split_gb(cells, synapses, replayed, lfp_weights_gb(config, db_client))
-    usable = (1 - model.reserved_node_memory_fraction) * instance.memory_per_instance_gb
-    room = usable - per_node
+    split_across_nodes = MEMORY_MODEL.gb_split_across_nodes(
+        cells, synapses, replayed, lfp_weights_gb(config, db_client)
+    )
+    usable = (1 - MEMORY_MODEL.reserved_node_memory_fraction) * instance.memory_per_instance_gb
+    room = usable - on_every_node
     if room <= 0:
         raise ApiError(
             message=(
                 f"The spike inputs of the simulation hold {spikes:,} spikes. Every one of the "
                 f"{instance.ranks_per_instance} processes of a node reads them all, which needs "
-                f"{per_node:,.0f} GB of the {instance.memory_per_instance_gb} GB of a node, "
+                f"{on_every_node:,.0f} GB of the {instance.memory_per_instance_gb} GB of a node, "
                 "however many nodes run it. Lower the rate, the duration or the sources of the "
                 "spike stimuli."
             ),
             error_code=ApiErrorCode.RESOURCE_ESTIMATION_ERROR,
         )
-    nodes = max(math.ceil(split / room), nodes_per_cell(model.min_gb_per_cell, cells, instance))
+    nodes = max(
+        math.ceil(split_across_nodes / room),
+        nodes_per_cell(MEMORY_MODEL.min_gb_per_cell, cells, instance),
+    )
     if instance.max_instances is not None and nodes > instance.max_instances:
         raise ApiError(
             message=(

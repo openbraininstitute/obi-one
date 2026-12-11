@@ -31,7 +31,7 @@ def circuit(tmp_path):
 
 @pytest.fixture
 def synapses(circuit):
-    return CircuitSynapses.from_circuit_config_file(circuit)
+    return read(circuit)
 
 
 def synapses_onto(circuit, cells):
@@ -89,7 +89,7 @@ class TestFromCircuitConfigFile:
     def test_each_edges_file_is_opened_once(self, circuit):
         opened = []
 
-        CircuitSynapses.from_circuit_config_file(circuit, open_recording(opened))
+        read(circuit, open_recording(opened))
 
         config = libsonata.CircuitConfig.from_file(str(circuit))
         assert sorted(opened) == sorted(
@@ -100,7 +100,7 @@ class TestFromCircuitConfigFile:
         merge_pom_into_vpm_file(circuit)
         opened = []
 
-        merged = CircuitSynapses.from_circuit_config_file(circuit, open_recording(opened))
+        merged = read(circuit, open_recording(opened))
 
         assert len(opened) == 2
         assert np.array_equal(exact(merged), exact(synapses))
@@ -110,7 +110,7 @@ class TestFromCircuitConfigFile:
     ):
         monkeypatch.setattr(module, "MAX_INDEX_BYTES", 0)
 
-        counted_in_total = CircuitSynapses.from_circuit_config_file(circuit)
+        counted_in_total = read(circuit)
 
         assert estimated(counted_in_total) == N_SYNAPSES
         assert exact(counted_in_total) is None
@@ -122,41 +122,43 @@ class TestFromCircuitConfigFile:
                 population["type"] = "virtual"
         circuit.write_text(json.dumps(config))
 
-        assert CircuitSynapses.from_circuit_config_file(circuit).population_sizes == {}
+        assert read(circuit).population_sizes == {}
 
     def test_electrical_synapses_are_left_out(self, circuit):
         circuit.write_text(circuit.read_text().replace('"chemical"', '"electrical"'))
 
-        assert (
-            count(CircuitSynapses.from_circuit_config_file(circuit), {CELLS: list(range(N_CELLS))})
-            == 0
-        )
+        assert count(read(circuit), {CELLS: list(range(N_CELLS))}) == 0
 
-    def test_an_edges_file_without_indices_is_counted_in_total(self, circuit):
-        with h5py.File(circuit.parent / VPM / "edges.h5", "r+") as f:
-            del f[f"edges/{VPM}/indices"]
+    @pytest.mark.parametrize(
+        "break_index",
+        [
+            pytest.param(lambda c: delete(c, "indices"), id="no indices"),
+            pytest.param(
+                lambda c: delete(c, "indices/target_to_source/node_id_to_ranges"),
+                id="no node_id_to_ranges",
+            ),
+            pytest.param(
+                lambda c: delete(c, "indices/target_to_source/range_to_edge_id"),
+                id="no range_to_edge_id",
+            ),
+            # One synaptome writer leaves the last target cell out of the index.
+            pytest.param(
+                lambda c: rewrite_node_ranges(c, operator.itemgetter(slice(-1))),
+                id="without its last cell",
+            ),
+            pytest.param(
+                lambda c: rewrite_node_ranges(c, lambda ranges: ranges + 1000),
+                id="pointing past its ranges",
+            ),
+        ],
+    )
+    def test_an_unusable_index_is_counted_in_total(self, circuit, break_index):
+        break_index(circuit)
 
-        counted = CircuitSynapses.from_circuit_config_file(circuit)
+        counted = read(circuit)
 
-        assert estimated(counted) == vpm_edges(circuit)
+        assert counted.estimated[CELLS] == {"VPM": vpm_edges(circuit)}
         assert exact(counted).sum() + estimated(counted) == N_SYNAPSES
-
-    @pytest.mark.parametrize("dataset", ["node_id_to_ranges", "range_to_edge_id"])
-    def test_an_index_missing_a_dataset_is_counted_in_total(self, circuit, dataset):
-        with h5py.File(circuit.parent / VPM / "edges.h5", "r+") as f:
-            del f[f"edges/{VPM}/indices/target_to_source/{dataset}"]
-
-        assert CircuitSynapses.from_circuit_config_file(circuit).estimated[CELLS] == {
-            "VPM": vpm_edges(circuit)
-        }
-
-    def test_an_index_without_its_last_cells_is_counted_in_total(self, circuit):
-        """One synaptome writer leaves the last target cell out of the index."""
-        rewrite_node_ranges(circuit, operator.itemgetter(slice(-1)))
-
-        assert CircuitSynapses.from_circuit_config_file(circuit).estimated[CELLS] == {
-            "VPM": vpm_edges(circuit)
-        }
 
     def test_rows_of_an_index_beyond_the_population_are_ignored(self, circuit, synapses):
         """Another writer pads the index with empty rows beyond the population."""
@@ -164,24 +166,17 @@ class TestFromCircuitConfigFile:
             circuit, lambda ranges: np.vstack([ranges, np.repeat(ranges[-1:, 1:], 2, axis=1)])
         )
 
-        padded = CircuitSynapses.from_circuit_config_file(circuit)
+        padded = read(circuit)
 
         assert estimated(padded) == 0
         assert np.array_equal(exact(padded), exact(synapses))
-
-    def test_an_index_pointing_past_its_ranges_is_counted_in_total(self, circuit):
-        rewrite_node_ranges(circuit, lambda ranges: ranges + 1000)
-
-        assert CircuitSynapses.from_circuit_config_file(circuit).estimated[CELLS] == {
-            "VPM": vpm_edges(circuit)
-        }
 
     def test_a_population_missing_from_its_file_is_left_out(self, circuit, caplog):
         missing = vpm_edges(circuit)
         with h5py.File(circuit.parent / VPM / "edges.h5", "r+") as f:
             f.move(f"edges/{VPM}", "edges/renamed")
 
-        counted = CircuitSynapses.from_circuit_config_file(circuit)
+        counted = read(circuit)
 
         assert exact(counted).sum() == N_SYNAPSES - missing
         assert f"{VPM} of" in caplog.text
@@ -192,7 +187,7 @@ class TestFromCircuitConfigFile:
             raise OSError(msg)
 
         with pytest.raises(OSError, match="206"):
-            CircuitSynapses.from_circuit_config_file(circuit, refuse)
+            read(circuit, refuse)
 
     def test_a_read_error_after_the_open_fails_the_count(self, circuit, monkeypatch):
         """A failed range request while reading a population is not a missing population."""
@@ -214,9 +209,17 @@ class TestFromCircuitConfigFile:
         monkeypatch.setattr(module.h5py, "File", OpenedFile)
 
         with pytest.raises(OSError, match="503"):
-            CircuitSynapses.from_circuit_config_file(
-                circuit, lambda path: FailingAfterOpen(path, "r")
-            )
+            read(circuit, lambda path: FailingAfterOpen(path, "r"))
+
+
+def delete(circuit, path):
+    with h5py.File(circuit.parent / VPM / "edges.h5", "r+") as f:
+        del f[f"edges/{VPM}/{path}"]
+
+
+def read(circuit, open_edges_file=None):
+    config = libsonata.CircuitConfig.from_file(str(circuit))
+    return CircuitSynapses.from_circuit_config(config, open_edges_file)
 
 
 def count(synapses, node_ids):
@@ -252,7 +255,7 @@ class TestSaveAndLoad:
         self, circuit, tmp_path, monkeypatch, max_index_bytes
     ):
         monkeypatch.setattr(module, "MAX_INDEX_BYTES", max_index_bytes)
-        synapses = CircuitSynapses.from_circuit_config_file(circuit)
+        synapses = read(circuit)
         path = tmp_path / "synapses.npz"
 
         synapses.save(path)
