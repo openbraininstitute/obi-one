@@ -2059,7 +2059,7 @@ wheels = [
 
 [[package]]
 name = "morph-tool"
-version = "2.11.3"
+version = "2.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -2072,7 +2072,7 @@ dependencies = [
     { name = "scipy" },
     { name = "xmltodict" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ed/a9/0c35d247ffabb8fc580adce768e2758ffc2da6ae8e4bcef8e317eb5684d3/morph_tool-2.11.3.tar.gz", hash = "sha256:6ada29b017cc55bd8830c5bb7da186b5f9a1b89f5bd0fc2cd80bf39a895beead", size = 62811, upload-time = "2026-04-02T15:26:27.673Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/41/fb/f2c5cb3395453cb93636330ac1a94890d995e4bfb2b5743a14ec3cbc8429/morph_tool-2.12.0.tar.gz", hash = "sha256:a441261b37eb95fedda3a900509dd919850037bfd88881f898bc43d8a13532f9", size = 67900, upload-time = "2026-12-11T11:18:53.158Z" }
 
 [[package]]
 name = "morphio"
