@@ -349,6 +349,10 @@ def test_malformed_reference_id_is_rejected_without_a_lookup(client, sdk, field)
             HTTPStatus.BAD_REQUEST,
             "File size is 0 or could not be determined.",
         ),
+        *(
+            (name, b"content", "{}", HTTPStatus.BAD_REQUEST, "Invalid file name")
+            for name in ["..swc", "dir\\.swc", " .swc"]
+        ),
         ("cell.swc", b"content", "{not json", HTTPStatus.UNPROCESSABLE_ENTITY, VALIDATION_ERROR),
         ("cell.swc", b"content", "[1]", HTTPStatus.UNPROCESSABLE_ENTITY, VALIDATION_ERROR),
         (
@@ -432,7 +436,6 @@ def test_system_error_during_conversion_is_not_a_file_error(client, sdk, monkeyp
     assert sdk.registered == []
 
 
-@pytest.mark.usefixtures("sdk")
 def test_unexpected_error_removes_the_files(client, sdk, temp_root):
     sdk.db_client.register_entity.side_effect = RuntimeError("unexpected")
 
@@ -470,7 +473,7 @@ class TestFailureAfterRegistration:
         response = post(client, "cell.swc", read_morphology(".swc"))
 
         assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-        assert response.json()["error_code"] == ApiErrorCode.ENTITYSDK_API_FAILURE
+        assert response.json()["error_code"] == ApiErrorCode.DATABASE_CLIENT_ERROR
         assert response.json()["details"]["entity_id"] == str(sdk.entity_id)
 
     def test_nothing_is_deleted_when_registration_itself_fails(self, client, sdk):
@@ -532,6 +535,16 @@ def test_only_the_base_name_of_the_upload_is_used(client, sdk, filename):
     assert response.json()["morphology_name"] == "cell.swc"
     assert sdk.content_uploads == [("cell.swc", content)]
     assert sdk.uploaded_names == {"cell.h5", "cell.asc"}
+
+
+def test_colon_is_kept_in_a_posix_file_name(client, sdk):
+    content = read_morphology(".swc")
+
+    response = post(client, "a:cell.swc", content)
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert sdk.content_uploads == [("a:cell.swc", content)]
+    assert sdk.uploaded_names == {"a:cell.h5", "a:cell.asc"}
 
 
 def test_unknown_metadata_field_is_rejected(client, sdk):

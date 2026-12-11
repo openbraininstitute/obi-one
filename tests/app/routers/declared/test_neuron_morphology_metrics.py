@@ -6,7 +6,6 @@ from unittest.mock import MagicMock, patch
 
 import entitysdk.client
 import entitysdk.exception
-import neurom
 import pytest
 from entitysdk.models.asset import Asset
 from entitysdk.models.cell_morphology import CellMorphology
@@ -15,9 +14,8 @@ from pydantic import TypeAdapter, ValidationError
 
 from app.dependencies.entitysdk import get_client
 from app.errors import ApiError
-from app.schemas.morphology_metrics import MorphologyFormat
+from app.schemas.morphology_format import MorphologyFormat
 from app.services.morphology_metrics import compute_measurement_kinds
-from obi_one.scientific.library.morphology_metrics import MorphologyMetricsOutput
 
 from tests.utils import DATA_DIR, TOKEN_USER_1
 
@@ -34,6 +32,36 @@ KINDS = [
         "pref_label": "number_of_sections",
     },
 ]
+
+# The metrics of cell_morphology.swc, computed with NeuroM.
+SCALAR_METRICS = {
+    "aspect_ratio": 0.855015167527153,
+    "circularity": 0.8014460981216052,
+    "length_fraction_above_soma": 0.4389878809452057,
+    "max_radial_distance": 965.5757446289062,
+    "number_of_neurites": 8,
+    "soma_radius": 7.338999928627373,
+    "soma_surface_area": 676.8363037109375,
+    "total_length": 34212.05354309082,
+    "total_height": 1485.8153076171875,
+    "total_width": 1714.901123046875,
+    "total_depth": 657.0699462890625,
+    "total_area": 27127.7587890625,
+    "total_volume": 2630.362720489502,
+    "number_of_sections": 376.0,
+}
+# Number of values and their sum.
+LIST_METRICS = {
+    "section_lengths": (376, 34212.050672888756),
+    "segment_radii": (24768, 3116.0425468608737),
+    "local_bifurcation_angles": (184, 260.8925187048395),
+    "remote_bifurcation_angles": (184, 251.6039217405622),
+    "section_path_distances": (376, 180252.55873584747),
+    "section_radial_distances": (376, 113548.89553642273),
+    "section_branch_orders": (376, 2824.0),
+    "section_strahler_orders": (376, 649.0),
+}
+SOMALESS_SWC = b"1 3 0 0 0 1 -1\n2 3 0 10 0 1 1\n3 3 0 20 0 1 2\n"
 
 
 def fake_fetch(content: bytes = b"content"):
@@ -95,10 +123,12 @@ def test_get(client, morphology_json, morphology_swc, monkeypatch):
     entity_id = uuid.uuid4()
     response = client.get(f"{ROUTE}/{entity_id}")
     assert response.status_code == 200
-    expected = MorphologyMetricsOutput.from_morphology(
-        neurom.load_morphology(DATA_DIR / "cell_morphology.swc")
-    )
-    assert response.json() == json.loads(expected.model_dump_json())
+    data = response.json()
+    assert data.keys() == SCALAR_METRICS.keys() | LIST_METRICS.keys()
+    assert {name: data[name] for name in SCALAR_METRICS} == pytest.approx(SCALAR_METRICS)
+    for name, (count, total) in LIST_METRICS.items():
+        assert len(data[name]) == count, name
+        assert sum(data[name]) == pytest.approx(total), name
     assert entitysdk_client_mock.get_entity.call_count == 1
     assert entitysdk_client_mock.fetch_file.call_count == 1
 
@@ -135,6 +165,41 @@ def test_get_unloadable_morphology_is_rejected(client, morphology_json, monkeypa
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.json()["error_code"] == "INVALID_REQUEST"
     assert response.json()["message"].startswith("Morphology could not be loaded")
+
+
+@pytest.mark.parametrize(
+    ("params", "missing"),
+    [
+        ({}, "circularity, length_fraction_above_soma"),
+        ({"requested_metrics": ["total_length", "circularity"]}, "circularity"),
+        ({"requested_metrics": ["length_fraction_above_soma"]}, "length_fraction_above_soma"),
+    ],
+)
+def test_get_soma_metrics_of_a_morphology_without_soma_are_rejected(
+    client, morphology_json, monkeypatch, params, missing
+):
+    entitysdk_client_mock = make_sdk_client()
+    entitysdk_client_mock.get_entity.return_value = CellMorphology.model_validate(morphology_json)
+    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(SOMALESS_SWC)
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+
+    response = client.get(f"{ROUTE}/{uuid.uuid4()}", params=params)
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["error_code"] == "INVALID_REQUEST"
+    assert response.json()["message"] == f"The morphology has no soma, which {missing} require."
+
+
+def test_get_other_metrics_of_a_morphology_without_soma(client, morphology_json, monkeypatch):
+    entitysdk_client_mock = make_sdk_client()
+    entitysdk_client_mock.get_entity.return_value = CellMorphology.model_validate(morphology_json)
+    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(SOMALESS_SWC)
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+
+    response = client.get(f"{ROUTE}/{uuid.uuid4()}", params={"requested_metrics": ["total_length"]})
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["total_length"] == pytest.approx(20.0)
 
 
 def test_get_not_found(client, morphology_json, monkeypatch):

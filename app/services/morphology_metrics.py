@@ -19,10 +19,11 @@ from app.schemas.morphology_metrics import (
 )
 from app.services.morphology import (
     MorphologyFileError,
+    compute_morphology_metrics,
     load_neurom_morphology,
     run_morphology_analysis,
 )
-from obi_one.db_sdk.registration.morphology import register_morphometrics
+from obi_one.db_sdk.registration.morphology.register import register_morphometrics
 from obi_one.scientific.library.morphology_metrics import MorphologyMetricsOutput
 
 
@@ -90,15 +91,16 @@ def calculate_morphology_metrics(
     """Calculate the metrics of a cell morphology from its SWC asset."""
     morphology_file = fetch_morphology_asset(cell_morphology_id, db_client, temp_dir, "swc")
     with _file_errors_as_invalid_request():
-        neurom_morphology = load_neurom_morphology(morphology_file)
-    return MorphologyMetricsOutput.from_morphology(neurom_morphology, requested_metrics)
+        return compute_morphology_metrics(
+            load_neurom_morphology(morphology_file), requested_metrics
+        )
 
 
 def compute_measurement_kinds(
     cell_morphology_id: UUID,
     db_client: entitysdk.client.Client,
     temp_dir: Path,
-    morphology_format: MorphologyFormat = "h5",
+    morphology_format: MorphologyFormat,
 ) -> list[MeasurementKind]:
     """Compute the measurement kinds of the morphology asset in the given format."""
     morphology_file = fetch_morphology_asset(
