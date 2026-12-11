@@ -11,12 +11,17 @@ from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from uuid import UUID
 
 import pytest
+from entitysdk.models import MEModel
 from entitysdk.schemas.memodel import DownloadedMEModel
 from entitysdk.types import EntityLifecycleStatus
 
-from obi_one.scientific.validations.base import InvalidValidationContextError
+from obi_one.scientific.validations.base import (
+    InvalidValidationContextError,
+    MEModelLoadError,
+)
 from obi_one.scientific.validations.memodel import workflow as workflow_module
 from obi_one.scientific.validations.memodel.config import SimulatorConfig
 from obi_one.scientific.validations.memodel.profiles import (
@@ -30,6 +35,8 @@ from obi_one.scientific.validations.memodel.workflow import (
     _resolve_holding_current,
     _select_morphology_path,
 )
+
+ENTITY_ID = "12a65005-a035-4a36-afe0-605de815861d"
 
 
 class TestResolveHoldingCurrent:
@@ -182,8 +189,12 @@ class TestWorkflowSetup:
             patch("bluecellulab.tools.calculate_input_resistance", return_value=rin_value or 150.0),
         ]
 
-    def _client(self, calibration=None):
-        memodel = SimpleNamespace(name="test-model", calibration_result=calibration)
+    def _client(self, calibration=None, lifecycle_status=EntityLifecycleStatus.active):
+        memodel = SimpleNamespace(
+            name="test-model",
+            calibration_result=calibration,
+            lifecycle_status=lifecycle_status,
+        )
         client = MagicMock()
         client.get_entity.return_value = memodel
         return client
@@ -235,42 +246,114 @@ class TestWorkflowSetup:
 
         assert context.simulator_config == workflow.validation_profile.simulator_config_fallback
 
-    def _run_with_build_failure(self, tmp_path, client):
-        """Run setup() where mechanism compilation fails, i.e. the artifact can't load."""
+    def _run_with_build_failure(
+        self, tmp_path, client, error, *, patch_target="_compile_mechanisms"
+    ):
+        """Run setup() where one build step raises ``error``."""
         workflow = MEModelValidationWorkflow(output_dir=tmp_path, validation_profile="default")
         with ExitStack() as stack:
             for p in self._patches(
                 tmp_path, sim_config=SimulatorConfig(celsius=34.0, v_init=-70.0)
             ):
                 stack.enter_context(p)
+            stack.enter_context(patch.object(workflow_module, patch_target, side_effect=error))
+            stack.enter_context(pytest.raises(type(error)))
+            workflow.setup(ENTITY_ID, client)
+
+    def _assert_one_lifecycle_update(self, client, status):
+        client.update_entity.assert_called_once()
+        kwargs = client.update_entity.call_args.kwargs
+        assert kwargs["entity_id"] == UUID(ENTITY_ID)
+        assert kwargs["entity_type"] is MEModel
+        assert kwargs["attrs_or_entity"] == {"lifecycle_status": status}
+
+    def _default_client(self, **kwargs):
+        calibration = SimpleNamespace(holding_current=0.0, threshold_current=0.1, rin=None)
+        return self._client(calibration, **kwargs)
+
+    def test_build_failure_disqualifies_the_memodel_and_reraises(self, tmp_path):
+        client = self._default_client()
+        self._run_with_build_failure(tmp_path, client, MEModelLoadError("nrnivmodl failed"))
+        self._assert_one_lifecycle_update(client, EntityLifecycleStatus.disqualified)
+
+    def test_cell_construction_failure_disqualifies(self, tmp_path):
+        client = self._default_client()
+        workflow = MEModelValidationWorkflow(output_dir=tmp_path, validation_profile="default")
+        with ExitStack() as stack:
+            for p in self._patches(
+                tmp_path, sim_config=SimulatorConfig(celsius=34.0, v_init=-70.0)
+            )[:-4]:
+                stack.enter_context(p)
+            stack.enter_context(
+                patch("bluecellulab.cell.core.Cell", side_effect=RuntimeError("hoc error"))
+            )
+            stack.enter_context(patch("bluecellulab.circuit.circuit_access.EmodelProperties"))
+            stack.enter_context(patch("bluecellulab.simulation.neuron_globals.set_neuron_globals"))
+            stack.enter_context(pytest.raises(MEModelLoadError, match="hoc error"))
+            workflow.setup(ENTITY_ID, client)
+        self._assert_one_lifecycle_update(client, EntityLifecycleStatus.disqualified)
+
+    def test_missing_nrnivmodl_does_not_disqualify(self, tmp_path):
+        client = self._default_client()
+        workflow = MEModelValidationWorkflow(output_dir=tmp_path, validation_profile="default")
+        with ExitStack() as stack:
+            for p in self._patches(
+                tmp_path, sim_config=SimulatorConfig(celsius=34.0, v_init=-70.0)
+            ):
+                stack.enter_context(p)
+            # Undo the _compile_mechanisms patch so the real function runs.
             stack.enter_context(
                 patch.object(
                     workflow_module,
                     "_compile_mechanisms",
-                    side_effect=InvalidValidationContextError("nrnivmodl failed"),
+                    wraps=_compile_mechanisms,
                 )
             )
+            stack.enter_context(patch.object(subprocess, "run", side_effect=FileNotFoundError))
             stack.enter_context(pytest.raises(InvalidValidationContextError, match="nrnivmodl"))
-            workflow.setup("12a65005-a035-4a36-afe0-605de815861d", client)
+            workflow.setup(ENTITY_ID, client)
+        client.update_entity.assert_not_called()
 
-    def test_build_failure_disqualifies_the_memodel_and_reraises(self, tmp_path):
-        client = self._client(SimpleNamespace(holding_current=0.0, threshold_current=0.1, rin=None))
-
-        self._run_with_build_failure(tmp_path, client)
-
-        client.update_entity.assert_called_once()
-        kwargs = client.update_entity.call_args.kwargs
-        assert kwargs["attrs_or_entity"] == {"lifecycle_status": EntityLifecycleStatus.disqualified}
+    def test_plain_type_error_from_our_code_does_not_disqualify(self, tmp_path):
+        client = self._default_client()
+        self._run_with_build_failure(tmp_path, client, TypeError("bad field"))
+        client.update_entity.assert_not_called()
 
     def test_failed_lifecycle_update_does_not_mask_the_load_error(self, tmp_path):
         # e.g. the client may not edit this entity: the original load error must
         # still surface, not the lifecycle-update error.
-        client = self._client(SimpleNamespace(holding_current=0.0, threshold_current=0.1, rin=None))
+        client = self._default_client()
         client.update_entity.side_effect = PermissionError("forbidden")
-
-        self._run_with_build_failure(tmp_path, client)
-
+        self._run_with_build_failure(tmp_path, client, MEModelLoadError("nrnivmodl failed"))
         client.update_entity.assert_called_once()
+
+    def _setup_ok(self, tmp_path, client):
+        workflow = MEModelValidationWorkflow(output_dir=tmp_path, validation_profile="default")
+        with ExitStack() as stack:
+            for p in self._patches(
+                tmp_path, sim_config=SimulatorConfig(celsius=34.0, v_init=-70.0)
+            ):
+                stack.enter_context(p)
+            return workflow.setup(ENTITY_ID, client)
+
+    def test_successful_load_reactivates_a_disqualified_memodel(self, tmp_path):
+        client = self._default_client(lifecycle_status=EntityLifecycleStatus.disqualified)
+        self._setup_ok(tmp_path, client)
+        self._assert_one_lifecycle_update(client, EntityLifecycleStatus.active)
+
+    @pytest.mark.parametrize("status", [EntityLifecycleStatus.active, EntityLifecycleStatus.draft])
+    def test_successful_load_leaves_other_statuses_untouched(self, tmp_path, status):
+        client = self._default_client(lifecycle_status=status)
+        self._setup_ok(tmp_path, client)
+        client.update_entity.assert_not_called()
+
+    def test_failed_reactivation_is_logged_and_does_not_fail_the_run(self, tmp_path, caplog):
+        client = self._default_client(lifecycle_status=EntityLifecycleStatus.disqualified)
+        client.update_entity.side_effect = PermissionError("forbidden")
+        context = self._setup_ok(tmp_path, client)
+        assert context.entity_id == ENTITY_ID
+        client.update_entity.assert_called_once()
+        assert "Could not set MEModel" in caplog.text
 
     def _setup_thalamic(self, tmp_path, calibration, computed_rin):
         workflow = MEModelValidationWorkflow(output_dir=tmp_path, validation_profile="thalamic")
