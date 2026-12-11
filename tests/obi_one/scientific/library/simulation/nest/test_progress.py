@@ -139,3 +139,46 @@ def test_nest_logs_no_message_per_chunk(tmp_path, capfd):
 
     assert "Simulation finished" not in capfd.readouterr().out
     assert nest.verbosity == verbosity
+
+
+def test_nest_logs_no_message_after_the_end(tmp_path, capfd):
+    """The extra run that collects a soma report's last samples is quiet too."""
+    circuit = write_nest_circuit(tmp_path)
+    configure(
+        circuit,
+        output={"output_dir": "$BASE_DIR/out", "spikes_file": "spikes.h5"},
+        reports={
+            "soma_v": {
+                "cells": "exc",
+                "variable_name": "v",
+                "sections": "soma",
+                "type": "compartment",
+                "dt": 0.5,
+                "start_time": 0.0,
+                "end_time": 20.0,
+            }
+        },
+    )
+
+    results = run_simulation(circuit.simulation_config)
+
+    assert results.voltage_report_files
+    assert "Simulation finished" not in capfd.readouterr().out
+
+
+@pytest.mark.parametrize("overrides", [False, True])
+def test_tstop_off_the_time_grid_is_an_error(tmp_path, overrides):
+    circuit = write_nest_circuit(tmp_path)
+    configure(circuit, run={"tstop": 20.06})
+    if overrides:
+        configure(
+            circuit,
+            connection_overrides=[
+                {"name": "half", "source": "input", "target": "exc", "weight": 0.5, "delay": 5.0}
+            ],
+        )
+    network = NestSonataNetwork(circuit.simulation_config)
+    network.BuildNetwork()
+
+    with pytest.raises(ValueError, match=r"run.tstop \(20.06 ms\) must be a multiple of run.dt"):
+        network.Simulate()

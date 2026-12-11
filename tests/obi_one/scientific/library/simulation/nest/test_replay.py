@@ -132,7 +132,9 @@ def test_spiking_nodes_without_edges_to_the_node_set_warn_and_connect_nothing(ci
 
 def test_node_set_without_targets_is_an_error(circuit):
     set_inputs(circuit, {INPUT: replay_input("$BASE_DIR/inputs/input_spikes.h5", "input")})
-    with pytest.raises(ValueError, match="contains no target of the edges that leave 'input'"):
+    with pytest.raises(
+        ValueError, match="contains no node of the populations that the edges leaving 'input' reach"
+    ):
         build(circuit)
 
 

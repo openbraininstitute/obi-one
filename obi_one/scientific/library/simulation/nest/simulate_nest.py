@@ -527,8 +527,8 @@ class NestSonataNetwork:
                 plan.append((edge_name, edges, selection, source_ids[indices]))
         if not reaches_node_set:
             msg = (
-                f"Input '{name}': node set '{spec.node_set}' contains no target of the edges "
-                f"that leave '{population}', so the input delivers nothing."
+                f"Input '{name}': node set '{spec.node_set}' contains no node of the populations "
+                f"that the edges leaving '{population}' reach, so the input delivers nothing."
             )
             raise ValueError(msg)
         if not plan:
@@ -765,6 +765,9 @@ class NestSonataNetwork:
             msg = "The network must be built before simulating; call BuildNetwork() first."
             raise RuntimeError(msg)
         last = round(self.tstop / self.dt)
+        if not math.isclose(last * self.dt, self.tstop, rel_tol=1e-9, abs_tol=1e-9):
+            msg = f"run.tstop ({self.tstop} ms) must be a multiple of run.dt ({self.dt} ms)."
+            raise ValueError(msg)
         self._prepare_overrides()
         chunk = self._chunk_steps(last)
         progress = SimulationProgress(last * self.dt, period=PROGRESS_REPORT_PERIOD_SECONDS)
@@ -888,7 +891,8 @@ class NestSonataNetwork:
         """Write the soma reports; return their paths. Call after :meth:`Simulate`."""
         if any(m is not None for rec in self._report_recorders.values() for m, *_ in rec.values()):
             # a multimeter delivers its samples one minimum delay late; this reaches the last one
-            nest.Simulate(nest.min_delay)
+            with nest_warnings_only():
+                nest.Simulate(nest.min_delay)
         paths = []
         for name, recorded in self._report_recorders.items():
             frames = self._reports[name]
