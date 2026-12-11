@@ -148,6 +148,13 @@ class TestReadAmplitudesFromNwb:
         out = read_amplitudes_from_nwb(path, ["Step"])
         assert out["Step"] == []
 
+    def test_bbp_layout_nan_sweep_skipped(self, tmp_path):
+        """A sweep stored as NaN gives no amplitude instead of a NaN."""
+        path = tmp_path / "cell.nwb"
+        _write_bbp_nwb(path, [-400.0, np.nan, 400.0])
+        out = read_amplitudes_from_nwb(path, ["Step"])
+        assert out["Step"] == [-0.4, 0.4]
+
     def test_scala_layout_falls_back_to_bluepyefe(self, tmp_path):
         """Non-BBP files are inspected with bluepyefe's own readers."""
         path = tmp_path / "cell.nwb"
@@ -208,6 +215,15 @@ class TestReadAmplitudesViaInspectionUnits:
 
     def test_unknown_unit_trace_is_skipped(self, tmp_path, monkeypatch):
         traces = [_trace(0.25, "mV"), _trace(0.25, "nA")]
+        monkeypatch.setattr(bluepyefe.reader, "inspect_nwb", _fake_inspect_nwb(traces))
+        path = _minimal_non_bbp_nwb(tmp_path / "cell.nwb")
+        out = read_amplitudes_from_nwb(path, ["GenericStep"])
+        assert out["GenericStep"] == pytest.approx([0.25])
+
+    def test_all_nan_trace_is_skipped(self, tmp_path, monkeypatch):
+        """A sweep stored as all NaN (e.g. an aborted VU sweep) gives no amplitude."""
+        nan_trace = {"id": "t1", "current": np.full(_N_SAMPLES, np.nan), "i_unit": "nA"}
+        traces = [_trace(0.25, "nA"), nan_trace]
         monkeypatch.setattr(bluepyefe.reader, "inspect_nwb", _fake_inspect_nwb(traces))
         path = _minimal_non_bbp_nwb(tmp_path / "cell.nwb")
         out = read_amplitudes_from_nwb(path, ["GenericStep"])
