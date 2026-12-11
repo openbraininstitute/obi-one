@@ -51,23 +51,16 @@ def stage_ion_channel_models_as_circuit(
     for key, ic_data in ion_channel_models.items():
         # ic_data: IonChannelModel Block
         # ic_data.ion_channel_model: IonChannelModelFromID  # ruff: ignore[commented-out-code]
+        # entitysdk only reads the "conductance" key, also for a max permeability
         conductance = {}
         if hasattr(ic_data, "conductance") and ic_data.ion_channel_model.has_conductance(
             db_client=client
         ):
-            conductance = {
-                ic_data.ion_channel_model.get_conductance_name(
-                    db_client=client
-                ): ic_data.conductance
-            }
+            conductance = {"conductance": ic_data.conductance}
         elif hasattr(
             ic_data, "max_permeability"
         ) and ic_data.ion_channel_model.has_max_permeability(db_client=client):
-            conductance = {
-                ic_data.ion_channel_model.get_max_permeability_name(
-                    db_client=client
-                ): ic_data.max_permeability
-            }
+            conductance = {"conductance": ic_data.max_permeability}
         ion_channel_model_data_dict[key] = {
             "id": ic_data.ion_channel_model.id_str,
         }
