@@ -67,6 +67,8 @@ The source can be a virtual neuron set, which is how a simplified circuit's proj
 
 Spike times in the file are absolute, as the Brian2 page specifies: the runner replays the spikes between the input's `delay` and `delay + duration` and drops the others, rather than shifting them by `delay`. The spike stimuli write their spikes at the times they are due, with a `delay` of 0, so they are unaffected.
 
+A `SpikeGeneratorGroup` fires a node at most once per time step, so the runner keeps only a node's first spike in each step, binning the times as Brian2 does: a faster train is thinned to one spike per `run.dt`, and spikes `run.dt` apart are all replayed, also when they are stored as float32.
+
 Stimuli that scale with a cell's threshold current (the relative variants), noise, Ornstein-
 Uhlenbeck, electric field and voltage clamp modules have no Brian2 counterpart and are not
 offered.

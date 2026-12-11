@@ -2,7 +2,7 @@
 # To update, run: make compile-launch-deps or make upgrade-launch-deps
 # The obi-one pin is updated for each release by .github/workflows/release-pin.yml
 # and kept by compiling.
-obi-one[connectivity]==2026.12.10
+obi-one[connectivity]==2026.12.11
 annotated-types==0.8.0
 anyio==4.15.1
 asttokens==3.0.2
@@ -134,7 +134,7 @@ scipy==1.18.1
 seaborn==0.13.2
 setuptools==84.2.1
 six==1.17.0
-sonata-simplify==0.4.1
+sonata-simplify==0.4.2
 sortedcontainers==2.4.0
 stack-data==0.6.3
 sympy==1.14.0

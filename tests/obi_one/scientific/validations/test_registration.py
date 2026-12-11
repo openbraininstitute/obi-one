@@ -2,10 +2,13 @@
 
 from unittest.mock import MagicMock
 
-import httpx
+import httpx2
 import pytest
 from bluecellulab.validation.base import TestResult
+from entitysdk.exception import EntitySDKError
+from entitysdk.token_manager import TokenFromValue
 from entitysdk.types import AssetLabel, ContentType
+from entitysdk.utils.http import HTTPClient, make_db_api_request
 
 from obi_one.scientific.validations.registration import (
     ValidationResultAlreadyExistsError,
@@ -15,10 +18,20 @@ from obi_one.scientific.validations.registration import (
 )
 
 
-def _forbidden_error():
-    request = httpx.Request("PATCH", "https://example.test/validation-result")
-    response = httpx.Response(status_code=403, request=request)
-    return httpx.HTTPStatusError("forbidden", request=request, response=response)
+def _entitysdk_error(status_code):
+    """Return the error entitysdk raises when the server answers with ``status_code``."""
+    transport = httpx2.MockTransport(lambda _: httpx2.Response(status_code))
+    with (
+        HTTPClient(transport=transport) as http_client,
+        pytest.raises(EntitySDKError) as exc_info,
+    ):
+        make_db_api_request(
+            "https://example.test/validation-result",
+            method="PATCH",
+            token_manager=TokenFromValue("token"),
+            http_client=http_client,
+        )
+    return exc_info.value
 
 
 @pytest.fixture
@@ -231,13 +244,19 @@ class TestOverwriteExisting:
         # New figure + details are re-uploaded.
         assert mock_client.upload_file.call_count >= 1
 
-    def test_permission_error_on_forbidden_update(self, mock_client, sample_test_result, tmp_path):
+    @pytest.mark.parametrize("status_code", [403, 404])
+    def test_permission_error_on_forbidden_update(
+        self, mock_client, sample_test_result, tmp_path, status_code
+    ):
         search_iter = MagicMock()
         search_iter.all.return_value = [self._existing()]
         mock_client.search_entity.return_value = search_iter
-        mock_client.update_entity.side_effect = _forbidden_error()
+        mock_client.update_entity.side_effect = _entitysdk_error(status_code)
 
-        with pytest.raises(ValidationResultPermissionError, match="Not authorized"):
+        with pytest.raises(
+            ValidationResultPermissionError,
+            match=rf"Not authorized .* not found \(HTTP {status_code}\)",
+        ):
             register_outcome(
                 client=mock_client,
                 test_result=sample_test_result,
@@ -250,13 +269,9 @@ class TestOverwriteExisting:
         search_iter = MagicMock()
         search_iter.all.return_value = [self._existing()]
         mock_client.search_entity.return_value = search_iter
-        request = httpx.Request("PATCH", "https://example.test/x")
-        server_error = httpx.HTTPStatusError(
-            "boom", request=request, response=httpx.Response(500, request=request)
-        )
-        mock_client.update_entity.side_effect = server_error
+        mock_client.update_entity.side_effect = _entitysdk_error(500)
 
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(EntitySDKError, match="500"):
             register_outcome(
                 client=mock_client,
                 test_result=sample_test_result,
