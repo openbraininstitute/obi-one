@@ -15,11 +15,12 @@ from http import HTTPStatus
 from pathlib import Path
 from uuid import UUID
 
-import httpx
 from bluecellulab.validation.base import TestResult
 from entitysdk import Client
+from entitysdk.exception import EntitySDKError
 from entitysdk.models import ValidationResult
 from entitysdk.types import AssetLabel, ContentType
+from entitysdk.utils.http import HTTPStatusError
 
 logger = logging.getLogger(__name__)
 
@@ -37,9 +38,10 @@ class ValidationResultPermissionError(PermissionError):
     """
 
 
-def _is_forbidden(exc: httpx.HTTPStatusError) -> bool:
-    """Return True if the HTTP error is a 403 Forbidden."""
-    return exc.response.status_code == HTTPStatus.FORBIDDEN
+def _is_forbidden(exc: EntitySDKError) -> bool:
+    """Return True if the error was caused by a 403 Forbidden response."""
+    cause = exc.__cause__
+    return isinstance(cause, HTTPStatusError) and cause.response.status_code == HTTPStatus.FORBIDDEN
 
 
 @dataclass
@@ -212,7 +214,7 @@ def _update_existing(
         _upload_figures(client, entity_id, test_result.figures)
         if out_dir:
             _upload_details(client, entity_id, test_result.name, test_result.details, out_dir)
-    except httpx.HTTPStatusError as exc:
+    except EntitySDKError as exc:
         if _is_forbidden(exc):
             msg = (
                 f"Not authorized to overwrite ValidationResult '{test_result.name}' "

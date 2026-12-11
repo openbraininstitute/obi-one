@@ -1,11 +1,14 @@
 """Launch-system job submission for circuit validation and asset generation."""
 
 import logging
+from typing import TYPE_CHECKING
 from uuid import UUID
 
-import httpx
-
 from obi_one.utils.versions import release_tag_ref
+
+if TYPE_CHECKING:
+    # Launch jobs import this module through the package, and httpx is not in their dependencies.
+    import httpx
 
 L = logging.getLogger(__name__)
 
@@ -17,7 +20,7 @@ VALIDATION_IMAGE_TYPE = "python_3_12_openmpi5_neuron9_neurodamus"
 
 def submit_circuit_validation_job(
     *,
-    ls_client: httpx.Client,
+    ls_client: "httpx.Client",
     circuit_id: UUID,
     project_id: UUID,
     virtual_lab_id: UUID,
@@ -109,7 +112,7 @@ def submit_circuit_validation_job(
 
 def submit_circuit_asset_generation_job(
     *,
-    ls_client: httpx.Client,
+    ls_client: "httpx.Client",
     circuit_id: UUID,
     project_id: UUID,
     virtual_lab_id: UUID,
