@@ -174,9 +174,9 @@ def test_the_failed_job_gets_the_two_nodes_it_ran_on():
 
     assert _estimate(simulation).instances == 2
     # It does not fit one node: what the model gives it is more than the usable memory.
-    one_node = test_module.MEMORY_MODEL.gb_on_every_node(
+    one_node = test_module.MEMORY_MODEL.gb_per_node(
         LARGE.ranks_per_instance, 0, lfp=False
-    ) + test_module.MEMORY_MODEL.gb_split_across_nodes(9_587, 219_103_973, 0, 0.0)
+    ) + test_module.MEMORY_MODEL.gb_shared_by_nodes(9_587, 219_103_973, 0, 0.0)
     assert (
         one_node
         > (1 - test_module.MEMORY_MODEL.reserved_node_memory_fraction)
@@ -189,9 +189,9 @@ def test_replaying_every_source_costs_more_than_replaying_a_few():
     cells, synapses = FAILED_JOB["number_neurons"], FAILED_JOB["number_synapses"]
     every_source = FAILED_JOB | {"number_synapses_in_replay": 200_306_893}
 
-    assert model.gb_split_across_nodes(
-        cells, synapses, 200_306_893, 0.0
-    ) > model.gb_split_across_nodes(cells, synapses, FAILED_JOB["number_synapses_in_replay"], 0.0)
+    assert model.gb_shared_by_nodes(cells, synapses, 200_306_893, 0.0) > model.gb_shared_by_nodes(
+        cells, synapses, FAILED_JOB["number_synapses_in_replay"], 0.0
+    )
     assert test_module.simulation_nodes(_simulation(**every_source), LARGE, Mock()) == 2
 
 
@@ -324,9 +324,9 @@ def test_the_memory_model_splits_what_every_node_holds_from_what_nodes_share():
         peak_memory_safety_factor=2.0,
     )
 
-    assert model.gb_on_every_node(4, 2, lfp=False) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2))
-    assert model.gb_on_every_node(4, 2, lfp=True) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2 + 0.25))
-    assert model.gb_split_across_nodes(10, 100, 50, 7.0) == pytest.approx(
+    assert model.gb_per_node(4, 2, lfp=False) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2))
+    assert model.gb_per_node(4, 2, lfp=True) == pytest.approx(2.0 * 4 * (1.0 + 0.5 * 2 + 0.25))
+    assert model.gb_shared_by_nodes(10, 100, 50, 7.0) == pytest.approx(
         2.0 * (2.0 * 10 + 0.1 * 100 + 0.01 * 50 + 3.0 * 7.0)
     )
 
