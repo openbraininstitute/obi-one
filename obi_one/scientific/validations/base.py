@@ -19,6 +19,17 @@ class InvalidValidationContextError(ValueError):
     """Raised when a workflow context lacks required test inputs."""
 
 
+class MEModelLoadError(InvalidValidationContextError):
+    """Raised when the downloaded MEModel artifact itself cannot be loaded.
+
+    Only artifact faults use this error (invalid ``celsius``/``v_init`` declarations in the
+    HOC, nrnivmodl rejects the model's mechanisms, no usable morphology, NEURON/HOC fails
+    building the Cell, ``check_simulator()`` rejects the configuration). Environment problems
+    and bugs in our own code must not use it, because it is what causes the MEModel to be
+    disqualified.
+    """
+
+
 class ValidationRegistrationError(RuntimeError):
     """Raised when one or more ValidationResults fail to register.
 
