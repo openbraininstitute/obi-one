@@ -19,6 +19,7 @@ class PathwayConnectionProbability(Block):
     """
 
     source: PointNeuronPopulationReference = Field(
+        title="Source population",
         description="Reference to the presynaptic (source) point-neuron population.",
         json_schema_extra={
             SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
@@ -26,6 +27,7 @@ class PathwayConnectionProbability(Block):
         },
     )
     target: PointNeuronPopulationReference = Field(
+        title="Target population",
         description="Reference to the postsynaptic (target) point-neuron population.",
         json_schema_extra={
             SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
@@ -33,6 +35,7 @@ class PathwayConnectionProbability(Block):
         },
     )
     connection_probability: float | list[float] = Field(
+        title="Connection probability",
         description="Probability that a source neuron connects to a target neuron, in [0, 1).",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.FLOAT_PARAMETER_SWEEP},
     )

@@ -34,35 +34,41 @@ class PointNeuronPopulation(Block):
     """
 
     population_name: str | list[str] = Field(
+        title="Population name",
         description="Name of the population, used as the 'mtype' of its neurons in the SONATA"
         " output (e.g. 'L23E'). Must be unique across populations.",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.STRING_INPUT},
     )
     num_neurons: int | list[int] = Field(
+        title="Number of neurons",
         description="Number of neurons in the population (before applying the neuron number"
         " scaling factor).",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.INT_PARAMETER_SWEEP},
     )
     synapse_class: SynapseClassLiteral = Field(
         default="EXC",
+        title="Synapse class",
         description="Whether the population is excitatory ('EXC') or inhibitory ('INH'). This"
         " determines the sign of the postsynaptic currents of its outgoing connections.",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.STRING_SELECTION},
     )
     k_ext: int | list[int] = Field(
         default=0,
+        title="External indegree",
         description="Indegree of external (background) connections onto each neuron of the"
         " population.",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.INT_PARAMETER_SWEEP},
     )
     mean_rate: float | list[float] = Field(
         default=0.0,
+        title="Mean firing rate",
         description="Mean firing rate of the population (in spikes/s) in the non-scaled network."
         " Used to adjust weights and DC input when the indegree is scaled.",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.FLOAT_PARAMETER_SWEEP},
     )
     thalamic_connection_probability: float | list[float] = Field(
         default=0.0,
+        title="Thalamic connection probability",
         description="Probability that a thalamic neuron connects to a neuron of this population."
         " Entry of the thalamo-cortical connection-probability vector for this population. Only"
         " used when the thalamic input is enabled (see the task's 'num_th_neurons').",
@@ -70,47 +76,55 @@ class PointNeuronPopulation(Block):
     )
     x_min: float | list[float] = Field(
         default=0.0,
+        title="Minimum x",
         description="Lower bound (in um) of the interval the x-coordinate of neuron positions is"
         " drawn from uniformly.",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.FLOAT_PARAMETER_SWEEP},
     )
     x_max: float | list[float] = Field(
         default=1000.0,
+        title="Maximum x",
         description="Upper bound (in um) of the interval the x-coordinate of neuron positions is"
         " drawn from uniformly.",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.FLOAT_PARAMETER_SWEEP},
     )
     y_min: float | list[float] = Field(
         default=0.0,
+        title="Minimum y",
         description="Lower bound (in um) of the interval the y-coordinate (cortical depth) of"
         " neuron positions is drawn from uniformly.",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.FLOAT_PARAMETER_SWEEP},
     )
     y_max: float | list[float] = Field(
         default=100.0,
+        title="Maximum y",
         description="Upper bound (in um) of the interval the y-coordinate (cortical depth) of"
         " neuron positions is drawn from uniformly.",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.FLOAT_PARAMETER_SWEEP},
     )
     z_min: float | list[float] = Field(
         default=0.0,
+        title="Minimum z",
         description="Lower bound (in um) of the interval the z-coordinate of neuron positions is"
         " drawn from uniformly.",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.FLOAT_PARAMETER_SWEEP},
     )
     z_max: float | list[float] = Field(
         default=1000.0,
+        title="Maximum z",
         description="Upper bound (in um) of the interval the z-coordinate of neuron positions is"
         " drawn from uniformly.",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.FLOAT_PARAMETER_SWEEP},
     )
     v0_mean: float | list[float] = Field(
         default=-58.0,
+        title="Initial membrane potential mean",
         description="Mean of the normal distribution of the initial membrane potential (in mV).",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.FLOAT_PARAMETER_SWEEP},
     )
     v0_std: float | list[float] = Field(
         default=10.0,
+        title="Initial membrane potential standard deviation",
         description="Standard deviation of the normal distribution of the initial membrane"
         " potential (in mV).",
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.FLOAT_PARAMETER_SWEEP},

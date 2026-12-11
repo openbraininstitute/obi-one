@@ -98,7 +98,7 @@ class PD14NetworkWriteScanConfig(ScanConfig):
         title="Info",
         description="Name and description of the PD14 network write campaign.",
         json_schema_extra={
-            SchemaKey.UI_ELEMENT: UIElement.BLOCK_SINGLE,
+            SchemaKey.UI_ELEMENT: UIElement.BLOCK_INFO,
             SchemaKey.GROUP: BlockGroup.SETUP,
             SchemaKey.GROUP_ORDER: 0,
         },
@@ -235,7 +235,7 @@ class PD14NetworkWriteScanConfig(ScanConfig):
             " (no thalamus written) when 'num_th_neurons' is 0.",
             json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.STRING_INPUT},
         )
-        write_indices: bool | list[bool] = Field(
+        write_indices: bool = Field(
             default=True,
             title="Write edge indices",
             description="Whether to write the SONATA source-to-target and target-to-source edge"
