@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from obi_one.scientific.library.electrical_cell_recording_properties import (
+    ends_during_step,
     estimate_step_amplitude,
     read_amplitudes_from_nwb,
     read_protocols_from_nwb,
@@ -115,7 +116,40 @@ class TestEstimateStepAmplitude:
         assert estimate_step_amplitude(np.asarray([])) == pytest.approx(0.0)
 
 
+class TestEndsDuringStep:
+    def test_complete_step(self):
+        assert not ends_during_step(_step_trace(-30.0))
+
+    def test_aborted_step(self):
+        """A sweep cut during its step, on top of a holding current."""
+        assert ends_during_step(_step_trace(-30.0)[: _STEP_ONSET + 200] - 50.0)
+
+    @pytest.mark.parametrize("n_samples", [0, 100])
+    def test_no_step(self, n_samples):
+        assert not ends_during_step(np.zeros(n_samples))
+
+
 class TestReadAmplitudesFromNwb:
+    def test_aborted_sweeps_are_not_offered(self, tmp_path, monkeypatch):
+        """Only amplitudes of sweeps that bluepyefe can extract are returned."""
+        traces = [
+            {"id": "complete", "current": _step_trace(-60.0) * 1e-12, "i_unit": "amperes"},
+            {
+                "id": "aborted",
+                "current": _step_trace(-30.0)[: _STEP_ONSET + 200] * 1e-12,
+                "i_unit": "amperes",
+            },
+        ]
+        monkeypatch.setattr(
+            bluepyefe.reader,
+            "inspect_nwb",
+            lambda *_, **__: {"protocols": ["IV"], "traces": traces},
+        )
+        path = tmp_path / "cell.nwb"
+        _write_scala_nwb(path, {"sweep_0": -60.0}, description="IV")
+
+        assert read_amplitudes_from_nwb(path, ["IV"]) == {"IV": [-0.06]}
+
     def test_bbp_layout(self, tmp_path):
         path = tmp_path / "cell.nwb"
         _write_bbp_nwb(path, [-400.0, 400.0])

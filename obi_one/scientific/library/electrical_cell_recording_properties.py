@@ -135,6 +135,20 @@ def estimate_step_amplitude(current: np.ndarray) -> float:
     return step - baseline
 
 
+def ends_during_step(current: np.ndarray) -> bool:
+    """Return whether a current trace stops before its step ends, e.g. in an aborted sweep.
+
+    bluepyefe can't detect the step in such a trace, so nothing can be extracted from it.
+    """
+    current = np.asarray(current, dtype=float)
+    n = len(current)
+    if n == 0:
+        return False
+    deviation = np.abs(current - np.median(current[: max(1, n // 20)]))
+    peak = float(deviation.max())
+    return peak > 0 and float(np.median(deviation[-_ONSET_NOISE_SAMPLES:])) > 0.5 * peak
+
+
 def read_amplitudes_via_inspection(
     nwb_path: Path,
     protocol_names: list[str] | None = None,
@@ -149,8 +163,8 @@ def read_amplitudes_via_inspection(
     extraction time. Current traces are converted with
     :func:`bluepyefe.tools.to_nA` using each trace's ``i_unit``, and amplitudes
     are estimated with :func:`estimate_step_amplitude`. Traces whose unit
-    ``to_nA`` does not recognise are skipped. Empty dict on unreadable files or
-    when bluepyefe is not installed.
+    ``to_nA`` does not recognise, or which end during the step, are skipped. Empty
+    dict on unreadable files or when bluepyefe is not installed.
 
     When ``protocol_names`` is given, only file protocols belonging to a
     requested ``Protocol`` class (via ``protocol_class_name_for``) are
@@ -195,6 +209,9 @@ def read_amplitudes_via_inspection(
                     nwb_path,
                     t.get("i_unit"),
                 )
+                continue
+            if ends_during_step(current_na):
+                L.info("Skipping trace %s of %s: it ends during the step", t.get("id"), nwb_path)
                 continue
             values.add(round(estimate_step_amplitude(current_na), round_decimals))
         amps[protocol_name] = sorted(v for v in values if math.isfinite(v))
