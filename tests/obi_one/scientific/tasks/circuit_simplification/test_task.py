@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
-from entitysdk.types import DerivationType
+from entitysdk.types import DerivationType, TargetSimulator
 
 from obi_one.core.info import Info
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
@@ -840,13 +840,26 @@ class TestTaskInternals:
         assert kwargs["derivation_type"] == DerivationType.circuit_simplification
 
     @pytest.mark.parametrize(
-        ("target_simulator", "skip_validation"),
-        [("NEST", True), ("Brian2", True), ("NEURON", False)],
+        ("target_simulator", "skipped", "skip_validation"),
+        [
+            ("NEST", None, False),
+            ("Brian2", None, False),
+            ("NEURON", None, False),
+            ("NEST", frozenset({TargetSimulator.NEST}), True),
+        ],
     )
-    def test_register_output_skips_validation_for_point_neuron_simulators(
-        self, tmp_path: Path, target_simulator, skip_validation
+    def test_register_output_validates_unless_the_simulator_is_skipped(
+        self, tmp_path: Path, target_simulator, skipped, skip_validation, monkeypatch
     ):
-        """NEST and Brian2 outputs skip bluepysnap validation; NEURON outputs keep it."""
+        """Outputs are validated unless SIMULATORS_WITHOUT_SONATA_VALIDATION has their simulator.
+
+        ``skipped=None`` keeps the shipped set: NEST, Brian2 and NEURON outputs must be validated.
+        """
+        if skipped is not None:
+            monkeypatch.setattr(
+                "obi_one.scientific.tasks.circuit_simplification.task.SIMULATORS_WITHOUT_SONATA_VALIDATION",
+                skipped,
+            )
         task = self._make_task(tmp_path)
         task.config.info = Info(campaign_name="test", campaign_description="test description")
         task._circuit_entity = MagicMock()

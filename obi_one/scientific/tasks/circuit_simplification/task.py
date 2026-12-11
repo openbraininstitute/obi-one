@@ -46,11 +46,9 @@ NEST_EXPORTER_PREFIX = "nest:"
 # Output format of the "nest:<model>" exporters; the sonata-simplify default is stock NEST SONATA.
 NEST_EXTENSION_FORMAT = "sonata-extension"
 
-# Exports registered without bluepysnap SONATA validation. bluepysnap has no schema for the
-# SONATA-extension NEST population types; Brian2 exports are exempted for now as well.
-SIMULATORS_WITHOUT_SONATA_VALIDATION = frozenset(
-    {types.TargetSimulator.NEST, types.TargetSimulator.Brian2}
-)
+# Simulators whose exports are registered without bluepysnap SONATA validation, for when
+# bluepysnap has no schema for their population types. NEST and Brian2 exports are validated.
+SIMULATORS_WITHOUT_SONATA_VALIDATION: frozenset[types.TargetSimulator] = frozenset()
 
 
 def exporter_kwargs(exporter_name: str | None) -> dict[str, str]:

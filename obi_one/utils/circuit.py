@@ -31,6 +31,7 @@ from obi_one.scientific.library.circuit_constants import (
 )
 from obi_one.scientific.library.constants import MAX_SMALL_MICROCIRCUIT_SIZE, NEURON_PAIR_SIZE
 from obi_one.utils.filesystem import filter_extension
+from obi_one.utils.lazy_import import import_optional
 
 L = logging.getLogger(__name__)
 
@@ -668,6 +669,11 @@ def run_connectivity_matrix_extraction(
         for prop in ("synapse_class", "layer", "mtype", "etype", "x", "y", "z")
         if prop in available_node_properties
     )
+    # A matrix without node attributes has no table of its neurons, which readers require.
+    # Point populations may have none of the above (e.g. NEST exports), but every non-virtual
+    # population has a model_template.
+    if not node_attributes:
+        node_attributes = ("model_template",)
 
     matrix_init = ConnectivityMatrixExtractionScanConfig.Initialize(
         circuit=circuit,
@@ -707,13 +713,17 @@ def run_basic_connectivity_plots(
     Returns:
         Tuple of (output_dir, list of plot filenames).
     """
-    from conntility import ConnectivityMatrix  # ruff: ignore[import-outside-top-level]
+    conntility = import_optional("conntility", extra="connectivity")
 
     from obi_one.core.run_tasks import (  # ruff: ignore[import-outside-top-level]
         run_tasks_for_generated_scan,
     )
     from obi_one.core.scan_generation import (  # ruff: ignore[import-outside-top-level]
         GridScanGenerationTask,
+    )
+    from obi_one.scientific.library.basic_connectivity_plots_helpers import (  # ruff: ignore[import-outside-top-level]
+        POSITIONS_2D,
+        has_columns,
     )
     from obi_one.scientific.library.constants import (  # ruff: ignore[import-outside-top-level]
         MAX_SMALL_MICROCIRCUIT_SIZE,
@@ -737,7 +747,7 @@ def run_basic_connectivity_plots(
         name="connectivity_matrix",
         path=str(matrix_file),
     )
-    cmat = ConnectivityMatrix.from_h5(matrix_path.path)
+    cmat = conntility.ConnectivityMatrix.from_h5(matrix_path.path)
     if cmat.vertices.shape[0] <= MAX_SMALL_MICROCIRCUIT_SIZE:
         plot_types = (
             "nodes",
@@ -748,6 +758,9 @@ def run_basic_connectivity_plots(
         )
     else:
         plot_types = ("nodes", "connectivity_global", "connectivity_pathway")
+    if not has_columns(cmat, POSITIONS_2D):
+        # Nodes without positions (e.g. some point-neuron circuits) have no x-y network plot.
+        plot_types = tuple(pt for pt in plot_types if pt != "network_in_2D")
     plots_init = BasicConnectivityPlotsScanConfig.Initialize(
         matrix_path=matrix_path,
         plot_formats=("png",),
