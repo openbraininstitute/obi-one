@@ -11,7 +11,7 @@ tags:
 
 The request is `multipart/form-data` with two fields:
 
-- `file`: the neuron file. The extension is case-insensitive and the size limit is 128 MB. Only the base name of the file is kept, so a client that sends a path (`dir/cell.swc`, `C:\dir\cell.swc`) gets `cell.swc`; it names the original asset and, without its extension, the converted ones.
+- `file`: the neuron file. The extension is case-insensitive and the size limit is 128 MB. Only the base name of the file is kept, so a client that sends a path (`dir/cell.swc`, `C:\dir\cell.swc`) gets `cell.swc`; it names the original asset and, without its extension, the converted ones. A base name without a usable stem (`..swc`, `dir\.swc`, ` .swc`) is rejected with a 400.
 - `metadata`: optional JSON object, `{}` by default. Unknown fields are rejected with a 422, so that a misspelled field is not silently ignored.
 
 | `metadata` field | Notes |
@@ -19,8 +19,8 @@ The request is `multipart/form-data` with two fields:
 | `cell_morphology_protocol_id` | Required. A missing, malformed or unknown protocol is rejected with a 422 before the file is processed |
 | `name` | Defaults to `Morphology: <file name without extension>` |
 | `description`, `authorized_public`, `published_in`, `repair_pipeline_state` | Copied to the entity |
-| `subject_id`, `brain_region_id`, `license_id` | Optional. Resolved to entities before the file is processed; a malformed or unknown id is rejected with a 422 |
-| `brain_location` | `[x, y, z]`. Any other length is rejected with a 422 |
+| `subject_id`, `brain_region_id`, `license_id` | Optional. Resolved to entities before the file is processed; a malformed or unknown id is rejected with a 422, and a lookup that fails (e.g. a network error) is a 500 `DATABASE_CLIENT_ERROR` |
+| `brain_location` | `[x, y, z]` or `{"x": …, "y": …, "z": …}`. Any other length, or a coordinate that is not a number, is rejected with a 422 |
 | `single_point_soma_by_ext` | Whether to convert the soma to a single point, per target extension (`.swc`, `.h5` or `.asc`), merged over the defaults `{".swc": true, ".h5": false, ".asc": false}`. Any other key is rejected with a 422 |
 | `store_if_invalid` | See below. A request control, not stored on the entity |
 
@@ -61,8 +61,8 @@ Everything else is still an error regardless of the flag:
 
 ## Failures after the entity is registered
 
-If the entity is registered but its assets or morphometrics cannot be stored, the entity is deleted again and the request fails with a 500, so no incomplete morphology is left behind.
-If the entity cannot be deleted either, the 500 response includes its `entity_id` in `details`, so that it can be removed.
+If the entity is registered but its assets or morphometrics cannot be stored, the entity is deleted again and the request fails with the error of the failed step (a 500, or a 507 for a full disk), so no incomplete morphology is left behind.
+If the entity cannot be deleted either, the response is a 500 `DATABASE_CLIENT_ERROR` that includes its `entity_id` in `details`, so that it can be removed.
 
 ## Morphology metrics endpoints
 
@@ -77,5 +77,5 @@ Each one uses the asset with label `morphology` and the content type of the form
 | Failure | Response |
 | --- | --- |
 | No asset in the format | 400 `INVALID_REQUEST` |
-| The asset cannot be loaded or analysed | 422 `INVALID_REQUEST` |
+| The asset cannot be loaded or analysed, including a metric that needs a soma (`circularity`, `length_fraction_above_soma`) for a morphology without one | 422 `INVALID_REQUEST` |
 | An entitysdk call fails | 500 `DATABASE_CLIENT_ERROR` |

@@ -1,8 +1,9 @@
+import re
 import shutil
 import zipfile
 from collections.abc import Iterable
 from http import HTTPStatus
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from fastapi import HTTPException, UploadFile
 
@@ -56,6 +57,25 @@ def _validate_file_size(size: float | None, max_file_size: float) -> None:
                 "detail": f"File size exceeds the maximum size of {max_file_size / (1024**2)} MB",
             },
         )
+
+
+def upload_base_name(filename: str) -> str:
+    """Return the base name of an uploaded file, whether the client sent a POSIX or a Windows path.
+
+    Raises:
+        HTTPException: when the base name has no usable stem (e.g. ``..swc``, ``dir/.swc``).
+    """
+    base_name = re.split(r"[/\\]", filename)[-1]
+    stem = PurePosixPath(base_name).stem
+    if not stem.strip() or stem.startswith("."):
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail={
+                "code": ApiErrorCode.INVALID_REQUEST,
+                "detail": f"Invalid file name: {filename!r}",
+            },
+        )
+    return base_name
 
 
 def save_upload_file(

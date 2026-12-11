@@ -14,6 +14,10 @@ from neurom.exceptions import NeuroMError
 
 from app.schemas.morphology_format import MORPHOLOGY_EXTENSIONS, MorphologyExtension
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
+from obi_one.scientific.library.morphology_metrics import (
+    MORPHOLOGY_METRICS,
+    MorphologyMetricsOutput,
+)
 
 
 class MorphologyFileError(ValueError):
@@ -31,6 +35,8 @@ DEFAULT_SINGLE_POINT_SOMA_BY_EXT: dict[MorphologyExtension, bool] = {
 }
 ALLOWED_EXTENSIONS: set[str] = set(MORPHOLOGY_EXTENSIONS)
 SOMA_RADIUS_THRESHOLD = 100.0
+# Metrics NeuroM cannot compute without a soma; for circularity it fails with an AttributeError.
+SOMA_METRICS: Final[frozenset[str]] = frozenset({"circularity", "length_fraction_above_soma"})
 
 L = logging.getLogger(__name__)
 
@@ -212,6 +218,28 @@ def run_morphology_analysis(morphology_path: Path) -> list[MeasurementKind]:
         msg = f"Morphology analysis failed: {e!s}"
         raise MorphologyFileError(msg) from e
     return [MeasurementKind.model_validate(kind) for kind in measurement_kinds]
+
+
+def compute_morphology_metrics(
+    neurom_morphology: neurom.core.Morphology, metrics: Iterable[str] | None = None
+) -> MorphologyMetricsOutput:
+    """Compute the given metrics of a morphology, or all of them if none are given.
+
+    Raises:
+        MorphologyFileError: when a metric cannot be computed for this morphology, e.g. one that
+            needs a soma for a morphology without one.
+    """
+    metrics = list(metrics or MORPHOLOGY_METRICS)
+    if len(neurom_morphology.soma.points) == 0 and (
+        soma_metrics := sorted(SOMA_METRICS.intersection(metrics))
+    ):
+        msg = f"The morphology has no soma, which {', '.join(soma_metrics)} require."
+        raise MorphologyFileError(msg)
+    try:
+        return MorphologyMetricsOutput.from_morphology(neurom_morphology, metrics)
+    except NeuroMError as e:
+        msg = f"Morphology analysis failed: {e!s}"
+        raise MorphologyFileError(msg) from e
 
 
 def load_neurom_morphology(morphology_path: Path) -> neurom.core.Morphology:

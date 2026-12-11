@@ -1,7 +1,6 @@
 """Register cell morphologies with assets and morphometrics."""
 
 import logging
-import pathlib
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -68,27 +67,6 @@ def upload_morphology_files(
         upload_morphology_file(client, entity_id, file_path, asset_label=asset_label)
         for file_path in file_paths
     ]
-
-
-def upload_morphology_content(
-    client: Client,
-    entity_id: UUID,
-    file_name: str,
-    content: bytes,
-    *,
-    asset_label: AssetLabel = AssetLabel.morphology,
-) -> Asset:
-    """Upload morphology content (bytes) as an asset on the given entity."""
-    file_extension = pathlib.Path(file_name).suffix
-    content_type = _get_content_type(file_extension)
-    return client.upload_content(
-        entity_id=entity_id,
-        entity_type=CellMorphology,
-        file_content=content,
-        file_name=file_name,
-        file_content_type=content_type,
-        asset_label=asset_label,
-    )
 
 
 def register_morphometrics(

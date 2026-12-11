@@ -10,6 +10,7 @@ from app.services.morphology import (
     MorphologyFileError,
     _check_soma_radius,
     _check_warnings,
+    compute_morphology_metrics,
     convert_morphology,
     load_morphio_morphology,
     load_neurom_morphology,
@@ -454,3 +455,25 @@ def test_load_neurom_morphology_library_error_is_a_file_error(tmp_path):
 
     with pytest.raises(MorphologyFileError, match="Morphology could not be loaded"):
         load_neurom_morphology(path)
+
+
+def _two_point_swc(tmp_path: Path) -> Path:
+    path = tmp_path / "cell.swc"
+    path.write_text("1 1 0 0 0 1 -1\n2 3 0 1 0 1 1\n")
+    return path
+
+
+def test_compute_morphology_metrics_library_error_is_a_file_error(monkeypatch, tmp_path):
+    morphology = load_neurom_morphology(_two_point_swc(tmp_path))
+    monkeypatch.setattr("neurom.get", MagicMock(side_effect=NeuroMError("bad")))
+
+    with pytest.raises(MorphologyFileError, match="Morphology analysis failed: bad"):
+        compute_morphology_metrics(morphology, ["total_length"])
+
+
+def test_compute_morphology_metrics_other_errors_propagate(monkeypatch, tmp_path):
+    morphology = load_neurom_morphology(_two_point_swc(tmp_path))
+    monkeypatch.setattr("neurom.get", MagicMock(side_effect=RuntimeError("crash")))
+
+    with pytest.raises(RuntimeError, match="crash"):
+        compute_morphology_metrics(morphology, ["total_length"])

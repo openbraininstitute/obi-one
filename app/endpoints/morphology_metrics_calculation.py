@@ -1,4 +1,3 @@
-from pathlib import PureWindowsPath
 from typing import Annotated, cast
 
 import entitysdk
@@ -39,8 +38,7 @@ def morphology_metrics_calculation(
     return registration_service.register_morphology_file(
         client,
         input_file,
-        # save_upload_file rejects an upload without a file name. Only the base name is kept,
-        # whether the client sent a POSIX or a Windows path.
-        morphology_name=PureWindowsPath(cast("str", file.filename)).name,
+        # save_upload_file rejects an upload without a file name.
+        morphology_name=file_service.upload_base_name(cast("str", file.filename)),
         metadata=metadata,
     )

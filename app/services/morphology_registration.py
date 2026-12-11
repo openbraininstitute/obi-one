@@ -28,11 +28,11 @@ from app.services.morphology import (
     run_morphology_analysis,
 )
 from obi_one.db_sdk.db_sdk import find_identifiable
-from obi_one.db_sdk.registration.morphology import (
+from obi_one.db_sdk.registration.morphology.register import (
     register_morphometrics,
     upload_morphology_file,
+    upload_morphology_files,
 )
-from obi_one.db_sdk.registration.morphology.register import upload_morphology_files
 
 
 def _find_reference[T: Identifiable](
@@ -115,7 +115,7 @@ def _delete_entity_on_error(client: Client, entity_id: UUID) -> Generator[None]:
             L.exception("Could not remove morphology %s after a failed registration", entity_id)
             raise ApiError(
                 message=f"Registration failed and the entity was not removed: {err}",
-                error_code=ApiErrorCode.ENTITYSDK_API_FAILURE,
+                error_code=ApiErrorCode.DATABASE_CLIENT_ERROR,
                 http_status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
                 details={"entity_id": str(entity_id)},
             ) from err

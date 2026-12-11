@@ -320,7 +320,8 @@ def test_inspect_electrophysiologyrecording_sdk_error_propagates(
     getattr(db_client, failing_call).side_effect = EntitySDKError("not found")
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: db_client)
 
-    # The app-level EntitySDKError handler turns this into a structured response.
+    # The endpoint does not catch it. The global handler answers with a 500
+    # DATABASE_CLIENT_ERROR, and the test client re-raises the original exception.
     with pytest.raises(EntitySDKError, match="not found"):
         client.get(f"{INSPECT_ROUTE}/{uuid.uuid4()}")
 
