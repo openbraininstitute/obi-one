@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from app.errors import ApiError, ApiErrorCode
 from app.mappings import TASK_DEFINITIONS
 from app.schemas.cluster import ClusterInstanceInfo
-from app.schemas.task import TaskLaunchSubmit, TaskType
+from app.schemas.task import ClusterResources, TaskLaunchSubmit, TaskType
 from app.services.resource_estimation import circuit_simulation as test_module
 
 
@@ -360,3 +360,24 @@ def test_a_weight_matrix_without_a_size_fails_the_estimate():
 
     with pytest.raises(ApiError, match="has no size"):
         test_module.lfp_weights_gb(simulation, db_client)
+
+
+def test_the_estimate_keeps_the_other_resources_of_the_task_definition():
+    db_client = Mock()
+    db_client.get_entity.return_value = _simulation(**FAILED_JOB)
+    task_definition = TASK_DEFINITIONS[TaskType.circuit_simulation_neurodamus_cluster]
+    task_definition = task_definition.model_copy(
+        update={"resources": task_definition.resources.model_copy(update={"timelimit": "1:00:00"})}
+    )
+
+    with patch.object(test_module, "CLUSTER_INSTANCES_INFO", {"cell_a": [LARGE]}):
+        result = test_module.estimate_task_resources(
+            json_model=TaskLaunchSubmit(task_type=TaskType.circuit_simulation, config_id=uuid4()),
+            db_client=db_client,
+            task_definition=task_definition,
+            compute_cell="cell_a",
+        )
+
+    assert result == ClusterResources(
+        instances=2, instance_type="large", compute_cell="cell_a", timelimit="1:00:00"
+    )

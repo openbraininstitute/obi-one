@@ -1,3 +1,4 @@
+import contextlib
 import math
 
 from entitysdk import Client, models
@@ -178,19 +179,17 @@ def estimate_task_resources(
             error_code=ApiErrorCode.RESOURCE_ESTIMATION_ERROR,
         )
 
-    # The smallest instance type that can run the simulation, e.g. whose nodes hold its spikes
-    refusal = None
-    for instance in instances:
-        try:
+    # The smallest instance type that can run the simulation, e.g. whose nodes hold its spikes;
+    # the refusal of the largest if none can.
+    for instance in instances[:-1]:
+        with contextlib.suppress(ApiError):
             n_nodes = simulation_nodes(config, instance, db_client)
-        except ApiError as e:
-            refusal = e
-            continue
-        return task_definition.resources.model_copy(
-            update={
-                "instances": n_nodes,
-                "instance_type": instance.name,
-                "compute_cell": compute_cell,
-            }
-        )  # ty:ignore[invalid-return-type]
-    raise refusal  # ty:ignore[invalid-raise]
+            break
+    else:
+        instance = instances[-1]
+        n_nodes = simulation_nodes(config, instance, db_client)
+
+    return ClusterResources(
+        **task_definition.resources.model_dump()
+        | {"instances": n_nodes, "instance_type": instance.name, "compute_cell": compute_cell}
+    )
