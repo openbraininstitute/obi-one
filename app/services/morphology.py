@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
@@ -8,26 +8,35 @@ import morph_tool.exceptions
 import morphio
 import neurom
 import neurom.check.morphology_checks as morph_checks
+from entitysdk.models.measurement_annotation import MeasurementKind
 from neurom.check.runner import CheckRunner
 from neurom.exceptions import NeuroMError
-from pydantic import BaseModel
+
+from app.schemas.morphology_format import MORPHOLOGY_EXTENSIONS, MorphologyExtension
+from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
+from obi_one.scientific.library.morphology_metrics import (
+    MORPHOLOGY_METRICS,
+    MorphologyMetricsOutput,
+)
 
 
 class MorphologyFileError(ValueError):
-    """The uploaded file itself is the problem: it cannot be parsed or converted.
+    """The morphology file itself is the problem: it cannot be parsed, converted or analysed.
 
     This is a property of the file, so callers may surface it as a validation error or, with
     the opt-in, keep the morphology as disqualified.
     """
 
 
-DEFAULT_SINGLE_POINT_SOMA_BY_EXT: dict[str, bool] = {
+DEFAULT_SINGLE_POINT_SOMA_BY_EXT: dict[MorphologyExtension, bool] = {
     ".h5": False,
     ".swc": True,
     ".asc": False,
 }
-ALLOWED_EXTENSIONS = set(DEFAULT_SINGLE_POINT_SOMA_BY_EXT)
+ALLOWED_EXTENSIONS: set[str] = set(MORPHOLOGY_EXTENSIONS)
 SOMA_RADIUS_THRESHOLD = 100.0
+# Metrics NeuroM cannot compute without a soma; for circularity it fails with an AttributeError.
+SOMA_METRICS: Final[frozenset[str]] = frozenset({"circularity", "length_fraction_above_soma"})
 
 L = logging.getLogger(__name__)
 
@@ -57,15 +66,6 @@ _QUALITY_CHECK_CONFIG: Final[dict] = {
 }
 
 _quality_check_runner = CheckRunner(_QUALITY_CHECK_CONFIG)
-
-
-class MorphologyFiles(BaseModel):
-    swc: Path | None = None
-    hdf5: Path | None = None
-    asc: Path | None = None  # ADD THIS
-
-    def paths(self) -> list[Path]:
-        return [p for p in (self.swc, self.hdf5, self.asc) if p is not None]  # add self.asc
 
 
 def run_quality_checks(file_path: Path) -> dict[str, Any]:
@@ -160,11 +160,14 @@ def convert_morphology(
     input_file: Path,
     *,
     output_dir: Path,
-    single_point_soma_by_ext: dict[str, bool],
-    target_exts: Iterable[str] | None = None,
+    single_point_soma_by_ext: Mapping[MorphologyExtension, bool],
+    target_exts: Iterable[MorphologyExtension] | None = None,
     output_stem: str | None = None,
-) -> MorphologyFiles:
-    """Convert a morphology to every target extension.
+) -> dict[MorphologyExtension, Path]:
+    """Convert a morphology to every target extension, by default every other supported one.
+
+    Returns:
+        The converted files, by extension.
 
     Raises:
         MorphologyFileError: when the file loads but cannot be converted (bad structure).
@@ -173,9 +176,9 @@ def convert_morphology(
     """
     file_extension = input_file.suffix
     output_stem = output_stem or input_file.stem
-    target_exts = target_exts or ALLOWED_EXTENSIONS - {file_extension}
+    target_exts = target_exts or sorted(MORPHOLOGY_EXTENSIONS - {file_extension})
 
-    output_paths = {}
+    output_paths: dict[MorphologyExtension, Path] = {}
     for ext in target_exts:
         output_file = output_dir / f"{output_stem}{ext}"
         single_point_soma = single_point_soma_by_ext.get(ext, False)
@@ -197,11 +200,56 @@ def convert_morphology(
             # server. Any other exception is unexpected and propagates unchanged.
             msg = f"Failed to convert the file: {e!s}"
             raise MorphologyFileError(msg) from e
-        if ext == ".swc":
-            output_paths["swc"] = output_file
-        elif ext == ".h5":
-            output_paths["hdf5"] = output_file
-        elif ext == ".asc":
-            output_paths["asc"] = output_file
+        output_paths[ext] = output_file
 
-    return MorphologyFiles(**output_paths)
+    return output_paths
+
+
+def run_morphology_analysis(morphology_path: Path) -> list[MeasurementKind]:
+    """Compute the morphometrics of a morphology file.
+
+    Raises:
+        MorphologyFileError: when NeuroM or morphio cannot analyse the file. Any other error is a
+            server-side failure and propagates unchanged.
+    """
+    try:
+        measurement_kinds = compute_morphometrics(morphology_path)
+    except (NeuroMError, morphio.MorphioError) as e:
+        msg = f"Morphology analysis failed: {e!s}"
+        raise MorphologyFileError(msg) from e
+    return [MeasurementKind.model_validate(kind) for kind in measurement_kinds]
+
+
+def compute_morphology_metrics(
+    neurom_morphology: neurom.core.Morphology, metrics: Iterable[str] | None = None
+) -> MorphologyMetricsOutput:
+    """Compute the given metrics of a morphology, or all of them if none are given.
+
+    Raises:
+        MorphologyFileError: when a metric cannot be computed for this morphology, e.g. one that
+            needs a soma for a morphology without one.
+    """
+    metrics = list(metrics or MORPHOLOGY_METRICS)
+    if len(neurom_morphology.soma.points) == 0 and (
+        soma_metrics := sorted(SOMA_METRICS.intersection(metrics))
+    ):
+        msg = f"The morphology has no soma, which {', '.join(soma_metrics)} require."
+        raise MorphologyFileError(msg)
+    try:
+        return MorphologyMetricsOutput.from_morphology(neurom_morphology, metrics)
+    except NeuroMError as e:
+        msg = f"Morphology analysis failed: {e!s}"
+        raise MorphologyFileError(msg) from e
+
+
+def load_neurom_morphology(morphology_path: Path) -> neurom.core.Morphology:
+    """Load a morphology with NeuroM.
+
+    Raises:
+        MorphologyFileError: when NeuroM or morphio cannot load the file.
+    """
+    try:
+        return neurom.load_morphology(morphology_path)
+    except (NeuroMError, morphio.MorphioError) as e:
+        msg = f"Morphology could not be loaded: {e!s}"
+        raise MorphologyFileError(msg) from e

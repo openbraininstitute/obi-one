@@ -1,0 +1,609 @@
+"""Behavior tests for /declared/register-morphology-with-calculated-metrics.
+
+Only the entitysdk calls are replaced. Upload handling, temp files, conversion and the morphometrics
+run on the real minimal morphologies, so the tests do not depend on how the endpoint is implemented.
+"""
+
+import json
+import tempfile
+import uuid
+from http import HTTPStatus
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import entitysdk.client
+import pytest
+from entitysdk.exception import EntitySDKError
+from entitysdk.models import (
+    BrainLocation,
+    BrainRegion,
+    CellMorphology,
+    CellMorphologyProtocol,
+    License,
+    Subject,
+)
+from entitysdk.models.cell_morphology_protocol import PlaceholderCellMorphologyProtocol
+from entitysdk.types import EntityLifecycleStatus
+
+from app.dependencies.entitysdk import get_client
+from app.errors import ApiErrorCode
+from app.services import morphology as morphology_service
+from app.services.morphology import MorphologyFileError
+
+from tests.utils import DATA_DIR
+
+ROUTE = "/declared/register-morphology-with-calculated-metrics"
+SERVICE = "app.services.morphology_registration"
+PROTOCOL_ID = str(uuid.uuid4())
+ALL_EXTENSIONS = {".swc", ".h5", ".asc"}
+REGISTER = "obi_one.db_sdk.registration.morphology.register"
+# The calls made after the morphology is registered, patched with the spy methods of the same name.
+SDK_CALLS_AFTER_REGISTRATION = {
+    "upload_original": f"{SERVICE}.upload_morphology_file",
+    "upload_morphology_file": f"{REGISTER}.upload_morphology_file",
+    "register_morphometrics": f"{SERVICE}.register_morphometrics",
+}
+VALIDATION_ERROR = "Validation error"
+
+
+class SdkSpy:
+    """Records the entitysdk-facing calls made by the endpoint.
+
+    Referenced entities are found unless their type is added to ``missing``; the entity found for
+    each type is kept in ``found``.
+    """
+
+    def __init__(self):
+        self.entity_id = uuid.uuid4()
+        self.missing: set[type] = set()
+        self.found: dict[type, object] = {}
+        self.registered: list[tuple[dict, EntityLifecycleStatus]] = []  # (fields, lifecycle status)
+        self.content_uploads: list[tuple[str, bytes]] = []
+        self.file_uploads: list[tuple[str, int]] = []  # (file name, size)
+        self.analyzed_suffixes: list[str] = []
+        self.upload_dirs: set[Path] = set()
+        self.morphometrics: list[list] = []
+        self.db_client = MagicMock(entitysdk.client.Client)
+        self.db_client.search_entity.side_effect = self.search_entity
+        self.db_client.register_entity.side_effect = self.register_entity
+
+    def search_entity(self, *, entity_type, query):
+        found = None
+        if entity_type not in self.missing:
+            model = (
+                PlaceholderCellMorphologyProtocol
+                if entity_type is CellMorphologyProtocol
+                else entity_type
+            )
+            found = self.found[entity_type] = model.model_construct(id=query["id"])
+        return MagicMock(one_or_none=MagicMock(return_value=found))
+
+    def register_entity(self, *, entity):
+        fields = {
+            "name": entity.name,
+            "description": entity.description,
+            "authorized_public": entity.authorized_public,
+            "brain_location": entity.location,
+            "published_in": entity.published_in,
+            "repair_pipeline_state": entity.repair_pipeline_state,
+            "cell_morphology_protocol": entity.cell_morphology_protocol,
+            "subject": entity.subject,
+            "brain_region": entity.brain_region,
+            "license": entity.license,
+        }
+        self.registered.append((fields, entity.lifecycle_status))
+        return entity.model_copy(update={"id": self.entity_id})
+
+    def upload_original(self, _client, _entity_id, file_path, *, file_name, **_kwargs):
+        self.content_uploads.append((file_name, Path(file_path).read_bytes()))
+
+    def upload_morphology_file(self, _client, _entity_id, file_path, **_kwargs):
+        # The file is removed after the request, so record what is needed while it exists.
+        self.file_uploads.append((Path(file_path).name, Path(file_path).stat().st_size))
+        self.upload_dirs.add(Path(file_path).parent)
+
+    def register_morphometrics(self, _client, entity_id, measurements):
+        self.morphometrics.append(measurements)
+        return MagicMock(id=entity_id)
+
+    @property
+    def uploaded_suffixes(self) -> set[str]:
+        return {Path(name).suffix for name, _ in self.file_uploads}
+
+    @property
+    def uploaded_names(self) -> set[str]:
+        return {name for name, _ in self.file_uploads}
+
+
+@pytest.fixture
+def sdk(client, monkeypatch):
+    spy = SdkSpy()
+    for name, target in SDK_CALLS_AFTER_REGISTRATION.items():
+        monkeypatch.setattr(target, getattr(spy, name))
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: spy.db_client)
+
+    real_analysis = morphology_service.run_morphology_analysis
+
+    def analysis(path):
+        spy.analyzed_suffixes.append(Path(path).suffix)
+        return real_analysis(path)
+
+    monkeypatch.setattr(f"{SERVICE}.run_morphology_analysis", analysis)
+    return spy
+
+
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]
+def temp_root(tmp_path, monkeypatch):
+    """Make every temp file or directory of the request land in an observable directory.
+
+    Also isolates parallel test workers, which would otherwise share the converted files in /tmp.
+    """
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    return tmp_path
+
+
+def read_morphology(extension: str) -> bytes:
+    return (DATA_DIR / f"minimal_morphology{extension}").read_bytes()
+
+
+def post(client, filename: str, content: bytes, metadata: dict | str | None = None):
+    """Post a file, with a valid protocol id unless the metadata is given as a raw string."""
+    if not isinstance(metadata, str):
+        metadata = json.dumps({"cell_morphology_protocol_id": PROTOCOL_ID} | (metadata or {}))
+    return client.post(ROUTE, data={"metadata": metadata}, files={"file": (filename, content)})
+
+
+@pytest.mark.parametrize("extension", sorted(ALL_EXTENSIONS))
+def test_registers_original_and_converted_files(client, sdk, temp_root, extension):
+    content = read_morphology(extension)
+
+    response = post(client, f"cell{extension}", content)
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert response.json() == {
+        "entity_id": str(sdk.entity_id),
+        "measurement_entity_id": str(sdk.entity_id),
+        "morphology_name": f"cell{extension}",
+        "lifecycle_status": "active",
+        "validation_error": None,
+    }
+    assert sdk.content_uploads == [(f"cell{extension}", content)]
+    assert sdk.uploaded_suffixes == ALL_EXTENSIONS - {extension}
+    assert sdk.uploaded_names == {f"cell{ext}" for ext in ALL_EXTENSIONS - {extension}}
+    assert sdk.analyzed_suffixes == [".h5"]
+    assert all(size > 0 for _, size in sdk.file_uploads)
+    assert len(sdk.morphometrics) == 1
+    assert sdk.morphometrics[0]
+    assert sdk.registered[0][1] == EntityLifecycleStatus.active
+    assert list(temp_root.iterdir()) == []
+
+
+def test_converted_files_are_written_in_a_private_directory(client, sdk, temp_root):
+    post(client, "cell.swc", read_morphology(".swc"))
+
+    assert sdk.upload_dirs
+    assert all(directory.parent == temp_root for directory in sdk.upload_dirs)
+
+
+def test_extension_is_case_insensitive(client, sdk, temp_root):
+    content = read_morphology(".swc")
+
+    response = post(client, "CELL.SWC", content)
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert sdk.content_uploads == [("CELL.SWC", content)]
+    assert sdk.uploaded_suffixes == ALL_EXTENSIONS - {".swc"}
+    assert list(temp_root.iterdir()) == []
+
+
+def test_metadata_defaults_to_an_empty_object(client, sdk):
+    response = client.post(ROUTE, files={"file": ("cell.swc", read_morphology(".swc"))})
+
+    # Without metadata there is no protocol to register the morphology with.
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["message"] == "cell_morphology_protocol_id is required."
+    assert sdk.registered == []
+
+
+def test_name_defaults_to_the_file_name(client, sdk):
+    post(client, "my_cell.swc", read_morphology(".swc"))
+
+    fields = sdk.registered[0][0]
+    assert fields["name"] == "Morphology: my_cell"
+    assert not fields["description"]
+    assert fields["authorized_public"] is False
+
+
+def test_metadata_is_forwarded_to_the_entity(client, sdk):
+    metadata = {
+        "name": "Custom name",
+        "description": "Custom description",
+        "authorized_public": True,
+        "brain_location": [1.0, 2.0, 3.0],
+        "published_in": "a paper",
+        "repair_pipeline_state": "raw",
+    }
+
+    post(client, "cell.swc", read_morphology(".swc"), metadata)
+
+    fields = sdk.registered[0][0]
+    assert fields["name"] == "Custom name"
+    assert fields["description"] == "Custom description"
+    assert fields["authorized_public"] is True
+    assert fields["brain_location"] == BrainLocation(x=1.0, y=2.0, z=3.0)
+    assert fields["published_in"] == "a paper"
+    assert fields["repair_pipeline_state"] == "raw"
+
+
+def test_referenced_entities_are_fetched_by_id(client, sdk):
+    ids = {
+        "subject_id": str(uuid.uuid4()),
+        "brain_region_id": str(uuid.uuid4()),
+        "license_id": str(uuid.uuid4()),
+    }
+    post(client, "cell.swc", read_morphology(".swc"), ids)
+
+    searches = {
+        (call.kwargs["entity_type"], str(call.kwargs["query"]["id"]))
+        for call in sdk.db_client.search_entity.call_args_list
+    }
+    assert searches == {
+        (CellMorphologyProtocol, PROTOCOL_ID),
+        (Subject, ids["subject_id"]),
+        (BrainRegion, ids["brain_region_id"]),
+        (License, ids["license_id"]),
+    }
+    fields = sdk.registered[0][0]
+    assert fields["cell_morphology_protocol"] is sdk.found[CellMorphologyProtocol]
+    assert fields["subject"] is sdk.found[Subject]
+    assert fields["brain_region"] is sdk.found[BrainRegion]
+    assert fields["license"] is sdk.found[License]
+
+
+def test_unreferenced_entities_are_not_fetched(client, sdk):
+    post(client, "cell.swc", read_morphology(".swc"))
+
+    assert [call.kwargs["entity_type"] for call in sdk.db_client.search_entity.call_args_list] == [
+        CellMorphologyProtocol
+    ]
+    fields = sdk.registered[0][0]
+    assert all(fields[name] is None for name in ("subject", "brain_region", "license"))
+
+
+def test_missing_protocol_id_is_rejected(client, sdk, temp_root):
+    response = post(client, "cell.swc", read_morphology(".swc"), "{}")
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
+    assert response.json()["message"] == "cell_morphology_protocol_id is required."
+    assert sdk.registered == []
+    assert list(temp_root.iterdir()) == []
+
+
+def test_unknown_protocol_is_rejected_before_processing_the_file(client, sdk, monkeypatch):
+    sdk.missing.add(CellMorphologyProtocol)
+    convert = MagicMock()
+    monkeypatch.setattr(f"{SERVICE}.convert_morphology", convert)
+
+    response = post(client, "cell.swc", read_morphology(".swc"))
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["message"] == f"cell_morphology_protocol_id {PROTOCOL_ID} not found."
+    convert.assert_not_called()
+    assert sdk.registered == []
+
+
+@pytest.mark.parametrize(
+    ("field", "entity_type"),
+    [("subject_id", Subject), ("brain_region_id", BrainRegion), ("license_id", License)],
+)
+def test_unknown_reference_is_rejected_before_processing_the_file(
+    client, sdk, monkeypatch, field, entity_type
+):
+    sdk.missing.add(entity_type)
+    convert = MagicMock()
+    monkeypatch.setattr(f"{SERVICE}.convert_morphology", convert)
+    entity_id = str(uuid.uuid4())
+
+    response = post(client, "cell.swc", read_morphology(".swc"), {field: entity_id})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["message"] == f"{field} {entity_id} not found."
+    convert.assert_not_called()
+    assert sdk.registered == []
+
+
+@pytest.mark.parametrize(
+    "field", ["cell_morphology_protocol_id", "subject_id", "brain_region_id", "license_id"]
+)
+def test_malformed_reference_id_is_rejected_without_a_lookup(client, sdk, field):
+    response = post(client, "cell.swc", read_morphology(".swc"), {field: "not-a-uuid"})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
+    sdk.db_client.search_entity.assert_not_called()
+    assert sdk.registered == []
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "metadata", "status", "message"),
+    [
+        (
+            "cell.txt",
+            b"content",
+            "{}",
+            HTTPStatus.BAD_REQUEST,
+            "Invalid file extension. Must be one of ",
+        ),
+        (
+            "cell",
+            b"content",
+            "{}",
+            HTTPStatus.BAD_REQUEST,
+            "Invalid file extension. Must be one of ",
+        ),
+        (
+            "cell.swc",
+            b"",
+            "{}",
+            HTTPStatus.BAD_REQUEST,
+            "File size is 0 or could not be determined.",
+        ),
+        *(
+            (name, b"content", "{}", HTTPStatus.BAD_REQUEST, "Invalid file name")
+            for name in ["..swc", "dir\\.swc", " .swc"]
+        ),
+        ("cell.swc", b"content", "{not json", HTTPStatus.UNPROCESSABLE_ENTITY, VALIDATION_ERROR),
+        ("cell.swc", b"content", "[1]", HTTPStatus.UNPROCESSABLE_ENTITY, VALIDATION_ERROR),
+        (
+            "cell.swc",
+            b"content",
+            '{"authorized_public": "maybe"}',
+            HTTPStatus.UNPROCESSABLE_ENTITY,
+            VALIDATION_ERROR,
+        ),
+        (
+            "cell.swc",
+            b"content",
+            '{"brain_location": [1.0, 2.0]}',
+            HTTPStatus.UNPROCESSABLE_ENTITY,
+            VALIDATION_ERROR,
+        ),
+        (
+            "cell.swc",
+            b"content",
+            '{"repair_pipeline_state": "unknown"}',
+            HTTPStatus.UNPROCESSABLE_ENTITY,
+            VALIDATION_ERROR,
+        ),
+        ("", b"content", "{}", HTTPStatus.UNPROCESSABLE_ENTITY, VALIDATION_ERROR),
+    ],
+)
+def test_invalid_request_registers_nothing(
+    client, sdk, temp_root, filename, content, metadata, status, message
+):
+    response = client.post(ROUTE, data={"metadata": metadata}, files={"file": (filename, content)})
+
+    assert response.status_code == status
+    assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
+    assert response.json()["message"].startswith(message)
+    assert sdk.registered == []
+    assert sdk.content_uploads == []
+    assert list(temp_root.iterdir()) == []
+
+
+def test_unparsable_morphology_is_rejected(client, sdk, temp_root):
+    response = post(client, "cell.swc", b"this is not a morphology")
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
+    assert sdk.registered == []
+    assert list(temp_root.iterdir()) == []
+
+
+def test_unconvertible_morphology_is_rejected(client, sdk, monkeypatch):
+    error = MorphologyFileError("Failed to convert the file: unsupported soma type")
+    monkeypatch.setattr(f"{SERVICE}.convert_morphology", MagicMock(side_effect=error))
+
+    response = post(client, "cell.swc", read_morphology(".swc"))
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["message"] == str(error)
+    assert sdk.registered == []
+
+
+def test_unconvertible_morphology_is_disqualified_on_opt_in(client, sdk, monkeypatch):
+    error = MorphologyFileError("Failed to convert the file: unsupported soma type")
+    monkeypatch.setattr(f"{SERVICE}.convert_morphology", MagicMock(side_effect=error))
+
+    response = post(client, "cell.swc", read_morphology(".swc"), {"store_if_invalid": True})
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert response.json()["lifecycle_status"] == "disqualified"
+    assert response.json()["validation_error"] == str(error)
+    assert sdk.registered[0][1] == EntityLifecycleStatus.disqualified
+
+
+def test_system_error_during_conversion_is_not_a_file_error(client, sdk, monkeypatch):
+    """A server problem such as a full disk must not create a disqualified entity."""
+    monkeypatch.setattr(
+        f"{SERVICE}.convert_morphology", MagicMock(side_effect=OSError("No space left"))
+    )
+
+    with pytest.raises(OSError, match="No space left"):
+        post(client, "cell.swc", read_morphology(".swc"), {"store_if_invalid": True})
+
+    assert sdk.registered == []
+
+
+def test_unexpected_error_removes_the_files(client, sdk, temp_root):
+    sdk.db_client.register_entity.side_effect = RuntimeError("unexpected")
+
+    with pytest.raises(RuntimeError, match="unexpected"):
+        post(client, "cell.swc", read_morphology(".swc"))
+
+    assert list(temp_root.iterdir()) == []
+
+
+class TestFailureAfterRegistration:
+    """An entity left without all of its assets is removed again."""
+
+    @pytest.mark.parametrize("failing_call", SDK_CALLS_AFTER_REGISTRATION)
+    def test_registered_entity_is_deleted(self, client, sdk, temp_root, monkeypatch, failing_call):
+        monkeypatch.setattr(
+            SDK_CALLS_AFTER_REGISTRATION[failing_call],
+            MagicMock(side_effect=EntitySDKError("failed")),
+        )
+
+        response = post(client, "cell.swc", read_morphology(".swc"))
+
+        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+        assert response.json()["error_code"] == ApiErrorCode.DATABASE_CLIENT_ERROR
+        sdk.db_client.delete_entity.assert_called_once_with(
+            entity_id=sdk.entity_id, entity_type=CellMorphology
+        )
+        assert list(temp_root.iterdir()) == []
+
+    def test_entity_id_is_reported_when_it_cannot_be_deleted(self, client, sdk, monkeypatch):
+        monkeypatch.setattr(
+            f"{SERVICE}.register_morphometrics", MagicMock(side_effect=EntitySDKError("failed"))
+        )
+        sdk.db_client.delete_entity.side_effect = EntitySDKError("delete failed")
+
+        response = post(client, "cell.swc", read_morphology(".swc"))
+
+        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+        assert response.json()["error_code"] == ApiErrorCode.DATABASE_CLIENT_ERROR
+        assert response.json()["details"]["entity_id"] == str(sdk.entity_id)
+
+    def test_nothing_is_deleted_when_registration_itself_fails(self, client, sdk):
+        sdk.db_client.register_entity.side_effect = EntitySDKError("failed")
+
+        response = post(client, "cell.swc", read_morphology(".swc"))
+
+        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+        sdk.db_client.delete_entity.assert_not_called()
+
+
+def test_invalid_morphology_is_kept_as_disqualified_on_opt_in(client, sdk, temp_root):
+    content = b"this is not a morphology"
+
+    response = post(client, "cell.swc", content, {"store_if_invalid": True})
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert response.json()["lifecycle_status"] == "disqualified"
+    assert response.json()["measurement_entity_id"] is None
+    assert sdk.registered[0][1] == EntityLifecycleStatus.disqualified
+    assert sdk.content_uploads == [("cell.swc", content)]
+    assert sdk.file_uploads == []
+    assert sdk.morphometrics == []
+    assert list(temp_root.iterdir()) == []
+
+
+def test_disqualified_entity_is_deleted_when_its_upload_fails(client, sdk, monkeypatch):
+    monkeypatch.setattr(
+        f"{SERVICE}.upload_morphology_file", MagicMock(side_effect=EntitySDKError("failed"))
+    )
+
+    response = post(client, "cell.swc", b"not a morphology", {"store_if_invalid": True})
+
+    assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    sdk.db_client.delete_entity.assert_called_once_with(
+        entity_id=sdk.entity_id, entity_type=CellMorphology
+    )
+
+
+def test_disqualified_entity_id_is_reported_when_it_cannot_be_deleted(client, sdk, monkeypatch):
+    monkeypatch.setattr(
+        f"{SERVICE}.upload_morphology_file", MagicMock(side_effect=EntitySDKError("failed"))
+    )
+    sdk.db_client.delete_entity.side_effect = EntitySDKError("delete failed")
+
+    response = post(client, "cell.swc", b"not a morphology", {"store_if_invalid": True})
+
+    assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert response.json()["details"]["entity_id"] == str(sdk.entity_id)
+
+
+@pytest.mark.parametrize("filename", ["../../dir/cell.swc", "C:\\Users\\me\\cell.swc"])
+def test_only_the_base_name_of_the_upload_is_used(client, sdk, filename):
+    content = read_morphology(".swc")
+
+    response = post(client, filename, content)
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert response.json()["morphology_name"] == "cell.swc"
+    assert sdk.content_uploads == [("cell.swc", content)]
+    assert sdk.uploaded_names == {"cell.h5", "cell.asc"}
+
+
+def test_colon_is_kept_in_a_posix_file_name(client, sdk):
+    content = read_morphology(".swc")
+
+    response = post(client, "a:cell.swc", content)
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert sdk.content_uploads == [("a:cell.swc", content)]
+    assert sdk.uploaded_names == {"a:cell.h5", "a:cell.asc"}
+
+
+def test_unknown_metadata_field_is_rejected(client, sdk):
+    response = post(client, "cell.swc", read_morphology(".swc"), {"subjectid": str(uuid.uuid4())})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["details"][0]["loc"] == ["body", "metadata", "subjectid"]
+    assert sdk.registered == []
+
+
+def test_unknown_single_point_soma_extension_is_rejected(client, sdk):
+    response = post(
+        client, "cell.swc", read_morphology(".swc"), {"single_point_soma_by_ext": {"swc": True}}
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert sdk.registered == []
+
+
+@pytest.mark.usefixtures("sdk")
+def test_single_point_soma_options_are_merged_over_the_defaults(client, monkeypatch):
+    received = []
+    real_convert = morphology_service.convert_morphology
+
+    def convert(**kwargs):
+        received.append(kwargs["single_point_soma_by_ext"])
+        return real_convert(**kwargs)
+
+    monkeypatch.setattr(f"{SERVICE}.convert_morphology", convert)
+
+    post(client, "cell.h5", read_morphology(".h5"), {"single_point_soma_by_ext": {".asc": True}})
+
+    assert received == [{".h5": False, ".swc": True, ".asc": True}]
+
+
+def test_unanalysable_morphology_is_rejected(client, sdk, monkeypatch):
+    monkeypatch.setattr(
+        f"{SERVICE}.run_morphology_analysis",
+        MagicMock(side_effect=MorphologyFileError("Morphology analysis failed: bad")),
+    )
+
+    response = post(client, "cell.swc", read_morphology(".swc"))
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["message"] == "Morphology analysis failed: bad"
+    assert sdk.registered == []
+
+
+def test_unanalysable_morphology_is_disqualified_on_opt_in(client, sdk, monkeypatch):
+    monkeypatch.setattr(
+        f"{SERVICE}.run_morphology_analysis",
+        MagicMock(side_effect=MorphologyFileError("Morphology analysis failed: bad")),
+    )
+    content = read_morphology(".swc")
+
+    response = post(client, "cell.swc", content, {"store_if_invalid": True})
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["lifecycle_status"] == "disqualified"
+    assert response.json()["validation_error"] == "Morphology analysis failed: bad"
+    assert sdk.content_uploads == [("cell.swc", content)]
+    assert sdk.file_uploads == []

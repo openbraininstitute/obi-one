@@ -39,6 +39,15 @@ def get_identifiable[T: Identifiable](
     return resource
 
 
+def find_identifiable[T: Identifiable](
+    *, client: Client, identifiable_id: UUID | str, identifiable_type: type[T]
+) -> T | None:
+    """Return the entity with the given id, or None if none matches."""
+    return client.search_entity(
+        entity_type=identifiable_type, query={"id": identifiable_id}
+    ).one_or_none()
+
+
 def get_entity_asset_by_label(*, client: Client, config: Entity, asset_label: AssetLabel) -> Asset:
     """Determines the asset ID of the JSON config asset."""
     try:

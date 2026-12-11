@@ -5,28 +5,41 @@ tags:
 
 # Morphology Registration
 
-`POST /declared/register-morphology-with-calculated-metrics` validates an uploaded neuron file
-(`.swc`, `.h5`, `.asc`), converts it to the other supported formats, computes morphometrics, and
-registers a `CellMorphology` entity with its assets.
+`POST /declared/register-morphology-with-calculated-metrics` validates an uploaded neuron file (`.swc`, `.h5`, `.asc`), converts it to the other supported formats, computes morphometrics, and registers a `CellMorphology` entity with its assets.
+
+## Request
+
+The request is `multipart/form-data` with two fields:
+
+- `file`: the neuron file. The extension is case-insensitive and the size limit is 128 MB. Only the base name of the file is kept, so a client that sends a path (`dir/cell.swc`, `C:\dir\cell.swc`) gets `cell.swc`; it names the original asset and, without its extension, the converted ones. A base name without a usable stem (`..swc`, `dir\.swc`, ` .swc`) is rejected with a 400.
+- `metadata`: optional JSON object, `{}` by default. Unknown fields are rejected with a 422, so that a misspelled field is not silently ignored.
+
+| `metadata` field | Notes |
+| --- | --- |
+| `cell_morphology_protocol_id` | Required. A missing, malformed or unknown protocol is rejected with a 422 before the file is processed |
+| `name` | Defaults to `Morphology: <file name without extension>` |
+| `description`, `authorized_public`, `published_in`, `repair_pipeline_state` | Copied to the entity |
+| `subject_id`, `brain_region_id`, `license_id` | Optional. Resolved to entities before the file is processed; a malformed or unknown id is rejected with a 422, and a lookup that fails (e.g. a network error) is a 500 `DATABASE_CLIENT_ERROR` |
+| `brain_location` | `[x, y, z]` or `{"x": …, "y": …, "z": …}`. Any other length, or a coordinate that is not a number, is rejected with a 422 |
+| `single_point_soma_by_ext` | Whether to convert the soma to a single point, per target extension (`.swc`, `.h5` or `.asc`), merged over the defaults `{".swc": true, ".h5": false, ".asc": false}`. Any other key is rejected with a 422 |
+| `store_if_invalid` | See below. A request control, not stored on the entity |
+
+Invalid metadata (malformed JSON, wrong types, an unknown `repair_pipeline_state`) is rejected with a 422.
 
 ## Storing morphologies that fail validation
 
-Some morphology files cannot be parsed or converted. By default these are rejected outright, so
-there is no way to store them.
+Some morphology files cannot be parsed, converted or analysed.
+By default these are rejected outright, so there is no way to store them.
 
 Send `store_if_invalid: true` in the `metadata` form field to register them anyway:
 
 ```json
-{"name": "My morphology", "store_if_invalid": true}
+{"cell_morphology_protocol_id": "<protocol id>", "name": "My morphology", "store_if_invalid": true}
 ```
 
-With the opt-in, a file whose problem is intrinsic to the file itself is registered with
-`lifecycle_status = disqualified`, and the original upload is kept as an asset. This covers both
-files morphio cannot parse and files that parse but cannot be converted (an unsupported soma
-type, for example). Format conversion, morphometrics and mesh generation are then skipped,
-because none of them can run on a file that could not be processed.
-
-The flag is a request control only; it is not stored on the entity.
+With the opt-in, a file whose problem is intrinsic to the file itself is registered with `lifecycle_status = disqualified`, and the original upload is kept as an asset.
+This covers files morphio cannot parse, files that parse but cannot be converted (an unsupported soma type, for example), and files whose morphometrics NeuroM cannot compute.
+Only the original file is kept: no converted files and no morphometrics are registered.
 
 ## Response
 
@@ -36,15 +49,33 @@ The flag is a request control only; it is not stored on the entity.
 | `validation_error` | The reason validation failed; `null` on success |
 | `measurement_entity_id` | `null` for disqualified morphologies (no morphometrics) |
 
-Note that with the opt-in a failed morphology returns **200**, not 422. Callers must read
-`lifecycle_status` rather than treating any 2xx as a valid morphology.
+Note that with the opt-in a failed morphology returns **200**, not 422.
+Callers must read `lifecycle_status` rather than treating any 2xx as a valid morphology.
 
-The flag applies when the failure is a property of the file (a 422): morphio cannot parse it, or
-it parses but cannot be converted. Everything else is still an error regardless of the flag:
+The flag applies when the failure is a property of the file (a 422): it cannot be parsed, converted or analysed.
+Everything else is still an error regardless of the flag:
 
-- empty uploads and unsupported file extensions → 400, bad requests rather than bad morphologies
-- system errors during conversion (a full disk, for example) → 500, since these are server
-  problems rather than anything wrong with the uploaded file
+- empty uploads, files over the size limit and unsupported file extensions → 400, bad requests rather than bad morphologies
+- invalid metadata or an unknown referenced entity → 422
+- system errors during conversion or analysis → 500 (507 for a full disk), since these are server problems rather than anything wrong with the uploaded file
 
-If the entity is registered but the file cannot be attached, the response is a 500 whose detail
-includes the `entity_id`, so the upload can be retried or the entity removed.
+## Failures after the entity is registered
+
+If the entity is registered but its assets or morphometrics cannot be stored, the entity is deleted again and the request fails with the error of the failed step (a 500, or a 507 for a full disk), so no incomplete morphology is left behind.
+If the entity cannot be deleted either, the response is a 500 `DATABASE_CLIENT_ERROR` that includes its `entity_id` in `details`, so that it can be removed.
+
+## Morphology metrics endpoints
+
+The metrics endpoints compute metrics of a morphology already registered:
+
+- `GET /declared/neuron-morphology-metrics/{cell_morphology_id}`: NeuroM metrics of the SWC asset, all of them or those given in `requested_metrics`.
+- `GET /declared/neuron-morphology-metrics/{cell_morphology_id}/measurement-kinds`: the morphometrics of the asset in `morphology_format` (`swc` by default, `h5` or `asc`, case-insensitive), without registering them.
+- `POST /declared/neuron-morphology-metrics/{cell_morphology_id}/register`: the morphometrics of the `.h5` asset, registered as a measurement annotation.
+
+Each one uses the asset with label `morphology` and the content type of the format, whatever the stored file name.
+
+| Failure | Response |
+| --- | --- |
+| No asset in the format | 400 `INVALID_REQUEST` |
+| The asset cannot be loaded or analysed, including a metric that needs a soma (`circularity`, `length_fraction_above_soma`) for a morphology without one | 422 `INVALID_REQUEST` |
+| An entitysdk call fails | 500 `DATABASE_CLIENT_ERROR` |

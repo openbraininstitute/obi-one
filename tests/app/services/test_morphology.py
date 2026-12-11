@@ -8,11 +8,13 @@ from neurom.exceptions import NeuroMError
 
 from app.services.morphology import (
     MorphologyFileError,
-    MorphologyFiles,
     _check_soma_radius,
     _check_warnings,
+    compute_morphology_metrics,
     convert_morphology,
     load_morphio_morphology,
+    load_neurom_morphology,
+    run_morphology_analysis,
     run_quality_checks,
     validate_soma_diameter,
 )
@@ -22,29 +24,6 @@ _MORPHOLOGY = "app.services.morphology.morphio.Morphology"
 _CHECK_WARNINGS = "app.services.morphology._check_warnings"
 _LOAD_MORPHOLOGY = "app.services.morphology.neurom.load_morphology"
 _MORPH_TOOL = "app.services.morphology.morph_tool.convert"
-
-
-class TestMorphologyFiles:
-    def test_paths_all_none(self):
-        mf = MorphologyFiles()
-        assert mf.paths() == []
-
-    def test_paths_swc_only(self, tmp_path):
-        p = tmp_path / "a.swc"
-        mf = MorphologyFiles(swc=p)
-        assert mf.paths() == [p]
-
-    def test_paths_all_set(self, tmp_path):
-        swc = tmp_path / "a.swc"
-        h5 = tmp_path / "a.h5"
-        asc = tmp_path / "a.asc"
-        mf = MorphologyFiles(swc=swc, hdf5=h5, asc=asc)
-        assert set(mf.paths()) == {swc, h5, asc}
-
-    def test_paths_asc_only(self, tmp_path):
-        asc = tmp_path / "a.asc"
-        mf = MorphologyFiles(asc=asc)
-        assert mf.paths() == [asc]
 
 
 class TestRunQualityChecks:
@@ -278,8 +257,7 @@ class TestConvertMorphology:
             )
 
         assert mock_convert.call_count == 2
-        assert result.hdf5 == tmp_path / "neuron.h5"
-        assert result.asc == tmp_path / "neuron.asc"
+        assert result == {".h5": tmp_path / "neuron.h5", ".asc": tmp_path / "neuron.asc"}
 
     def test_uses_custom_output_stem(self, tmp_path):
         input_file = tmp_path / "neuron.swc"
@@ -294,7 +272,7 @@ class TestConvertMorphology:
                 output_stem="custom_stem",
             )
 
-        assert result.hdf5 == tmp_path / "custom_stem.h5"
+        assert result == {".h5": tmp_path / "custom_stem.h5"}
 
     def test_swc_output_mapped_correctly(self, tmp_path):
         input_file = tmp_path / "neuron.h5"
@@ -308,7 +286,7 @@ class TestConvertMorphology:
                 target_exts=[".swc"],
             )
 
-        assert result.swc == tmp_path / "neuron.swc"
+        assert result == {".swc": tmp_path / "neuron.swc"}
 
     def test_conversion_error_raises_file_error(self, tmp_path):
         """A file that loads but cannot be converted is the file's fault: MorphologyFileError."""
@@ -375,3 +353,127 @@ class TestConvertMorphology:
 
         _, kwargs = mock_convert.call_args
         assert kwargs["single_point_soma"] is True
+
+
+def _measurement_kind(pref_label, value):
+    return {
+        "pref_label": pref_label,
+        "structural_domain": "soma",
+        "measurement_items": [{"name": "raw", "unit": "μm", "value": value}],
+    }
+
+
+def test_run_morphology_analysis_success(monkeypatch):
+    fake_neuron = MagicMock()
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.nm.load_morphology",
+        MagicMock(return_value=fake_neuron),
+    )
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.build_results_dict",
+        MagicMock(return_value={}),
+    )
+
+    fake_filled = {"data": [{"measurement_kinds": [_measurement_kind("metric", 1.0)]}]}
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.fill_json",
+        MagicMock(return_value=fake_filled),
+    )
+
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_template",
+        lambda: {"data": [{"measurement_kinds": []}]},
+    )
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_analysis_dict",
+        dict,
+    )
+
+    result = run_morphology_analysis(Path("some/path.h5"))
+    assert len(result) == 1
+
+
+def test_run_morphology_analysis_filters_none_values(monkeypatch):
+    fake_neuron = MagicMock()
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.nm.load_morphology",
+        MagicMock(return_value=fake_neuron),
+    )
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.build_results_dict",
+        MagicMock(return_value={}),
+    )
+
+    fake_filled = {
+        "data": [
+            {
+                "measurement_kinds": [
+                    _measurement_kind("null_metric", None),
+                    _measurement_kind("valid_metric", 5.0),
+                ]
+            }
+        ]
+    }
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.fill_json",
+        MagicMock(return_value=fake_filled),
+    )
+
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_template",
+        lambda: {"data": [{"measurement_kinds": []}]},
+    )
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_analysis_dict",
+        dict,
+    )
+
+    result = run_morphology_analysis(Path("some/path.h5"))
+    assert len(result) == 1
+    assert result[0].pref_label == "valid_metric"
+
+
+@pytest.mark.parametrize("error", [NeuroMError("bad"), morphio.RawDataError("bad")])
+def test_run_morphology_analysis_library_error_is_a_file_error(monkeypatch, error):
+    monkeypatch.setattr("neurom.load_morphology", MagicMock(side_effect=error))
+
+    with pytest.raises(MorphologyFileError, match="Morphology analysis failed: bad"):
+        run_morphology_analysis(Path("bad/path.h5"))
+
+
+@pytest.mark.parametrize("error", [RuntimeError("crash"), OSError(28, "No space left")])
+def test_run_morphology_analysis_other_errors_propagate(monkeypatch, error):
+    monkeypatch.setattr("neurom.load_morphology", MagicMock(side_effect=error))
+
+    with pytest.raises(type(error)):
+        run_morphology_analysis(Path("bad/path.h5"))
+
+
+def test_load_neurom_morphology_library_error_is_a_file_error(tmp_path):
+    path = tmp_path / "bad.swc"
+    path.write_text("garbage (((")
+
+    with pytest.raises(MorphologyFileError, match="Morphology could not be loaded"):
+        load_neurom_morphology(path)
+
+
+def _two_point_swc(tmp_path: Path) -> Path:
+    path = tmp_path / "cell.swc"
+    path.write_text("1 1 0 0 0 1 -1\n2 3 0 1 0 1 1\n")
+    return path
+
+
+def test_compute_morphology_metrics_library_error_is_a_file_error(monkeypatch, tmp_path):
+    morphology = load_neurom_morphology(_two_point_swc(tmp_path))
+    monkeypatch.setattr("neurom.get", MagicMock(side_effect=NeuroMError("bad")))
+
+    with pytest.raises(MorphologyFileError, match="Morphology analysis failed: bad"):
+        compute_morphology_metrics(morphology, ["total_length"])
+
+
+def test_compute_morphology_metrics_other_errors_propagate(monkeypatch, tmp_path):
+    morphology = load_neurom_morphology(_two_point_swc(tmp_path))
+    monkeypatch.setattr("neurom.get", MagicMock(side_effect=RuntimeError("crash")))
+
+    with pytest.raises(RuntimeError, match="crash"):
+        compute_morphology_metrics(morphology, ["total_length"])
