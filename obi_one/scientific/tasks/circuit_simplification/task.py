@@ -23,6 +23,7 @@ from pydantic import PrivateAttr
 from obi_one.core.task import Task
 from obi_one.db_sdk import circuit as circuit_db_sdk
 from obi_one.db_sdk.registration import circuit as circuit_registration
+from obi_one.db_sdk.registration.circuit.resolve import get_source_publications
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.sonata_circuit_helpers import (
     write_circuit_node_set_file,
@@ -90,6 +91,8 @@ class CircuitSimplificationTask(Task):
     ) -> models.Circuit | None:
         """Register a simplified circuit entity with derivation link to parent.
 
+        The parent's publications are linked as ``component_source`` publications.
+
         Args:
             db_client: Entitycore client.
             circuit_path: Path to the output circuit_config.json.
@@ -130,6 +133,7 @@ class CircuitSimplificationTask(Task):
             root=parent.root_circuit_id or parent.id,  # ty:ignore[unresolved-attribute]
             parent=parent,
             derivation_type=DerivationType.circuit_simplification,
+            publications=get_source_publications(db_client, parent.id),  # ty:ignore[unresolved-attribute]
             skip_validation=target_simulator in SIMULATORS_WITHOUT_SONATA_VALIDATION,
         )
 

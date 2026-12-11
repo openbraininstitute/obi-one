@@ -233,6 +233,36 @@ def get_publications(client: Client, circuit_publications: dict, *, verbose: boo
     return publ_entities
 
 
+def get_source_publications(client: Client, source_id: types.ID) -> dict:
+    """Resolve the publications of a source entity for an artifact generated from it.
+
+    The source's publications are ``component_source`` publications of the artifact: they were
+    used to generate it, but the artifact itself is not published in them. Papers that only
+    apply the source (``application``) are left out.
+
+    Args:
+        client: The entitycore SDK client.
+        source_id: ID of the entity the artifact is generated from.
+
+    Returns:
+        Dictionary mapping DOI to resolved {'entity', 'type'}, as from get_publications.
+    """
+    links = client.search_entity(
+        entity_type=models.ScientificArtifactPublicationLink,
+        query={"scientific_artifact__id": source_id},
+    ).all()
+    publ_entities = {
+        link.publication.DOI: {
+            "entity": link.publication,
+            "type": types.PublicationType.component_source,
+        }
+        for link in links
+        if link.publication_type != types.PublicationType.application
+    }
+    L.info(f"Source publications: {len(publ_entities)}")
+    return publ_entities
+
+
 def get_subject(client: Client, circuit_metadata: dict) -> models.Subject:
     """Resolve the subject entity from metadata and validate species consistency."""
     subj_name = circuit_metadata.get("subject")

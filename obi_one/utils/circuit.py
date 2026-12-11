@@ -16,6 +16,8 @@ from obi_one.core.exception import OBIONEError
 from obi_one.core.path import NamedPath
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     import pandas as pd
     from bluepysnap.nodes import NodePopulation
 
@@ -28,6 +30,7 @@ from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.circuit_constants import (
     SYNAPSE_PHYSIOLOGY_PROPERTIES,
     TYPES_OF_POINT_NODES,
+    TYPES_OF_VIRTUAL_NODES,
 )
 from obi_one.scientific.library.constants import MAX_SMALL_MICROCIRCUIT_SIZE, NEURON_PAIR_SIZE
 from obi_one.utils.filesystem import filter_extension
@@ -433,11 +436,12 @@ def get_circuit_properties(c: Circuit) -> tuple[bool, bool, bool, bool]:
     """
     c_sonata = c.sonata_circuit
 
-    # Check morphologies
+    # Check morphologies. Point and virtual populations have none: a point-neuron export may
+    # keep its source's morphology names, and its config the parent's `components`.
     has_morphologies = False
     for npop_name in c_sonata.nodes.population_names:
         npop = c_sonata.nodes[npop_name]
-        if npop.size == 0:
+        if npop.size == 0 or npop.type in TYPES_OF_POINT_NODES + TYPES_OF_VIRTUAL_NODES:
             continue
         if "morphology" in npop.property_names and _any_not_empty(
             npop.get(properties="morphology")
@@ -471,16 +475,17 @@ def get_circuit_properties(c: Circuit) -> tuple[bool, bool, bool, bool]:
     return has_morphologies, has_point_neurons, has_cell_models, has_spines
 
 
-def has_electrical_cell_models(c: Circuit) -> bool:
+def has_electrical_cell_models(c: Circuit, *, skip_types: Collection[str] = ()) -> bool:
     """Returns True if any non-empty node population has a non-empty model_template.
 
     Args:
         c: A Circuit object pointing to a valid SONATA circuit.
+        skip_types: Node population types left out of the check.
     """
     c_sonata = c.sonata_circuit
     for npop_name in c_sonata.nodes.population_names:
         npop = c_sonata.nodes[npop_name]
-        if npop.size == 0:
+        if npop.size == 0 or npop.type in skip_types:
             continue
         if "model_template" in npop.property_names and _any_not_empty(
             npop.get(properties="model_template")
