@@ -1,4 +1,5 @@
 import abc
+import math
 from typing import ClassVar, override
 
 from libsonata import SimulatorType
@@ -235,13 +236,24 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
     def validate_sonata_config(self, sonata_config: dict, circuit: Circuit | None) -> None:
         """Refuse what the NEST runner would refuse, or fail on, when it runs.
 
-        The checks are the runner's own: its parsing of the connection overrides and of a pulse
-        train, and its requirement that a current clamp injects into at least one point neuron.
+        The checks are the runner's own: a Duration that is a whole number of timesteps, its
+        parsing of the connection overrides and of a pulse train, and its requirement that a
+        current clamp injects into at least one point neuron.
         Every neuron set a block uses must also resolve to a neuron: the runner fails on a node
         set that filters on an attribute the circuit lacks, and does nothing with an empty one.
         """
         if circuit is not None:
             self._check_neuron_sets_resolve(circuit)
+
+        tstop = sonata_config["run"]["tstop"]
+        if not math.isclose(
+            round(tstop / self.timestep) * self.timestep, tstop, rel_tol=1e-9, abs_tol=1e-9
+        ):
+            msg = (
+                f"The Duration ({tstop} ms) of a NEST simulation must be a multiple of"
+                f" {self.timestep} ms."
+            )
+            raise ConfigValidationError(msg)
 
         try:
             connection_overrides.parse_overrides(

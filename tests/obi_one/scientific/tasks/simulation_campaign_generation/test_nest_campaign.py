@@ -385,6 +385,25 @@ class TestRefusedAtGeneration:
         ):
             generate(config, tmp_path / "out")
 
+    def test_a_duration_between_two_steps(self, nest_circuit, tmp_path):
+        """The runner stops on a run.tstop that is not a whole number of steps, after launch."""
+        config = nest_config(nest_circuit, initialize={"simulation_length": 20.01})
+
+        with pytest.raises(
+            ConfigValidationError,
+            match=re.escape("The Duration (20.01 ms) of a NEST simulation must be a multiple"),
+        ):
+            generate(config, tmp_path / "out")
+        assert not (tmp_path / "out" / "0" / "simulation_config.json").exists()
+
+    @pytest.mark.parametrize("simulation_length", [20.1, 20.025, 1000.0])
+    def test_a_duration_on_a_step_despite_rounding(self, nest_circuit, tmp_path, simulation_length):
+        config = nest_config(nest_circuit, initialize={"simulation_length": simulation_length})
+
+        result = generate(config, tmp_path / "out")
+
+        assert result.sonata_config["run"]["tstop"] == pytest.approx(simulation_length)
+
     def test_a_manipulation_between_two_steps(self, nest_circuit, tmp_path):
         at = SingleTimestamp(start_time=10.01)
         config = nest_config(
