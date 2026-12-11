@@ -38,13 +38,13 @@ DATA = Path(__file__).parent / "data"
         ([1, 1], [10.0, 10.5], [False, True]),
         ([2, 1, 1, 2], [5.0, 10.0, 11.0, 5.1], [False, False, True, True]),
         ([1, 1, 1], [10.0, 12.0, 14.0], [False, False, False]),
-        # 12 is `window` after 10, the last spike kept
+        # Time steps of 2 ms: 10 and 11 are in one, 12 in the next
         ([1, 1, 1], [10.0, 11.0, 12.0], [False, True, False]),
-        # and so for each cell
+        # and so for each cell; 13 and 14 are in different steps, although 1 ms apart
         (
             [1, 2, 1, 2, 1, 2],
             [10.0, 10.0, 11.0, 13.0, 12.0, 14.0],
-            [False, False, True, False, False, True],
+            [False, False, True, False, False, False],
         ),
     ],
 )
@@ -55,20 +55,44 @@ def test_get_close_spikes(ids, times, expected):
 
 
 @pytest.mark.parametrize("offset", [0.0, 1.9])
-def test_get_close_spikes_keeps_a_train_one_window_apart(offset):
-    """Spikes `window` apart are kept, whatever the rounding of their times."""
+def test_get_close_spikes_keeps_a_train_one_step_apart(offset):
+    """Spikes `dt` apart are kept, whatever the rounding of their times."""
     times = np.arange(1, 12) / 10 + offset
     ids = np.zeros(len(times), dtype=np.uint64)
     assert not test_module._get_close_spikes(ids, times, 0.1).any()
 
 
 @pytest.mark.parametrize("offset", [0.0, 1.9])
-def test_get_close_spikes_thins_a_faster_train_to_one_spike_per_window(offset):
-    """Of a train twice as fast as `window`, every other spike is kept, whatever the rounding."""
+def test_get_close_spikes_thins_a_faster_train_to_one_spike_per_step(offset):
+    """Of a train twice as fast as `dt`, every other spike is kept, whatever the rounding."""
     times = np.arange(20) / 20 + offset
     ids = np.zeros(len(times), dtype=np.uint64)
     kept = ~test_module._get_close_spikes(ids, times, 0.1)
     npt.assert_array_equal(kept, np.arange(20) % 2 == 0)
+
+
+@pytest.mark.parametrize("start", [100.0, 1000.0])
+def test_get_close_spikes_keeps_a_float32_train_one_step_apart(start):
+    """A float32 train `dt` apart is kept whole, as Brian2 accepts and fires all of it."""
+    times = (start + np.arange(11) * 0.1).astype(np.float32)
+    ids = np.zeros(len(times), dtype=np.uint64)
+    assert not test_module._get_close_spikes(ids, times, 0.1).any()
+
+
+def test_kept_spikes_are_one_per_brian2_step():
+    """Spikes almost `dt` apart in one Brian2 time step: one is dropped, so Brian2 runs."""
+    ids = np.zeros(2, dtype=np.uint64)
+    times = np.array([0.09990001, 0.19989991])
+    keep = ~test_module._get_close_spikes(ids, times, 0.1)
+    npt.assert_array_equal(keep, [True, False])
+
+    brian2.start_scope()
+    generator = brian2.SpikeGeneratorGroup(
+        1, ids[keep], times[keep] * brian2.units.ms, dt=0.1 * brian2.units.ms
+    )
+    monitor = brian2.SpikeMonitor(generator)
+    brian2.Network(generator, monitor).run(1 * brian2.units.ms)
+    assert monitor.num_spikes == 1
 
 
 # `models/drosophila.json` is a normalised LIF: it resets at 0 V and fires at 1 V, so its

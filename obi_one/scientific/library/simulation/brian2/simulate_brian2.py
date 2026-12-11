@@ -387,33 +387,25 @@ def _population_template(
     return next(iter(templates))
 
 
-def _get_close_spikes(ids: np.ndarray, times: np.ndarray, window: float) -> np.ndarray:
-    """Return mask of spikes less than `window` after the last kept spike of the same cell.
+def _get_close_spikes(ids: np.ndarray, times: np.ndarray, dt: float) -> np.ndarray:
+    """Return mask of spikes in the same Brian2 time step as an earlier spike of the same cell.
 
-    A cell's first spike is kept, and each later one is marked `close` when it comes less than
-    `window` after the last spike of the cell that was kept, so a faster train keeps about one
-    spike per `window`. Spikes `window` apart are kept, whatever the rounding of their times.
+    A `SpikeGeneratorGroup` fires a cell at most once per time step and refuses spikes that
+    break this. It puts a spike at `t` in step `int((t + dt / 1000) / dt)`, in seconds; this
+    bins the times the same way and keeps the first spike of each cell in each step, so a
+    faster train keeps one spike per step and spikes `dt` apart are all kept.
     """
-    # The shortest gap that counts as `window`, with the tolerance of `np.isclose`
-    shortest_gap = window - (1e-8 + 1e-5 * window)
+    # The spike times and time step in seconds, as the SpikeGeneratorGroup and the clock hold them
+    seconds = np.asarray(times * brian2.units.ms)
+    dt_seconds = np.float64(dt) * 1e-3
+    steps = np.asarray((seconds + 1e-3 * dt_seconds) / dt_seconds, dtype=np.int64)
 
     order = np.lexsort((times, ids))
     ids_sorted = ids[order]
-    times_sorted = times[order]
+    steps_sorted = steps[order]
 
-    # A spike at least `window` after the previous spike of its cell is kept, whichever earlier
-    # spikes are. Whether the others are depends on the last kept spike, so they go in order.
     mask = np.zeros(len(ids), dtype=bool)
-    mask[1:] = (ids_sorted[:-1] == ids_sorted[1:]) & (np.diff(times_sorted) < shortest_gap)
-    # The last spike before each close one that is kept whatever came earlier; it is the cell's
-    # own, since the first spike of a cell is never close
-    last_unmasked = np.maximum.accumulate(np.where(mask, -1, np.arange(len(ids))))
-    last_kept = -1
-    for i in np.flatnonzero(mask):
-        previous = max(last_unmasked[i], last_kept)
-        if times_sorted[i] - times_sorted[previous] >= shortest_gap:
-            mask[i] = False
-            last_kept = i
+    mask[1:] = (ids_sorted[:-1] == ids_sorted[1:]) & (steps_sorted[:-1] == steps_sorted[1:])
 
     result_mask = np.empty(len(ids), dtype=bool)
     result_mask[order] = mask
@@ -487,7 +479,7 @@ def _replayed_spikes(
     """The node ids and times of the spikes of `population_name` that input `name` replays.
 
     Spike times are absolute: those outside `[delay, delay + duration)` are dropped, as are the
-    spikes of a node closer than `dt` to the last one kept.
+    spikes of a node after its first in a time step.
     """
     spikes = input_.reader[population_name].get_dict()
     ids, times = spikes["node_ids"], spikes["timestamps"]
@@ -500,9 +492,9 @@ def _replayed_spikes(
             "Input `%s`: no spikes of `%s` in [%s, %s) ms.", name, population_name, start, stop
         )
 
-    mask = np.invert(_get_close_spikes(ids, times, window=dt))
+    mask = np.invert(_get_close_spikes(ids, times, dt))
     L.debug(
-        "Removing %d spikes of %d since they overlap within window dt=%f",
+        "Removing %d spikes of %d: their node already spikes in that time step of %f ms",
         len(mask) - np.sum(mask),
         len(mask),
         dt,
