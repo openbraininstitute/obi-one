@@ -63,7 +63,10 @@ def _exact_synapses_per_cell(group: h5py.Group, size: int, n_edges: int) -> np.n
         return None
     cumulative = np.concatenate([[0], np.cumsum(edges_per_range)])
     counts = cumulative[last] - cumulative[first]
-    counts = np.pad(counts, (0, size - len(counts)))
+    if len(counts) < size:
+        # The index has fewer rows than nodes: the nodes it leaves out get 0 edges, which the
+        # sum check below verifies.
+        counts = np.pad(counts, (0, size - len(counts)))
     if counts.sum() != n_edges:
         return None
     return counts
