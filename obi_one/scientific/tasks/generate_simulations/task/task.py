@@ -23,6 +23,7 @@ from obi_one.scientific.blocks.recordings.extracellular import (
 from obi_one.scientific.blocks.stimuli.brian2_poisson import Brian2DirectPoissonStimulus
 from obi_one.scientific.blocks.stimuli.electric_field import SpatiallyUniformElectricFieldStimulus
 from obi_one.scientific.blocks.stimuli.spike.base import SpikeStimulus
+from obi_one.scientific.blocks.stimuli.spike.spike_file import SpikeFileStimulus
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
 from obi_one.scientific.from_id.circuit_from_id import (
     CircuitFromID,
@@ -168,10 +169,21 @@ class GenerateSimulationTask(Task):
             msg = "Failed to resolve circuit!"
             raise OBIONEError(msg)
 
-    def _add_sonata_simulation_config_inputs(self) -> None:
+    def _add_sonata_simulation_config_inputs(self, db_client: Client | None) -> None:
         self._sonata_config["inputs"] = {}
         for stimulus in self.config.stimuli.values():
-            if isinstance(stimulus, SpikeStimulus):
+            if isinstance(stimulus, SpikeFileStimulus):
+                self._sonata_config["inputs"].update(
+                    stimulus.config(
+                        circuit=self._circuit,  # ty:ignore[invalid-argument-type]
+                        sonata_simulation_config_directory=self.config.coordinate_output_root,
+                        simulation_length=self.config.initialize.simulation_length,  # ty:ignore[invalid-argument-type]
+                        db_client=db_client,
+                        default_timestamps=DEFAULT_TIMESTAMPS,  # ty:ignore[invalid-argument-type]
+                        default_target_neuron_set_reference=self._default_neuron_set_ref(),
+                    )
+                )
+            elif isinstance(stimulus, SpikeStimulus):
                 self._sonata_config["inputs"].update(
                     stimulus.config(
                         circuit=self._circuit,  # ty:ignore[unknown-argument, invalid-argument-type]
@@ -657,6 +669,20 @@ class GenerateSimulationTask(Task):
                 )
                 raise ConfigValidationError(msg)
 
+    def _check_spike_files_belong_to_circuit(self, db_client: Client, circuit_id: str) -> None:
+        """Refuse a spike file stimulus whose spike file was uploaded for another circuit."""
+        for stimulus in getattr(self.config, "stimuli", {}).values():
+            if not isinstance(stimulus, SpikeFileStimulus):
+                continue
+            spike_file = stimulus.spike_report_file.entity(db_client=db_client)
+            if spike_file.circuit_id != UUID(circuit_id):
+                msg = (
+                    f"Stimulus '{stimulus.block_name}' uses spike file '{spike_file.id}', which "
+                    f"was uploaded for circuit '{spike_file.circuit_id}', not for the simulated "
+                    f"circuit '{circuit_id}'."
+                )
+                raise ConfigValidationError(msg)
+
     def _link_recording_arrays_to_simulation(self, db_client: Client, array_ids: list[str]) -> None:
         """Link the Simulation entity to the recording arrays its LFP reports read.
 
@@ -741,11 +767,13 @@ class GenerateSimulationTask(Task):
         circuit = getattr(self.config.initialize, "circuit", None)
         if db_client and isinstance(circuit, CircuitFromID):
             self._check_recording_arrays_belong_to_circuit(db_client, circuit.id_str)
+        if db_client and isinstance(circuit, (CircuitFromID, MEModelWithSynapsesCircuitFromID)):
+            self._check_spike_files_belong_to_circuit(db_client, circuit.id_str)
         self._ensure_simulation_target_node_set()
         self._ensure_all_blocks_have_neuron_set_reference_if_neuron_sets_dictionary_exists()
         self.config.validate_recordings(self._circuit)  # ty:ignore[invalid-argument-type]
         self._materialize_location_targets()
-        self._add_sonata_simulation_config_inputs()
+        self._add_sonata_simulation_config_inputs(db_client)
         self._add_sonata_simulation_config_reports(db_client)
         self._add_sonata_simulation_config_manipulations()
         self.config.validate_sonata_config(self._sonata_config, self._circuit)

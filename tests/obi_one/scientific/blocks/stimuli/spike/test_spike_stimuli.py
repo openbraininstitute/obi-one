@@ -15,7 +15,10 @@ from obi_one.scientific.blocks.neuron_sets.id import (
     VirtualPopulationIDNeuronSet,
 )
 from obi_one.scientific.blocks.stimuli.spike import base as spike_base
-from obi_one.scientific.blocks.stimuli.spike.base import SpikeStimulus
+from obi_one.scientific.blocks.stimuli.spike.base import (
+    SpikeStimulus,
+    validate_populations_connect_to_target,
+)
 from obi_one.scientific.blocks.stimuli.spike.fully_synchronous import FullySynchronousSpikeStimulus
 from obi_one.scientific.blocks.stimuli.spike.poisson import PoissonSpikeStimulus
 from obi_one.scientific.blocks.stimuli.spike.sinusoidal_poisson import (
@@ -935,17 +938,17 @@ def _synaptome_like_circuit():
 
 def test_spike_source_without_edges_to_target_is_rejected():
     with pytest.raises(ConfigValidationError, match="have no edges to the target"):
-        SpikeStimulus._validate_source_connects_to_target(
+        validate_populations_connect_to_target(
             circuit=_synaptome_like_circuit(),
-            source_neuron_set=_StubNeuronSet(["cell"]),
+            source_populations=["cell"],
             target_neuron_set=_StubNeuronSet(["cell"]),
         )
 
 
 def test_spike_source_with_edges_to_target_is_accepted():
-    SpikeStimulus._validate_source_connects_to_target(
+    validate_populations_connect_to_target(
         circuit=_synaptome_like_circuit(),
-        source_neuron_set=_StubNeuronSet(["external"]),
+        source_populations=["external"],
         target_neuron_set=_StubNeuronSet(["cell"]),
     )
 

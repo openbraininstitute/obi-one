@@ -28,6 +28,7 @@ from obi_one.scientific.blocks.stimuli.spike.repeating_synchronous import (
 from obi_one.scientific.blocks.stimuli.spike.sinusoidal_poisson import (
     SinusoidalPoissonSpikeStimulus,
 )
+from obi_one.scientific.blocks.stimuli.spike.spike_file import SpikeFileStimulus
 from obi_one.scientific.blocks.stimuli.spike.time_distribution import (
     SpikeTimeDistributionSpikeStimulus,
 )
@@ -77,6 +78,7 @@ _SPIKE_STIMULI = (
     | SinusoidalPoissonSpikeStimulus
     | InterSpikeIntervalDistributionSpikeStimulus
     | SpikeTimeDistributionSpikeStimulus
+    | SpikeFileStimulus
 )
 
 _FIELD_STIMULI = (

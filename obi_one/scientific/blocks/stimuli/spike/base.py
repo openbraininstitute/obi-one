@@ -1,10 +1,11 @@
 from abc import abstractmethod
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import h5py
 import numpy as np
+from numpy.typing import ArrayLike
 from pydantic import Field, NonNegativeFloat
 
 from obi_one.core.exception import ConfigValidationError
@@ -92,10 +93,10 @@ class SpikeStimulus(StimulusWithTimestamps):
 
         # Connectivity is only stored in the edge files, which may not have been staged.
         if circuit.has_staged_edges:
-            self._validate_source_connects_to_target(
-                circuit=circuit,
-                source_neuron_set=source_neuron_set,  # ty:ignore[invalid-argument-type]
-                target_neuron_set=target_neuron_set,  # ty:ignore[invalid-argument-type]
+            validate_populations_connect_to_target(
+                circuit,
+                source_neuron_set.get_populations(circuit),  # ty:ignore[unresolved-attribute]
+                target_neuron_set,  # ty:ignore[invalid-argument-type]
             )
         spike_file_relative_path = self.generate_spikes(
             circuit=circuit,
@@ -111,34 +112,6 @@ class SpikeStimulus(StimulusWithTimestamps):
         )
 
         return sonata_config
-
-    @staticmethod
-    def _validate_source_connects_to_target(
-        circuit: Circuit,
-        source_neuron_set: NeuronSet,
-        target_neuron_set: NeuronSet,
-    ) -> None:
-        """Check that the source population(s) have edges to the target population(s).
-
-        Spikes are replayed through those edges, so a source without any has nothing to drive.
-        """
-        source_populations = source_neuron_set.get_populations(circuit)
-        target_populations = set(target_neuron_set.get_populations(circuit))
-        edges = circuit.sonata_circuit.edges
-        connected = {
-            edges[name].source.name
-            for name in edges.population_names
-            if edges[name].target.name in target_populations
-        }
-        unconnected = [pop for pop in source_populations if pop not in connected]
-        if unconnected:
-            msg = (
-                f"Spike stimulus source population(s) {unconnected} have no edges to the "
-                f"target population(s) {sorted(target_populations)}, so the spikes cannot be "
-                "replayed. Choose a source neuron set whose population is connected to the "
-                f"target (populations with edges to the target: {sorted(connected)})."
-            )
-            raise ConfigValidationError(msg)
 
     def generate_spikes(
         self,
@@ -196,17 +169,11 @@ class SpikeStimulus(StimulusWithTimestamps):
             msg = f"Spike file not found: {spike_file_absolute_path}"
             raise FileNotFoundError(msg)
 
-        sonata_config = {}
-        sonata_config[self.block_name] = {
-            SONATA.DELAY: 0.0,  # If present, the simulation filters times before the delay
-            SONATA.DURATION: simulation_length,
-            SONATA.NODE_SET: target_neuron_set.block_name,
-            SONATA.MODULE: SONATA.SPIKE_STIMULUS_MODULE,
-            SONATA.INPUT_TYPE: SONATA.SPIKE_STIMULUS_INPUT_TYPE,
-            SONATA.SPIKE_FILE: str(spike_file_relative_path),
+        return {
+            self.block_name: synapse_replay_input(
+                spike_file_relative_path, simulation_length, target_neuron_set
+            )
         }
-
-        return sonata_config
 
     @abstractmethod
     def generate_spikes_by_gid(self, source_gids: list[int]) -> dict[int, list[float]]:
@@ -221,26 +188,15 @@ class SpikeStimulus(StimulusWithTimestamps):
 
         Spike file format specs: https://github.com/AllenInstitute/sonata/blob/master/docs/SONATA_DEVELOPER_GUIDE.md#spike-file
         """
-        out_path = Path(spike_file).parent
-        if not out_path.exists():
-            out_path.mkdir(parents=True)
-
-        with h5py.File(spike_file, "w") as f:
-            for population, spikes_by_gid in spikes_by_population.items():
-                times = []
-                gids = []
-                for gid, spike_times in spikes_by_gid.items():
-                    times.extend(spike_times)
-                    gids.extend([gid] * len(spike_times))
-
-                sort_idx = np.argsort(times, kind="stable")
-                sorted_times = np.array(times, dtype=np.float64)[sort_idx]
-                sorted_gids = np.array(gids, dtype=np.uint64)[sort_idx]
-
-                pop = f.create_group(f"/spikes/{population}")
-                ts = pop.create_dataset("timestamps", data=sorted_times)
-                pop.create_dataset("node_ids", data=sorted_gids)
-                ts.attrs["units"] = "ms"
+        spike_arrays_by_population = {}
+        for population, spikes_by_gid in spikes_by_population.items():
+            times = []
+            gids = []
+            for gid, spike_times in spikes_by_gid.items():
+                times.extend(spike_times)
+                gids.extend([gid] * len(spike_times))
+            spike_arrays_by_population[population] = (gids, times)
+        write_spike_arrays(spike_arrays_by_population, spike_file)
 
 
 class ChunkedSpikeStimulus(SpikeStimulus):
@@ -264,3 +220,65 @@ class ChunkedSpikeStimulus(SpikeStimulus):
     def write_spikes(self, gids_by_population: dict[str, list[int]], spike_file: Path) -> None:
         n_sources = sum(len(gids) for gids in gids_by_population.values())
         write_spike_chunks(gids_by_population, self.spike_chunks(n_sources), spike_file)
+
+
+def write_spike_arrays(
+    spike_arrays_by_population: Mapping[str, tuple[ArrayLike, ArrayLike]],
+    spike_file: Path,
+) -> None:
+    """Writes `(node_ids, timestamps)` of each population to a SONATA spike file, sorted by time."""
+    Path(spike_file).parent.mkdir(parents=True, exist_ok=True)
+
+    with h5py.File(spike_file, "w") as f:
+        for population, (node_ids, times) in spike_arrays_by_population.items():
+            sort_idx = np.argsort(times, kind="stable")
+            sorted_times = np.asarray(times, dtype=np.float64)[sort_idx]
+            sorted_gids = np.asarray(node_ids, dtype=np.uint64)[sort_idx]
+
+            pop = f.create_group(f"/spikes/{population}")
+            ts = pop.create_dataset("timestamps", data=sorted_times)
+            pop.create_dataset("node_ids", data=sorted_gids)
+            ts.attrs["units"] = "ms"
+
+
+def synapse_replay_input(
+    spike_file_relative_path: Path,
+    simulation_length: NonNegativeFloat,
+    target_neuron_set: NeuronSet,
+) -> dict:
+    """Returns the SONATA input replaying a spike file onto a target neuron set."""
+    return {
+        SONATA.DELAY: 0.0,  # If present, the simulation filters times before the delay
+        SONATA.DURATION: simulation_length,
+        SONATA.NODE_SET: target_neuron_set.block_name,
+        SONATA.MODULE: SONATA.SPIKE_STIMULUS_MODULE,
+        SONATA.INPUT_TYPE: SONATA.SPIKE_STIMULUS_INPUT_TYPE,
+        SONATA.SPIKE_FILE: str(spike_file_relative_path),
+    }
+
+
+def validate_populations_connect_to_target(
+    circuit: Circuit,
+    source_populations: list[str],
+    target_neuron_set: NeuronSet,
+) -> None:
+    """Check that the source population(s) have edges to the target population(s).
+
+    Spikes are replayed through those edges, so a source without any has nothing to drive.
+    """
+    target_populations = set(target_neuron_set.get_populations(circuit))
+    edges = circuit.sonata_circuit.edges
+    connected = {
+        edges[name].source.name
+        for name in edges.population_names
+        if edges[name].target.name in target_populations
+    }
+    unconnected = [pop for pop in source_populations if pop not in connected]
+    if unconnected:
+        msg = (
+            f"Spike stimulus source population(s) {unconnected} have no edges to the "
+            f"target population(s) {sorted(target_populations)}, so the spikes cannot be "
+            "replayed. Choose a source neuron set whose population is connected to the "
+            f"target (populations with edges to the target: {sorted(connected)})."
+        )
+        raise ConfigValidationError(msg)
