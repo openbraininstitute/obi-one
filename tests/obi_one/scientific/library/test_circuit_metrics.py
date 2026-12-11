@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+from entitysdk.exception import EntitySDKError
 from entitysdk.types import FetchFileStrategy
 
 from obi_one.scientific.library.circuit_constants import (
@@ -14,6 +15,7 @@ from obi_one.scientific.library.circuit_constants import (
     NodePopulationType,
 )
 from obi_one.scientific.library.circuit_metrics import (
+    TemporaryAsset,
     _build_edge_populations,
     _build_node_populations,
     get_circuit_metrics,
@@ -134,3 +136,17 @@ class TestBuildEdgePopulations:
         )
         assert result[0] is not None
         assert result[0].population_type == EdgePopulationType.electrical
+
+
+def test_temporary_asset_cleans_up_when_fetch_fails():
+    """A failed download removes the temporary folder and re-raises the entitysdk error."""
+    client = MagicMock()
+    client.fetch_file.side_effect = EntitySDKError("download failed")
+    temporary_asset = TemporaryAsset(
+        Path("circuit_config.json"), client, str(uuid4()), str(uuid4())
+    )
+
+    with pytest.raises(EntitySDKError, match="download failed"), temporary_asset:
+        pass
+
+    assert not Path(temporary_asset.temp_dir.name).exists()
