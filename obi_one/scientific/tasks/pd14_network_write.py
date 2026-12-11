@@ -312,7 +312,7 @@ class PD14NetworkWriteTask(Task):
 
         # Build circuit name and description
         campaign_str = self.config.info.campaign_name.replace(" ", "-")
-        circuit_name = f"PD14_{campaign_str}"  # ty:ignore[unresolved-attribute]
+        circuit_name = f"PD14_{campaign_str}"
         params = self.config.single_coordinate_scan_params.scan_params
         instance_info = ", ".join(f"{p.location_str}={p.value}" for p in params)
         if len(params) > 0:
@@ -326,8 +326,8 @@ class PD14NetworkWriteTask(Task):
             name=circuit_name,
             description=circuit_descr,
             build_category=types.CircuitBuildCategory.computational_model,
-            brain_region=isocortex,  # ty:ignore[unresolved-attribute, invalid-argument-type]
-            subject=mouse,  # ty:ignore[unresolved-attribute, invalid-argument-type]
+            brain_region=isocortex,
+            subject=mouse,
             target_simulator=types.TargetSimulator.NEST,
             experiment_date=None,
             license=None,  # TODO: Specify
@@ -342,7 +342,7 @@ class PD14NetworkWriteTask(Task):
     def execute(
         self,
         *,
-        db_client: Client | None = None,  # ty:ignore[invalid-parameter-default]
+        db_client: Client | None = None,
         entity_cache: bool = False,  # ruff: ignore[unused-method-argument]
         execution_activity_id: str | None = None,
     ) -> None:
