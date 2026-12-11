@@ -451,13 +451,13 @@ def test_linear_current_stim():
     sc = libsonata.SimulationConfig(json.dumps(config), ".")
     t = test_module.Linear(sc.input("linear"))
     res = t._get_currents(dt=1, simulation_length=5)
-    npt.assert_array_equal(res, [0.0, 1.0, 2.0, 3.0, 4.0, 0.0])
+    npt.assert_array_equal(res, [0.0, 1.0, 2.0, 3.0, 0.0, 0.0])
 
     config["inputs"]["linear"]["delay"] = 1
     sc = libsonata.SimulationConfig(json.dumps(config), ".")
     t = test_module._create_input(sc.input("linear"))
     res = t._get_currents(dt=1, simulation_length=5)
-    npt.assert_array_equal(res, [0.0, 0.0, 1.0, 2.0, 3.0, 4.0])
+    npt.assert_array_equal(res, [0.0, 0.0, 1.0, 2.0, 3.0, 0.0])
 
 
 def _linear_currents(amp_start, amp_end, delay, duration, simulation_length, dt):
@@ -483,26 +483,53 @@ def _linear_currents(amp_start, amp_end, delay, duration, simulation_length, dt)
 
 @pytest.mark.parametrize("dt", [1.0, 0.1])
 def test_linear_current_stim_ends_after_duration(dt):
-    """A step from 200 to 800 ms in a 1000 ms run stops at 800 ms, not at the end of the run."""
+    """A step from 200 to 800 ms is on over [200, 800), as `Pulse` and NEST inject it."""
     res = _linear_currents(1.0, 1.0, 200, 600, 1000, dt)
     on = np.flatnonzero(res) * dt
     assert on[0] == pytest.approx(200)
-    assert on[-1] == pytest.approx(800)
+    assert on[-1] == pytest.approx(800 - dt)
+    assert res.sum() * dt == pytest.approx(600)
 
 
-def test_linear_current_stim_ramp_reaches_amp_end_at_the_end():
-    """A ramp from 0 to 1 nA over 200-600 ms reaches 1 nA at 600 ms and then stops."""
+@pytest.mark.parametrize("dt", [1.0, 0.1])
+def test_linear_and_pulse_inject_the_same_window(dt):
+    """A constant clamp and a single pulse as long as it are on over the same steps."""
+    linear = _linear_currents(1.0, 1.0, 200, 600, 1000, dt)
+    config = {
+        "run": {"tstop": 1000, "dt": dt, "random_seed": 42},
+        "network": str(DATA / "circuit_config.json"),
+        "inputs": {
+            "pulse": {
+                "input_type": "current_clamp",
+                "module": "pulse",
+                "amp_start": 1.0,
+                "width": 600,
+                "frequency": 1,
+                "delay": 200,
+                "duration": 600,
+                "node_set": "0",
+            }
+        },
+    }
+    sc = libsonata.SimulationConfig(json.dumps(config), ".")
+    pulse = test_module.Pulse(sc.input("pulse"))._get_currents(dt, 1000)
+    npt.assert_array_equal(np.flatnonzero(linear), np.flatnonzero(pulse))
+
+
+def test_linear_current_stim_ramp_stops_at_the_end():
+    """A ramp from 0 to 1 nA over 200-600 ms is halfway at 400 ms and off from 600 ms."""
     res = _linear_currents(0.0, 1.0, 200, 400, 1000, 1.0)
     assert res[400] == pytest.approx(0.5)
-    assert res[600] == pytest.approx(1.0)
-    assert not res[601:].any()
+    assert res[599] == pytest.approx(399 / 400)
+    assert not res[600:].any()
 
 
 def test_linear_current_stim_past_the_end_of_the_run():
     """A ramp cut by the end of the run stops at the value it has reached by then."""
-    res = _linear_currents(0.0, 1.0, 600, 800, 1000, 1.0)
-    assert not res[600]
-    assert res[1000] == pytest.approx(0.5)
+    res = _linear_currents(1.0, 2.0, 600, 800, 1000, 1.0)
+    assert not res[599]
+    assert res[600] == pytest.approx(1.0)
+    assert res[1000] == pytest.approx(1.5)
 
 
 # `frequency` is in hertz while `dt`, `delay`, `width` and `duration` are in milliseconds, so a

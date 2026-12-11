@@ -181,23 +181,21 @@ class CurrentStimulator(ABC):
 
 
 class Linear(CurrentStimulator):
-    """A continuous linear injection of current."""
+    """A continuous linear injection of current.
+
+    It is on over ``[delay, delay + duration)``, the window of `Pulse` and of the NEST runner,
+    and ramps from ``amp_start`` at ``delay`` towards ``amp_end`` at ``delay + duration``.
+    """
 
     def _get_currents(self, dt: float, simulation_length: float) -> np.ndarray:
         n_total = math.ceil(simulation_length / dt) + 1
         ret = np.zeros(n_total, dtype=np.float32)
         n_delay = math.ceil(self.config.delay / dt)
-        if self.config.delay + self.config.duration <= simulation_length:
-            n_ramp = math.ceil(self.config.duration / dt) + 1
-            amp_end = self.config.amp_end
-        else:
-            n_ramp = math.ceil((simulation_length - self.config.delay) / dt) + 1
-            amp_end = self.config.amp_start + (
-                simulation_length - self.config.delay
-            ) / self.config.duration * (self.config.amp_end - self.config.amp_start)
-
-        n_ramp = min(n_ramp, n_total - n_delay)
-        ret[n_delay : (n_delay + n_ramp)] = np.linspace(self.config.amp_start, amp_end, n_ramp)
+        n_end = min(math.ceil((self.config.delay + self.config.duration) / dt), n_total)
+        fraction = (np.arange(n_delay, n_end) * dt - self.config.delay) / self.config.duration
+        ret[n_delay:n_end] = (
+            self.config.amp_start + (self.config.amp_end - self.config.amp_start) * fraction
+        )
         return ret
 
 
