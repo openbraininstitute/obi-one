@@ -32,17 +32,17 @@ The layout of an edges file is not trusted. An edge population is counted per ce
 `app/services/resource_estimation/circuit_simulation.py`, with `R` the ranks of a node (`ranks_per_instance`), `M` its memory (`memory_per_instance_gb`), and the counts of the `Simulation`:
 
 ```
-gb_on_every_node      = peak_memory_safety_factor * R * (gb_per_rank + gb_per_replay_spike_per_rank * spikes + gb_per_rank_with_lfp if LFP)
-gb_split_across_nodes = peak_memory_safety_factor * (gb_per_cell * cells + gb_per_synapse * synapses
-                                                     + gb_per_replayed_synapse * replayed + lfp_weights_factor * LFP weights)
-nodes                 = max(ceil(gb_split_across_nodes / ((1 - reserved_node_memory_fraction) * M - gb_on_every_node)), ceil(min_gb_per_cell * cells / M))
+gb_per_node        = peak_memory_safety_factor * R * (gb_per_rank + gb_per_replay_spike_per_rank * spikes + gb_per_rank_with_lfp if LFP)
+gb_shared_by_nodes = peak_memory_safety_factor * (gb_per_cell * cells + gb_per_synapse * synapses
+                                                  + gb_per_replayed_synapse * replayed + lfp_weights_factor * LFP weights)
+nodes              = max(ceil(gb_shared_by_nodes / ((1 - reserved_node_memory_fraction) * M - gb_per_node)), ceil(min_gb_per_cell * cells / M))
 ```
 
 The terms are the fields of the frozen pydantic model `MemoryModel`, whose defaults are the values below; `MEMORY_MODEL` is the instance the estimator uses, and its methods of the same names compute the two parts.
 
-`gb_on_every_node` is paid on every node whatever their number, since every rank holds it. The LFP weights are those of the simulated cells: the weight matrix of each recording array covers its whole circuit (generation refuses arrays of another circuit), so it counts for the simulated share of the circuit's cells, times `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`, up to all of it.
+`gb_per_node` is paid on every node whatever their number, since every rank holds it. The LFP weights are those of the simulated cells: the weight matrix of each recording array covers its whole circuit (generation refuses arrays of another circuit), so it counts for the simulated share of the circuit's cells, times `WORST_CASE_SUBSET_DENSITY_VS_AVERAGE`, up to all of it.
 
-The estimator takes the smallest instance type whose `max_neurons` covers the simulated cells and that can run the simulation. A type refuses it, with an error that says why, if `gb_on_every_node` is more than the usable memory of a node (spike inputs every rank must hold, whatever the number of nodes), or if the nodes are more than `max_instances`; when every type refuses it, the estimate fails with the refusal of the largest. A simulation without a synapse count (`number_synapses` 0: from before the counts, or not countable) gets `uncounted_gb_per_cell` per cell.
+The estimator takes the smallest instance type whose `max_neurons` covers the simulated cells and that can run the simulation. A type refuses it, with an error that says why, if `gb_per_node` is more than the usable memory of a node (spike inputs every rank must hold, whatever the number of nodes), or if the nodes are more than `max_instances`; when every type refuses it, the estimate fails with the refusal of the largest. A simulation without a synapse count (`number_synapses` 0: from before the counts, or not countable) gets `uncounted_gb_per_cell` per cell.
 
 ## Constants
 
