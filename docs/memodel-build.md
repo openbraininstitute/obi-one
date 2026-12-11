@@ -28,7 +28,7 @@ The task:
 
 `done` means the validations ran; each `ValidationResult` says whether its test passed. Failures before the ME-model entity exists leave no ME-model. When any step after the ME-model entity exists fails, the ME-model stays with `validation_status=error` and the activity ends in error. A calibration registered before a later failure stays.
 
-The standalone MEModel validation workflow (`obi_one/scientific/validations/memodel/workflow.py`) also manages the MEModel's `lifecycle_status`. When the downloaded model itself cannot be loaded (`nrnivmodl` exits non-zero on its mechanisms, no `.asc` or `.swc` morphology, NEURON fails building the cell, or `check_simulator()` rejects the configuration), the MEModel is set to `disqualified` and the run fails. A missing `nrnivmodl`, download or calibration errors and bugs in obi-one never disqualify it. A later successful load sets a `disqualified` MEModel back to `active`, as circuit validation does for circuits; other statuses such as `draft` are left unchanged.
+The standalone MEModel validation workflow (`obi_one/scientific/validations/memodel/workflow.py`) also manages the MEModel's `lifecycle_status`. When the downloaded model itself cannot be loaded (invalid `celsius`/`v_init` declarations in its HOC, `nrnivmodl` exits non-zero on its mechanisms, no `.asc` or `.swc` morphology, NEURON fails building the cell, or `check_simulator()` rejects the configuration), the MEModel is set to `disqualified` and the run fails. A missing `nrnivmodl`, download or calibration errors and bugs in obi-one never disqualify it. A later successful load sets a `disqualified` MEModel back to `active`, as circuit validation does for circuits; other statuses such as `draft` are left unchanged.
 
 ## Running
 
