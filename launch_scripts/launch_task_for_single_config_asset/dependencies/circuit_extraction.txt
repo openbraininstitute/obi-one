@@ -2,7 +2,7 @@
 # To update, run: make compile-launch-deps or make upgrade-launch-deps
 # The obi-one pin is updated for each release by .github/workflows/release-pin.yml
 # and kept by compiling.
-obi-one[connectivity,circuit-extraction]==2026.12.6
+obi-one[connectivity,circuit-extraction]==2026.12.10
 annotated-types==0.8.0
 anyio==4.15.1
 asttokens==3.0.2
@@ -33,7 +33,7 @@ debugpy==1.8.22
 deprecation==2.1.0
 distributed==2026.8.0
 efel==5.7.34
-entitysdk==0.22.2
+entitysdk==0.22.3
 executing==2.2.1
 fonttools==4.66.1
 fsspec==2026.9.0
@@ -71,7 +71,7 @@ matplotlib-inline==0.2.2
 mdurl==0.1.2
 more-itertools==11.1.0
 morph-spines==1.1.0
-morph-tool==2.11.3
+morph-tool==2.12.0
 morphio==3.5.1
 mpi4py==4.1.2
 msgpack==1.2.3

@@ -197,7 +197,7 @@ def read_amplitudes_via_inspection(
                 )
                 continue
             values.add(round(estimate_step_amplitude(current_na), round_decimals))
-        amps[protocol_name] = sorted(values)
+        amps[protocol_name] = sorted(v for v in values if math.isfinite(v))
     return amps
 
 
@@ -267,7 +267,7 @@ def read_amplitudes_from_nwb(
                             amps[protocol_name].add(
                                 round(step_amplitude(current_na), round_decimals)
                             )
-    return {p: sorted(v) for p, v in amps.items()}
+    return {p: sorted(a for a in v if math.isfinite(a)) for p, v in amps.items()}
 
 
 def detect_ton_ms(current_na: np.ndarray, dt_ms: float) -> float | None:
