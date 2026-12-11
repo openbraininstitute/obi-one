@@ -24,6 +24,7 @@ _ONSET_NOISE_SAMPLES = 50
 _ONSET_THRESHOLD_FACTOR = 4.5
 _ONSET_THRESHOLD_FLOOR_NA = 1e-5
 _ONSET_BUFFER_MS = 2.0
+_MEDIAN_QUANTILE = 0.5
 _BASELINE_WINDOW = 300
 _MIN_ONSET_SAMPLES = 100
 
@@ -135,10 +136,18 @@ def estimate_step_amplitude(current: np.ndarray) -> float:
     return step - baseline
 
 
-def ends_during_step(current: np.ndarray) -> bool:
-    """Return whether a current trace stops before its step ends, e.g. in an aborted sweep.
+def ends_during_step(current: np.ndarray, *, min_step: float = 0.0) -> bool:
+    """Return whether a step current trace was cut short during its step, e.g. an aborted sweep.
 
-    bluepyefe can't detect the step in such a trace, so nothing can be extracted from it.
+    bluepyefe's ``Step`` eCode can't detect the step in such a trace: its noise estimate
+    includes the last samples, which lie on the step. It then takes the median current of
+    the whole trace as the step amplitude, which is right only when the step covers most of
+    the trace (e.g. a holding current kept until the end of a StartHold sweep). So a trace
+    is reported only if it ends during its step and the step covers less than half of it.
+
+    A trace whose largest deviation from baseline is at most ``min_step`` (same unit as
+    ``current``) has no step, e.g. a zero-amplitude sweep that drifts by one digitiser
+    step, and is never reported. Only meaningful for step-shaped protocols.
     """
     current = np.asarray(current, dtype=float)
     n = len(current)
@@ -146,7 +155,12 @@ def ends_during_step(current: np.ndarray) -> bool:
         return False
     deviation = np.abs(current - np.median(current[: max(1, n // 20)]))
     peak = float(deviation.max())
-    return peak > 0 and float(np.median(deviation[-_ONSET_NOISE_SAMPLES:])) > 0.5 * peak
+    if peak <= min_step:
+        return False
+    on_step = deviation > 0.5 * peak
+    ends_on_step = np.median(deviation[-_ONSET_NOISE_SAMPLES:]) > 0.5 * peak
+    # bluepyefe's fallback amplitude is the median current, i.e. the baseline here.
+    return bool(ends_on_step and on_step.mean() < _MEDIAN_QUANTILE)
 
 
 def read_amplitudes_via_inspection(
@@ -163,8 +177,9 @@ def read_amplitudes_via_inspection(
     extraction time. Current traces are converted with
     :func:`bluepyefe.tools.to_nA` using each trace's ``i_unit``, and amplitudes
     are estimated with :func:`estimate_step_amplitude`. Traces whose unit
-    ``to_nA`` does not recognise, or which end during the step, are skipped. Empty
-    dict on unreadable files or when bluepyefe is not installed.
+    ``to_nA`` does not recognise are skipped, and so are traces of step-shaped
+    protocols (bluepyefe's ``Step`` eCode) that end during the step. Empty dict on
+    unreadable files or when bluepyefe is not installed.
 
     When ``protocol_names`` is given, only file protocols belonging to a
     requested ``Protocol`` class (via ``protocol_class_name_for``) are
@@ -184,15 +199,21 @@ def read_amplitudes_via_inspection(
     except (OSError, NWBInspectionError):
         L.warning("bluepyefe could not inspect NWB file %s", nwb_path)
         return {}
-    if protocol_names is not None:
-        from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocols_and_features.protocols import (  # ruff: ignore[line-too-long, import-outside-top-level]
-            protocol_class_name_for,
-        )
+    from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocols_and_features.protocols import (  # ruff: ignore[line-too-long, import-outside-top-level]
+        StepShapeProtocol,
+        protocol_class_for,
+        protocol_class_name_for,
+    )
 
+    if protocol_names is not None:
         wanted = {cls for p in protocol_names if (cls := protocol_class_name_for(p))}
         protocols = [p for p in protocols if protocol_class_name_for(p) in wanted]
+    # Amplitudes are reported at 10**-round_decimals nA; anything below half of that is no step.
+    min_step = 0.5 * 10**-round_decimals
     amps: dict[str, list[float]] = {}
     for protocol_name in protocols:
+        protocol_class = protocol_class_for(protocol_name)
+        is_step = protocol_class is not None and issubclass(protocol_class, StepShapeProtocol)
         try:
             traces = inspect_nwb(nwb_path, protocol_names=[protocol_name])["traces"]
         except (OSError, NWBInspectionError):
@@ -210,7 +231,7 @@ def read_amplitudes_via_inspection(
                     t.get("i_unit"),
                 )
                 continue
-            if ends_during_step(current_na):
+            if is_step and ends_during_step(current_na, min_step=min_step):
                 L.info("Skipping trace %s of %s: it ends during the step", t.get("id"), nwb_path)
                 continue
             values.add(round(estimate_step_amplitude(current_na), round_decimals))

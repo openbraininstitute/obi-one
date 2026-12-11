@@ -128,6 +128,19 @@ class TestEndsDuringStep:
     def test_no_step(self, n_samples):
         assert not ends_during_step(np.zeros(n_samples))
 
+    def test_step_held_until_the_end(self):
+        """bluepyefe still gets the amplitude when the step covers most of the trace."""
+        current = np.zeros(_N_SAMPLES)
+        current[_STEP_ONSET:] = 0.1
+        assert not ends_during_step(current)
+
+    def test_drift_below_min_step_is_not_a_step(self):
+        """A zero-amplitude sweep that shifts by one digitiser step partway through."""
+        current = np.zeros(_N_SAMPLES)
+        current[-_N_SAMPLES // 3 :] = 0.0002
+        assert ends_during_step(current)
+        assert not ends_during_step(current, min_step=0.0005)
+
 
 class TestReadAmplitudesFromNwb:
     def test_aborted_sweeps_are_not_offered(self, tmp_path, monkeypatch):
@@ -149,6 +162,34 @@ class TestReadAmplitudesFromNwb:
         _write_scala_nwb(path, {"sweep_0": -60.0}, description="IV")
 
         assert read_amplitudes_from_nwb(path, ["IV"]) == {"IV": [-0.06]}
+
+    def test_non_step_protocols_are_not_filtered(self, tmp_path, monkeypatch):
+        """A ramp that is still rising when the recording ends is kept."""
+        ramp = np.zeros(_N_SAMPLES)
+        ramp[_N_SAMPLES - 1000 :] = np.linspace(0, 500.0, 1000)
+        traces = [{"id": "ramp", "current": ramp * 1e-12, "i_unit": "amperes"}]
+        monkeypatch.setattr(
+            bluepyefe.reader,
+            "inspect_nwb",
+            lambda *_, **__: {"protocols": ["Ramp"], "traces": traces},
+        )
+        path = _minimal_non_bbp_nwb(tmp_path / "cell.nwb")
+
+        assert len(read_amplitudes_from_nwb(path, ["Ramp"])["Ramp"]) == 1
+
+    def test_zero_sweep_with_drift_is_offered(self, tmp_path, monkeypatch):
+        """A sub-resolution shift at the end of a zero-amplitude sweep is not a step."""
+        drift = np.zeros(_N_SAMPLES)
+        drift[-_N_SAMPLES // 3 :] = 0.2
+        traces = [{"id": "zero", "current": drift * 1e-12, "i_unit": "amperes"}]
+        monkeypatch.setattr(
+            bluepyefe.reader,
+            "inspect_nwb",
+            lambda *_, **__: {"protocols": ["IV"], "traces": traces},
+        )
+        path = _minimal_non_bbp_nwb(tmp_path / "cell.nwb")
+
+        assert read_amplitudes_from_nwb(path, ["IV"]) == {"IV": [0.0]}
 
     def test_bbp_layout(self, tmp_path):
         path = tmp_path / "cell.nwb"
