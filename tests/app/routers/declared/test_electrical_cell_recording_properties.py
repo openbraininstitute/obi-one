@@ -1,5 +1,4 @@
 from unittest.mock import MagicMock, patch
-from uuid import UUID
 
 import entitysdk.client
 import entitysdk.exception
@@ -156,71 +155,6 @@ def test_mapped_properties_entitysdk_error(recordings):
     response = client.get(
         "/declared/mapped-electrical-cell-recording-properties",
         params={"recording_ids": ["a"]},
-    )
-
-    assert response.status_code == 500
-
-
-@patch(f"{ROUTER_MODULE}.compute_recording_summary_from_nwb")
-def test_summary_is_computed_and_returned(compute):
-    client, db_client = _client()
-    compute.return_value = RecordingSummary(
-        protocols={
-            "sAHP": ProtocolSummary(amp=[0.3], long_amp=[0.08], ton=[25.0]),
-            "IDthresh": ProtocolSummary(amp=[0.2], rheobase=0.2),
-        },
-    )
-
-    response = client.get(
-        "/declared/electrical-cell-recording-summary", params={"recording_id": RECORDING_ID}
-    )
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "version": 1,
-        "units": {"current": "nA", "time": "ms"},
-        "rheobase_efel_settings": {
-            "Threshold": -20.0,
-            "strict_stiminterval": True,
-            "interp_step": 0.025,
-        },
-        "protocols": {
-            "sAHP": {"amp": [0.3], "long_amp": [0.08], "ton": [25.0]},
-            "IDthresh": {"amp": [0.2], "rheobase": 0.2},
-        },
-    }
-    assert db_client.get_entity.call_args.args == (UUID(RECORDING_ID),)
-    db_client.upload_content.assert_not_called()
-
-
-@patch(f"{ROUTER_MODULE}.compute_recording_summary_from_nwb", return_value=None)
-def test_summary_of_a_recording_without_nwb(compute):
-    client, _ = _client()
-
-    response = client.get(
-        "/declared/electrical-cell-recording-summary", params={"recording_id": RECORDING_ID}
-    )
-
-    assert response.status_code == 404
-    compute.assert_called_once()
-
-
-def test_summary_rejects_an_invalid_id():
-    client, _ = _client()
-
-    response = client.get(
-        "/declared/electrical-cell-recording-summary", params={"recording_id": "not-a-uuid"}
-    )
-
-    assert response.status_code == 422
-
-
-def test_summary_entitysdk_error():
-    client, db_client = _client()
-    db_client.get_entity.side_effect = entitysdk.exception.EntitySDKError("boom")
-
-    response = client.get(
-        "/declared/electrical-cell-recording-summary", params={"recording_id": RECORDING_ID}
     )
 
     assert response.status_code == 500

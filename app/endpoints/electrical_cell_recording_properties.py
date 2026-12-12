@@ -1,7 +1,6 @@
 import logging
 from http import HTTPStatus
 from typing import Annotated
-from uuid import UUID
 
 import entitysdk.client
 import entitysdk.exception
@@ -13,7 +12,6 @@ from app.dependencies.entitysdk import get_client
 from app.errors import ApiErrorCode
 from obi_one.db_sdk.db_sdk import (
     amplitudes_by_protocol_class,
-    compute_recording_summary_from_nwb,
     get_electrical_cell_recordings,
     get_recording_summary,
     recording_protocol_classes,
@@ -124,41 +122,3 @@ def mapped_electrical_cell_recording_properties_endpoint(
             for rid, summary in summaries.items()
         },
     }
-
-
-@router.get(
-    "/electrical-cell-recording-summary",
-    summary="Electrical cell recording summary",
-    description=(
-        "Compute the ``recording_summary`` of an ``ElectricalCellRecording`` from its NWB"
-        " file: the distinct amplitudes (nA) and stimulus timing (ms) of each current-clamp"
-        " protocol, and the rheobase of each step protocol. The result is returned, not"
-        " stored; it is what the recording's"
-        " ``recording_summary`` asset holds. The NWB file is downloaded and parsed on"
-        " every call."
-    ),
-)
-def electrical_cell_recording_summary_endpoint(
-    recording_id: Annotated[UUID, Query()],
-    db_client: Annotated[entitysdk.client.Client, Depends(get_client)],
-) -> RecordingSummary:
-    try:
-        recording = db_client.get_entity(recording_id, entity_type=ElectricalCellRecording)
-        summary = compute_recording_summary_from_nwb(db_client, recording)
-    except entitysdk.exception.EntitySDKError as err:
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail={
-                "code": ApiErrorCode.INTERNAL_ERROR,
-                "detail": f"Internal error retrieving electrical cell recording {recording_id}.",
-            },
-        ) from err
-    if summary is None:
-        raise HTTPException(
-            status_code=HTTPStatus.NOT_FOUND,
-            detail={
-                "code": ApiErrorCode.NOT_FOUND,
-                "detail": f"Electrical cell recording {recording_id} has no NWB asset.",
-            },
-        )
-    return summary

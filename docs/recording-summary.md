@@ -119,8 +119,6 @@ content = summary.model_dump_json()
 - A recording should carry one summary. If it has several, the newest is read.
 - A stored summary is not used when it fails validation or has no protocol (e.g. computed
   from a file that could not be read): readers then fall back to the NWB file.
-- `GET /declared/electrical-cell-recording-summary?recording_id=…` computes the summary of
-  a recording from its NWB file and returns it, without storing it.
 - `GET /declared/mapped-electrical-cell-recording-properties` reads each recording's
   stored summary; for a recording without a usable one, it computes the summary from the
   NWB file on every request. A recording whose summary can be neither read nor computed
