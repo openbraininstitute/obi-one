@@ -38,6 +38,7 @@ from obi_one.scientific.library.simulation.nest.constants import (
     split_model_template,
 )
 from obi_one.scientific.library.simulation.nest.nest_import import nest
+from obi_one.scientific.library.simulation.nest.steps import steps_of
 from obi_one.scientific.library.simulation.neuron.schemas import SimulationResults
 from obi_one.scientific.library.simulation.progress import (
     PROGRESS_REPORT_PERIOD_SECONDS,
@@ -799,10 +800,7 @@ class NestSonataNetwork:
         if not self._is_network_built:
             msg = "The network must be built before simulating; call BuildNetwork() first."
             raise RuntimeError(msg)
-        last = round(self.tstop / self.dt)
-        if not math.isclose(last * self.dt, self.tstop, rel_tol=1e-9, abs_tol=1e-9):
-            msg = f"run.tstop ({self.tstop} ms) must be a multiple of run.dt ({self.dt} ms)."
-            raise ValueError(msg)
+        last = steps_of(self.tstop, self.dt, "run.tstop")
         self._prepare_overrides()
         chunk = self._chunk_steps(last)
         progress = SimulationProgress(last * self.dt, period=PROGRESS_REPORT_PERIOD_SECONDS)
