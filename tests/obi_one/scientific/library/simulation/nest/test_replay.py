@@ -114,9 +114,27 @@ def test_input_without_spikes_in_the_window_warns_and_connects_nothing(circuit, 
     assert net.replay_collections == {}
 
 
+def test_spiking_nodes_without_edges_to_the_node_set_warn_and_connect_nothing(circuit, caplog):
+    # input node 1 projects only to exc node 2, which is not in the node set
+    path = circuit.circuit_config.parent / "inputs" / "other.h5"
+    write_spikes(path, "input", [1], [5.0])
+    set_node_sets(circuit, {"exc_first": {"population": "exc", "node_id": [0, 1]}})
+    set_inputs(circuit, {INPUT: replay_input("$BASE_DIR/inputs/other.h5", "exc_first")})
+    with caplog.at_level(logging.WARNING):
+        net = build(circuit)
+    assert (
+        "Input 'input_spikes': no spiking node of 'input' has an edge to node set 'exc_first', "
+        "so the input delivers nothing." in caplog.text
+    )
+    assert net.replay_collections == {}
+    net.Simulate()
+
+
 def test_node_set_without_targets_is_an_error(circuit):
     set_inputs(circuit, {INPUT: replay_input("$BASE_DIR/inputs/input_spikes.h5", "input")})
-    with pytest.raises(ValueError, match="contains no target of the edges that leave 'input'"):
+    with pytest.raises(
+        ValueError, match="contains no node of the populations that the edges leaving 'input' reach"
+    ):
         build(circuit)
 
 

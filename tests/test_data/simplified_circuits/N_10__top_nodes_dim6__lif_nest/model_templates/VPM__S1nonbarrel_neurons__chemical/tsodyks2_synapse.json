@@ -1,0 +1,16 @@
+{
+  "model": "nest:tsodyks2_synapse",
+  "params": {
+    "U": 0.7523924708366394,
+    "u": 0.7523924708366394,
+    "x": 1.0,
+    "tau_rec": 664.2039184570312,
+    "tau_fac": 14.802728652954102
+  },
+  "dynamics_params": {
+    "U": "1",
+    "u": "1",
+    "tau_rec": "ms",
+    "tau_fac": "ms"
+  }
+}

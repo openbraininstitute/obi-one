@@ -4,6 +4,11 @@ TYPE_NEST_CHEMICAL = "nest_chemical"
 NEURON_TYPES = frozenset({TYPE_NEST_POINT})
 NODE_TYPES = NEURON_TYPES | {TYPE_VIRTUAL}
 
+# NEST models without a membrane capacitance, which add an injected current (pA) to dv/dt (mV/ms)
+# as it is. A current clamp acts on their nodes divided by the node attribute CAPACITANCE (pF).
+CAPACITANCE_FREE_MODELS = frozenset({"izhikevich"})
+CAPACITANCE = "C_m"
+
 IGNORED_KEYS = (
     ("run", "spike_threshold"),
     ("run", "integration_method"),

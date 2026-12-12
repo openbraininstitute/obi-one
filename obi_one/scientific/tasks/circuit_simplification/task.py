@@ -3,8 +3,9 @@
 Uses the sonata_simplify pipeline to transform biophysically-detailed circuits into
 simplified point-neuron, single-compartment or reduced multi-compartment circuits while
 preserving network connectivity. The selected algorithm registers exactly one circuit in
-its target simulator format: single_compartment, neuron_reduce and neat_reduction as
-NEURON, point-neuron NEST variants as NEST, and adex_brian2 as Brian2.
+its target simulator format: single_compartment, rossert_detailed, rossert_gif,
+neuron_reduce and neat_reduction as NEURON, point-neuron NEST variants as NEST, and
+adex_brian2 as Brian2.
 """
 
 import json
@@ -14,6 +15,7 @@ import tempfile
 from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
 import bluepysnap as snap
 from entitysdk import Client, models, types
@@ -23,6 +25,7 @@ from pydantic import PrivateAttr
 from obi_one.core.task import Task
 from obi_one.db_sdk import circuit as circuit_db_sdk
 from obi_one.db_sdk.registration import circuit as circuit_registration
+from obi_one.db_sdk.registration.circuit.resolve import get_source_publications
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.sonata_circuit_helpers import (
     write_circuit_node_set_file,
@@ -46,18 +49,41 @@ NEST_EXPORTER_PREFIX = "nest:"
 # Output format of the "nest:<model>" exporters; the sonata-simplify default is stock NEST SONATA.
 NEST_EXTENSION_FORMAT = "sonata-extension"
 
-# Exports registered without bluepysnap SONATA validation. bluepysnap has no schema for the
-# SONATA-extension NEST population types; Brian2 exports are exempted for now as well.
-SIMULATORS_WITHOUT_SONATA_VALIDATION = frozenset(
-    {types.TargetSimulator.NEST, types.TargetSimulator.Brian2}
-)
+# Simulators whose exports are registered without bluepysnap SONATA validation, for when
+# bluepysnap has no schema for their population types. NEST and Brian2 exports are validated.
+SIMULATORS_WITHOUT_SONATA_VALIDATION: frozenset[types.TargetSimulator] = frozenset()
 
 
 def exporter_kwargs(exporter_name: str | None) -> dict[str, str]:
-    """Extra ``Recipe.from_mode`` arguments for an exporter: the NEST output format."""
+    """Extra recipe-target arguments for an exporter: the NEST output format."""
     if exporter_name is not None and exporter_name.startswith(NEST_EXPORTER_PREFIX):
         return {"nest_format": NEST_EXTENSION_FORMAT}
     return {}
+
+
+def simplification_recipe(
+    base_algorithm: str, exporter_name: str | None, params: dict[str, Any]
+) -> Any:
+    """Single-target sonata-simplify recipe for the base algorithm, its exporter and params.
+
+    ``Recipe.from_mode`` passes no algorithm parameters, so a target with parameters is built
+    directly.
+    """
+    recipe_module = import_module("sonata_simplify.recipe")
+    Recipe = getattr(recipe_module, "Recipe")  # ruff: ignore[non-lowercase-variable-in-function, get-attr-with-constant]
+    if not params:
+        return Recipe.from_mode(
+            base_algorithm, exporter=exporter_name, **exporter_kwargs(exporter_name)
+        )
+    RecipeTarget = getattr(recipe_module, "RecipeTarget")  # ruff: ignore[non-lowercase-variable-in-function, get-attr-with-constant]
+    target = RecipeTarget(
+        name=base_algorithm,
+        cell_reducer=base_algorithm,
+        exporter=exporter_name,
+        params=params,
+        **exporter_kwargs(exporter_name),
+    )
+    return Recipe(targets=[target])
 
 
 def simplification_worker_count() -> int:
@@ -91,6 +117,8 @@ class CircuitSimplificationTask(Task):
         export_suffix: str = "",
     ) -> models.Circuit | None:
         """Register a simplified circuit entity with derivation link to parent.
+
+        The parent's publications are linked as ``component_source`` publications.
 
         Args:
             db_client: Entitycore client.
@@ -132,6 +160,7 @@ class CircuitSimplificationTask(Task):
             root=parent.root_circuit_id or parent.id,  # ty:ignore[unresolved-attribute]
             parent=parent,
             derivation_type=DerivationType.circuit_simplification,
+            publications=get_source_publications(db_client, parent.id),  # ty:ignore[unresolved-attribute]
             skip_validation=target_simulator in SIMULATORS_WITHOUT_SONATA_VALIDATION,
         )
 
@@ -189,11 +218,7 @@ class CircuitSimplificationTask(Task):
 
         Returns the node set name, or None if no neuron set is configured.
         """
-        target_neuron_set_ref = self.config.initialize.target_neuron_set
-        if target_neuron_set_ref is None:
-            # Use default: all biophysical neurons
-            target_neuron_set_ref = self.config.default_neuron_set_reference
-
+        target_neuron_set_ref = self.config.target_neuron_set_reference
         if target_neuron_set_ref is None:
             return None
 
@@ -339,7 +364,6 @@ class CircuitSimplificationTask(Task):
             SimplificationPipeline = getattr(  # ruff: ignore[non-lowercase-variable-in-function, get-attr-with-constant]
                 import_module("sonata_simplify.pipeline"), "SimplificationPipeline"
             )
-            Recipe = getattr(import_module("sonata_simplify.recipe"), "Recipe")  # ruff: ignore[non-lowercase-variable-in-function, get-attr-with-constant]
 
             L.info(f"Running simplification with algorithm: {algorithm_name}")
 
@@ -363,9 +387,9 @@ class CircuitSimplificationTask(Task):
                 **algorithm_block.pipeline_kwargs(),
             )
 
-            # Run the pipeline with a recipe that includes the exporter
-            recipe = Recipe.from_mode(
-                base_algorithm, exporter=exporter_name, **exporter_kwargs(exporter_name)
+            # Run the pipeline with a recipe that includes the exporter and recipe params
+            recipe = simplification_recipe(
+                base_algorithm, exporter_name, algorithm_block.recipe_params()
             )
             pipeline.run_recipe(recipe)
 

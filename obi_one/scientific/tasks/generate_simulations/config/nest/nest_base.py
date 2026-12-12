@@ -28,6 +28,7 @@ from obi_one.scientific.library.simulation.nest.constants import (
     NEURON_TYPES,
     NODE_TYPES,
 )
+from obi_one.scientific.library.simulation.nest.steps import steps_of
 from obi_one.scientific.tasks.generate_simulations.config.base import (
     BaseSimulationScanConfig,
     BlockGroup,
@@ -235,13 +236,20 @@ class NestSimulationScanConfig(BaseSimulationScanConfig, abc.ABC):
     def validate_sonata_config(self, sonata_config: dict, circuit: Circuit | None) -> None:
         """Refuse what the NEST runner would refuse, or fail on, when it runs.
 
-        The checks are the runner's own: its parsing of the connection overrides and of a pulse
-        train, and its requirement that a current clamp injects into at least one point neuron.
+        The checks are the runner's own: a Duration that is a whole number of timesteps, its
+        parsing of the connection overrides and of a pulse train, and its requirement that a
+        current clamp injects into at least one point neuron.
         Every neuron set a block uses must also resolve to a neuron: the runner fails on a node
         set that filters on an attribute the circuit lacks, and does nothing with an empty one.
         """
         if circuit is not None:
             self._check_neuron_sets_resolve(circuit)
+
+        tstop = sonata_config["run"]["tstop"]
+        try:
+            steps_of(tstop, self.timestep, "The Duration of a NEST simulation")
+        except ValueError as error:
+            raise ConfigValidationError(str(error)) from error
 
         try:
             connection_overrides.parse_overrides(

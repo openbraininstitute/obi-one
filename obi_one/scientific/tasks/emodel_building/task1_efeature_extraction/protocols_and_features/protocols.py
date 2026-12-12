@@ -630,8 +630,8 @@ _PROTOCOL_CLASSES: tuple[type[Protocol], ...] = tuple(
 )
 
 
-def protocol_class_name_for(stimulus_name: str) -> str | None:
-    """Return the ``Protocol`` subclass name matching a recording's stimulus name.
+def protocol_class_for(stimulus_name: str) -> type[Protocol] | None:
+    """Return the ``Protocol`` subclass matching a recording's stimulus name.
 
     Mirrors BluePyEfe's lookup: the protocol whose ``protocol_name`` is a
     case-insensitive substring of the stimulus name wins, longest name first (so
@@ -641,16 +641,17 @@ def protocol_class_name_for(stimulus_name: str) -> str | None:
     lowered = stimulus_name.lower()
     for cls in _PROTOCOL_CLASSES:
         if cls.protocol_name.lower() in lowered:
-            return cls.__name__
+            return cls
     return None
 
 
-def protocol_class_for(stimulus_name: str) -> type[Protocol] | None:
-    """Return the ``Protocol`` subclass matching a recording's stimulus name."""
-    class_name = protocol_class_name_for(stimulus_name)
-    if class_name is None:
-        return None
-    return next((cls for cls in _PROTOCOL_CLASSES if cls.__name__ == class_name), None)
+def protocol_class_name_for(stimulus_name: str) -> str | None:
+    """Return the name of the ``Protocol`` subclass matching a recording's stimulus name.
+
+    See :func:`protocol_class_for`.
+    """
+    cls = protocol_class_for(stimulus_name)
+    return cls.__name__ if cls is not None else None
 
 
 def protocol_class_by_type(type_name: str) -> type[Protocol] | None:

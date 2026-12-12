@@ -24,6 +24,7 @@ _ONSET_SMOOTH_WIDTH = 85
 _ONSET_NOISE_SAMPLES = 50
 _ONSET_THRESHOLD_FACTOR = 4.5
 _ONSET_THRESHOLD_FLOOR_NA = 1e-5
+_MEDIAN_QUANTILE = 0.5
 _BASELINE_WINDOW = 300
 _MIN_ONSET_SAMPLES = 100
 
@@ -292,6 +293,33 @@ def ecode_class_for(protocol_name: str) -> str | None:
     return getattr(cls, "ecode_class", None) if cls is not None else None
 
 
+def ends_during_step(current: np.ndarray, *, min_step: float = 0.0) -> bool:
+    """Return whether a step current trace was cut short during its step, e.g. an aborted sweep.
+
+    bluepyefe's ``Step`` eCode can't detect the step in such a trace: its noise estimate
+    includes the last samples, which lie on the step. It then takes the median current of
+    the whole trace as the step amplitude, which is right only when the step covers most of
+    the trace (e.g. a holding current kept until the end of a StartHold sweep). So a trace
+    is reported only if it ends during its step and the step covers less than half of it.
+
+    A trace whose largest deviation from baseline is at most ``min_step`` (same unit as
+    ``current``) has no step, e.g. a zero-amplitude sweep that drifts by one digitiser
+    step, and is never reported. Only meaningful for step-shaped protocols.
+    """
+    current = np.asarray(current, dtype=float)
+    n = len(current)
+    if n == 0:
+        return False
+    deviation = np.abs(current - np.median(current[: max(1, n // 20)]))
+    peak = float(deviation.max())
+    if peak <= min_step:
+        return False
+    on_step = deviation > 0.5 * peak
+    ends_on_step = np.median(deviation[-_ONSET_NOISE_SAMPLES:]) > 0.5 * peak
+    # bluepyefe's fallback amplitude is the median current, i.e. the baseline here.
+    return bool(ends_on_step and on_step.mean() < _MEDIAN_QUANTILE)
+
+
 def read_amplitudes_via_inspection(
     nwb_path: Path,
     protocol_names: list[str] | None = None,
@@ -310,7 +338,8 @@ def read_amplitudes_via_inspection(
     :func:`bluepyefe.tools.to_nA` using each trace's ``i_unit``, and amplitudes
     are estimated with :func:`estimate_matchable_amplitude` using each
     protocol's eCode shape. Traces whose unit is not a current unit (not current
-    clamp, see :func:`is_current_clamp_stimulus`) are skipped. Empty dict on
+    clamp, see :func:`is_current_clamp_stimulus`) are skipped, and so are traces of
+    step-shaped protocols (bluepyefe's ``Step`` eCode) that end during the step. Empty dict on
     unreadable files or when bluepyefe is not installed.
 
     When ``protocol_names`` is given, only file protocols belonging to a
@@ -330,21 +359,27 @@ def read_amplitudes_via_inspection(
     except (OSError, NWBInspectionError):
         L.warning("bluepyefe could not inspect NWB file %s", nwb_path)
         return {}
-    if protocol_names is not None:
-        from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocols_and_features.protocols import (  # ruff: ignore[line-too-long, import-outside-top-level]
-            protocol_class_name_for,
-        )
+    from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocols_and_features.protocols import (  # ruff: ignore[line-too-long, import-outside-top-level]
+        StepShapeProtocol,
+        protocol_class_for,
+        protocol_class_name_for,
+    )
 
+    if protocol_names is not None:
         wanted = {cls for p in protocol_names if (cls := protocol_class_name_for(p))}
         protocols = [p for p in protocols if protocol_class_name_for(p) in wanted]
     amps: dict[str, dict[str, Any]] = {}
     for protocol_name in protocols:
         shape = ecode_class_for(protocol_name)
+        protocol_class = protocol_class_for(protocol_name)
+        is_step = protocol_class is not None and issubclass(protocol_class, StepShapeProtocol)
         try:
             traces = inspect_nwb(nwb_path, protocol_names=[protocol_name])["traces"]
         except (OSError, NWBInspectionError):
             continue
-        values, skipped = _inspected_trace_amplitudes(traces, shape, round_decimals)
+        values, skipped = _inspected_trace_amplitudes(
+            traces, shape, round_decimals, skip_ended_steps=is_step
+        )
         if skipped:
             L.info(
                 "Skipped %d non-current-clamp sweeps of %s in %s", skipped, protocol_name, nwb_path
@@ -367,9 +402,13 @@ def _trace_dt_ms(trace: Mapping[str, Any]) -> float | None:
 
 
 def _inspected_trace_amplitudes(
-    traces: list[dict], shape: str | None, round_decimals: int
+    traces: list[dict], shape: str | None, round_decimals: int, *, skip_ended_steps: bool = False
 ) -> tuple[dict[str, Any], int]:
-    """Amplitudes and timing of bluepyefe reader traces, and how many are not current clamp."""
+    """Amplitudes and timing of bluepyefe reader traces, and how many are not current clamp.
+
+    With ``skip_ended_steps`` (step-shaped protocols), traces that end during their step are
+    left out (see :func:`ends_during_step`).
+    """
     from bluepyefe.tools import to_nA  # ruff: ignore[import-outside-top-level]
 
     matchable: set[float] = set()
@@ -383,6 +422,10 @@ def _inspected_trace_amplitudes(
             skipped += 1
             continue
         current_na = to_nA(np.asarray(t["current"], dtype=float), unit)
+        # Amplitudes are reported at 10**-round_decimals nA; anything below half of that is no step.
+        if skip_ended_steps and ends_during_step(current_na, min_step=0.5 * 10**-round_decimals):
+            L.info("Skipping trace %s: it ends during the step", t.get("id"))
+            continue
         dt_ms = _trace_dt_ms(t)
         match, second = estimate_matchable_amplitude(current_na, shape, dt_ms)
         if match is not None:
@@ -391,8 +434,8 @@ def _inspected_trace_amplitudes(
             secondary.add(round(second, round_decimals))
         _add_sweep_timing(timing, current_na, dt_ms, shape)
     values = {
-        "matchable": sorted(matchable),
-        "secondary": sorted(secondary),
+        "matchable": sorted(v for v in matchable if math.isfinite(v)),
+        "secondary": sorted(v for v in secondary if math.isfinite(v)),
         "timing": {key: distinct_times(times) for key, times in timing.items()},
     }
     return values, skipped
@@ -520,8 +563,8 @@ def read_recording_amplitudes(
                     )
     return {
         p: {
-            "matchable": sorted(d["matchable"]),
-            "secondary": sorted(d["secondary"]),
+            "matchable": sorted(v for v in d["matchable"] if math.isfinite(v)),
+            "secondary": sorted(v for v in d["secondary"] if math.isfinite(v)),
             "timing": {key: distinct_times(times) for key, times in d["timing"].items()},
         }
         for p, d in amps.items()

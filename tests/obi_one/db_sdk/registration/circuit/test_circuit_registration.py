@@ -9,7 +9,8 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
-from entitysdk.types import DerivationType
+from entitysdk import models
+from entitysdk.types import DerivationType, PublicationType
 
 from obi_one.db_sdk.registration.circuit import (
     check_hierarchy_species,
@@ -49,6 +50,7 @@ from obi_one.db_sdk.registration.circuit.register import (
     _register_parent_emodel_derivations,
     _resolve_target_simulator,
 )
+from obi_one.db_sdk.registration.circuit.resolve import get_source_publications
 
 from tests.utils import CIRCUIT_DIR
 
@@ -544,6 +546,55 @@ def test_get_publications_not_found():
     client = _mock_client_search([])
     with pytest.raises(ValueError, match="not found"):
         get_publications(client, {"10.1234/test": {"type": "entity_source"}})
+
+
+# --- get_source_publications ---
+
+
+def _publication_link(doi, publication_type):
+    return SimpleNamespace(
+        publication=SimpleNamespace(id=uuid4(), DOI=doi), publication_type=publication_type
+    )
+
+
+def test_get_source_publications_become_component_sources():
+    """Entity and component sources of the source are component sources of the artifact."""
+    links = [
+        _publication_link("10.1234/entity", PublicationType.entity_source),
+        _publication_link("10.1234/component", PublicationType.component_source),
+    ]
+    client = _mock_client_search(links)
+    source_id = uuid4()
+
+    result = get_source_publications(client, source_id)
+
+    assert result == {
+        link.publication.DOI: {"entity": link.publication, "type": PublicationType.component_source}
+        for link in links
+    }
+    client.search_entity.assert_called_once_with(
+        entity_type=models.ScientificArtifactPublicationLink,
+        query={"scientific_artifact__id": source_id},
+    )
+
+
+def test_get_source_publications_skips_applications():
+    """Papers that only apply the source are not linked to the artifact."""
+    links = [
+        _publication_link("10.1234/entity", PublicationType.entity_source),
+        _publication_link("10.1234/application", PublicationType.application),
+    ]
+    client = _mock_client_search(links)
+
+    result = get_source_publications(client, uuid4())
+
+    assert list(result) == ["10.1234/entity"]
+
+
+def test_get_source_publications_without_links():
+    """A source without publications gives none."""
+    client = _mock_client_search([])
+    assert get_source_publications(client, uuid4()) == {}
 
 
 # --- register_derivation ---

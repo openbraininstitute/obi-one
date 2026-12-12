@@ -193,6 +193,9 @@ class SingleConfigMixin:
         # Now load it back into a dict to do some additional modifications
         model_dump = OrderedDict(json.loads(model_dump))
 
+        # One coordinate has no scan type, and the obi-one versions pinned by launch images and
+        # Bluenaas refuse the key when they load this file.
+        model_dump.pop("scan_type", None)
         model_dump["obi_one_version"] = version("obi-one")
         model_dump.move_to_end("scan_output_root", last=False)
         model_dump.move_to_end("coordinate_output_root", last=False)

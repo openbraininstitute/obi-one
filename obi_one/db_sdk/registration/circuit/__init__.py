@@ -11,10 +11,6 @@ from obi_one.db_sdk.registration.circuit.generate import (
     generate_overview_image_asset,
     generate_sim_designer_image_asset,
 )
-from obi_one.db_sdk.registration.circuit.launch_jobs import (
-    submit_circuit_asset_generation_job,
-    submit_circuit_validation_job,
-)
 from obi_one.db_sdk.registration.circuit.lifecycle import (
     is_validation_allowed,
     validation_blocked_detail,
@@ -73,7 +69,5 @@ __all__ = [
     "register_derivation",
     "register_publication_links",
     "register_sonata_circuit_asset",
-    "submit_circuit_asset_generation_job",
-    "submit_circuit_validation_job",
     "validation_blocked_detail",
 ]

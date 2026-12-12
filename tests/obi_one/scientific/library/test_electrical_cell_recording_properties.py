@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from obi_one.scientific.library.electrical_cell_recording_properties import (
+    ends_during_step,
     estimate_step_amplitude,
     read_amplitudes_from_nwb,
     read_protocols_from_nwb,
@@ -115,7 +116,81 @@ class TestEstimateStepAmplitude:
         assert estimate_step_amplitude(np.asarray([])) == pytest.approx(0.0)
 
 
+class TestEndsDuringStep:
+    def test_complete_step(self):
+        assert not ends_during_step(_step_trace(-30.0))
+
+    def test_aborted_step(self):
+        """A sweep cut during its step, on top of a holding current."""
+        assert ends_during_step(_step_trace(-30.0)[: _STEP_ONSET + 200] - 50.0)
+
+    @pytest.mark.parametrize("n_samples", [0, 100])
+    def test_no_step(self, n_samples):
+        assert not ends_during_step(np.zeros(n_samples))
+
+    def test_step_held_until_the_end(self):
+        """bluepyefe still gets the amplitude when the step covers most of the trace."""
+        current = np.zeros(_N_SAMPLES)
+        current[_STEP_ONSET:] = 0.1
+        assert not ends_during_step(current)
+
+    def test_drift_below_min_step_is_not_a_step(self):
+        """A zero-amplitude sweep that shifts by one digitiser step partway through."""
+        current = np.zeros(_N_SAMPLES)
+        current[-_N_SAMPLES // 3 :] = 0.0002
+        assert ends_during_step(current)
+        assert not ends_during_step(current, min_step=0.0005)
+
+
 class TestReadAmplitudesFromNwb:
+    def test_aborted_sweeps_are_not_offered(self, tmp_path, monkeypatch):
+        """Only amplitudes of sweeps that bluepyefe can extract are returned."""
+        traces = [
+            {"id": "complete", "current": _step_trace(-60.0) * 1e-12, "i_unit": "amperes"},
+            {
+                "id": "aborted",
+                "current": _step_trace(-30.0)[: _STEP_ONSET + 200] * 1e-12,
+                "i_unit": "amperes",
+            },
+        ]
+        monkeypatch.setattr(
+            bluepyefe.reader,
+            "inspect_nwb",
+            lambda *_, **__: {"protocols": ["IV"], "traces": traces},
+        )
+        path = tmp_path / "cell.nwb"
+        _write_scala_nwb(path, {"sweep_0": -60.0}, description="IV")
+
+        assert read_amplitudes_from_nwb(path, ["IV"]) == {"IV": [-0.06]}
+
+    def test_non_step_protocols_are_not_filtered(self, tmp_path, monkeypatch):
+        """A ramp that is still rising when the recording ends is kept."""
+        ramp = np.zeros(_N_SAMPLES)
+        ramp[_N_SAMPLES - 1000 :] = np.linspace(0, 500.0, 1000)
+        traces = [{"id": "ramp", "current": ramp * 1e-12, "i_unit": "amperes"}]
+        monkeypatch.setattr(
+            bluepyefe.reader,
+            "inspect_nwb",
+            lambda *_, **__: {"protocols": ["Ramp"], "traces": traces},
+        )
+        path = _minimal_non_bbp_nwb(tmp_path / "cell.nwb")
+
+        assert len(read_amplitudes_from_nwb(path, ["Ramp"])["Ramp"]) == 1
+
+    def test_zero_sweep_with_drift_is_offered(self, tmp_path, monkeypatch):
+        """A sub-resolution shift at the end of a zero-amplitude sweep is not a step."""
+        drift = np.zeros(_N_SAMPLES)
+        drift[-_N_SAMPLES // 3 :] = 0.2
+        traces = [{"id": "zero", "current": drift * 1e-12, "i_unit": "amperes"}]
+        monkeypatch.setattr(
+            bluepyefe.reader,
+            "inspect_nwb",
+            lambda *_, **__: {"protocols": ["IV"], "traces": traces},
+        )
+        path = _minimal_non_bbp_nwb(tmp_path / "cell.nwb")
+
+        assert read_amplitudes_from_nwb(path, ["IV"]) == {"IV": [0.0]}
+
     def test_bbp_layout(self, tmp_path):
         path = tmp_path / "cell.nwb"
         _write_bbp_nwb(path, [-400.0, 400.0])
@@ -147,6 +222,13 @@ class TestReadAmplitudesFromNwb:
         _write_bbp_nwb(path, [400.0], i_unit="volts", v_conversion=1e-3)
         out = read_amplitudes_from_nwb(path, ["Step"])
         assert out["Step"] == []
+
+    def test_bbp_layout_nan_sweep_skipped(self, tmp_path):
+        """A sweep stored as NaN gives no amplitude instead of a NaN."""
+        path = tmp_path / "cell.nwb"
+        _write_bbp_nwb(path, [-400.0, np.nan, 400.0])
+        out = read_amplitudes_from_nwb(path, ["Step"])
+        assert out["Step"] == [-0.4, 0.4]
 
     def test_scala_layout_falls_back_to_bluepyefe(self, tmp_path):
         """Non-BBP files are inspected with bluepyefe's own readers."""
@@ -208,6 +290,15 @@ class TestReadAmplitudesViaInspectionUnits:
 
     def test_unknown_unit_trace_is_skipped(self, tmp_path, monkeypatch):
         traces = [_trace(0.25, "mV"), _trace(0.25, "nA")]
+        monkeypatch.setattr(bluepyefe.reader, "inspect_nwb", _fake_inspect_nwb(traces))
+        path = _minimal_non_bbp_nwb(tmp_path / "cell.nwb")
+        out = read_amplitudes_from_nwb(path, ["GenericStep"])
+        assert out["GenericStep"] == pytest.approx([0.25])
+
+    def test_all_nan_trace_is_skipped(self, tmp_path, monkeypatch):
+        """A sweep stored as all NaN (e.g. an aborted VU sweep) gives no amplitude."""
+        nan_trace = {"id": "t1", "current": np.full(_N_SAMPLES, np.nan), "i_unit": "nA"}
+        traces = [_trace(0.25, "nA"), nan_trace]
         monkeypatch.setattr(bluepyefe.reader, "inspect_nwb", _fake_inspect_nwb(traces))
         path = _minimal_non_bbp_nwb(tmp_path / "cell.nwb")
         out = read_amplitudes_from_nwb(path, ["GenericStep"])
