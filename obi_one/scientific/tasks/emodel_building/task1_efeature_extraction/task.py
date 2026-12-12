@@ -1,15 +1,21 @@
 """Task wrapper for the experimental e-feature extraction step."""
 
 import logging
-import operator
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
 import entitysdk
 
 from obi_one.core.task import Task
+from obi_one.db_sdk.db_sdk import fetch_recording_summary
 from obi_one.scientific.from_id.electrical_cell_recording_from_id import (
     ElectricalCellRecordingFromID,
+)
+from obi_one.scientific.library.recording_summary import (
+    RecordingSummary,
+    compute_recording_summary,
 )
 from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.blocks.protocol_and_feature_selection import (  # ruff: ignore[line-too-long]
     SelectEFeaturesByProtocol,
@@ -20,7 +26,15 @@ from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.blocks.s
 from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.config import (
     EModelEFeatureExtractionSingleConfig,
 )
+from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocols_and_features.efeatures import (  # ruff: ignore[line-too-long]
+    EFeature,
+    OhmicInputResistanceVbSsseFeature,
+    VoltageBaseFeature,
+)
 from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocols_and_features.protocols import (  # ruff: ignore[line-too-long]
+    Protocol,
+    protocol_class_by_type,
+    protocol_class_for,
     protocol_class_name_for,
 )
 from obi_one.utils.filesystem import chdir, create_dir
@@ -36,118 +50,289 @@ RECIPES_RELPATH = "config/recipes.json"
 TARGETS_CONFIG_RELPATH = "config/extract_config/targets.json"
 
 # Fitness weight applied to every target. Amplitudes come from the recordings'
-# discovered values (``AMPLITUDES_BY_PROTOCOL``), so each target should match a
-# trace; the tolerance absorbs the small difference between the endpoint's
-# estimate and the amplitude bluepyefe recomputes as median(current[ton:toff]).
-# It must stay well below the smallest step spacing in typical protocols
-# (~20-50 pA), so 10 pA.
+# summaries (``AmplitudesByProtocol``), so each target should match a trace; the
+# tolerance absorbs the small difference between the summary's amplitude and the one
+# bluepyefe recomputes as median(current[ton:toff]). It must stay well below the
+# smallest step spacing in typical protocols (~20-50 pA), so 10 pA.
 DEFAULT_TARGET_WEIGHT = 1.0
 AMPLITUDE_TOLERANCE = 0.01
+# Tolerance (ms) on SpikeRec's pulse gaps, in absolute and relative mode: the summary
+# stores them as bluepyefe computes them, and BBP SpikeRec protocols space them 10 ms
+# apart.
+PULSE_GAP_TOLERANCE = 1.0
+
+# Features BluePyEModel's threshold-based optimisation reads from the RMP and
+# input-resistance sweeps (see ``TargetsConfiguration.check_presence_RMP_Rin_efeatures``).
+RMP_FEATURES: tuple[type[EFeature], ...] = (VoltageBaseFeature,)
+RIN_FEATURES: tuple[type[EFeature], ...] = (VoltageBaseFeature, OhmicInputResistanceVbSsseFeature)
+
+# bluepyefe's rheobase strategy: the lowest amplitude whose sweep fires. The recording
+# summaries store the rheobase computed the same way, so both agree.
+RHEOBASE_STRATEGY = "absolute"
 
 
-def _nwb_reported_protocol_names(nwb_path: Path) -> list[str]:
-    """Protocol names bluepyefe's reader reports for ``nwb_path``.
+@dataclass(frozen=True)
+class RecordingInput:
+    """One downloaded recording: its NWB path, LJP (mV), summary and entity id."""
 
-    Returns ``[]`` for BBP-layout files (``data_organization`` present), whose
-    ecode names already match the canonical ``protocol_name`` values used in the
-    config, and for files that cannot be inspected. For other layouts the
-    reported names may differ (e.g. Scala files report ``GenericStep`` while the
-    config's canonical name is ``Step``) — the names are fed back into
-    ``files_metadata`` as per-file reader hints.
+    path: Path
+    ljp: float
+    summary: RecordingSummary
+    recording_id: str
+
+    @property
+    def cell_name(self) -> str:
+        """The bluepyefe cell name of the recording: its NWB file name and entity id.
+
+        bluepyefe pools the files of one cell name into one cell, so the name must be
+        unique per recording even when two recordings have the same file name.
+        """
+        return f"{self.path.stem}__{self.recording_id}"
+
+
+def _is_relative(settings: Settings) -> bool:
+    return settings.amplitude_mode == "relative"
+
+
+def _protocol_canonical_name(type_name: str) -> str:
+    """The bluepyefe protocol name (e.g. ``IDthresh``) of a ``Protocol`` type name."""
+    cls = protocol_class_by_type(type_name)
+    if cls is None:
+        msg = f"Unknown protocol type {type_name!r}."
+        raise ValueError(msg)
+    return cls.protocol_name
+
+
+def _used_protocols(
+    selection: SelectEFeaturesByProtocol, settings: Settings
+) -> dict[str, tuple[str, dict]]:
+    """``{protocol_type: (bluepyefe_name, timing_set_in_config)}`` of the protocols read.
+
+    The selected protocols, plus in relative mode the rheobase protocols, which are
+    read for the rheobase even when no feature is extracted from them.
     """
-    import h5py  # ruff: ignore[import-outside-top-level]
-
-    try:
-        with h5py.File(str(nwb_path), "r") as f:
-            if "data_organization" in f:
-                return []
-        from bluepyefe.reader import inspect_nwb  # ruff: ignore[import-outside-top-level]
-
-        return list(inspect_nwb(nwb_path)["protocols"])
-    except (OSError, KeyError, TypeError, ValueError, RuntimeError) as e:
-        L.warning("Could not inspect protocol names of %s: %s", nwb_path, e)
-        return []
+    used = {type(p).__name__: (p.protocol_name, p.stim_timing()) for p in selection.protocols}
+    if _is_relative(settings):
+        for type_name in settings.rheobase_protocols:
+            used.setdefault(type_name, (_protocol_canonical_name(type_name), {}))
+    return used
 
 
-def _reader_protocol_names(
-    reported: list[str],
-    ecode: str,
-    canonical_by_class: dict[str, str],
-) -> list[str]:
-    """Names in ``reported`` that resolve to the canonical protocol ``ecode``.
+def _summary_timing(
+    recording: RecordingInput, raw_names: list[str]
+) -> tuple[dict[str, float], dict[str, list[float]]]:
+    """``(timing, mixed)`` of a protocol in one file, from the recording's summary.
 
-    Includes ``ecode`` itself when the file reports it, plus any alias whose
-    ``Protocol`` subclass (via :func:`protocol_class_name_for`) has ``ecode`` as
-    its ``protocol_name``.
+    bluepyefe takes one timing per protocol and file: ``timing`` holds the keys on
+    which the file's sweeps of the protocol (under all of ``raw_names``) agree, and
+    ``mixed`` the differing values of the others.
     """
-    return sorted(
-        name
-        for name in reported
-        if name == ecode or canonical_by_class.get(protocol_class_name_for(name) or "") == ecode
-    )
+    values: dict[str, set[float]] = {}
+    for raw_name in raw_names:
+        for key, times in recording.summary.protocols[raw_name].timing().items():
+            values.setdefault(key, set()).update(times)
+    timing = {key: next(iter(times)) for key, times in values.items() if len(times) == 1}
+    mixed = {key: sorted(times) for key, times in values.items() if len(times) > 1}
+    return timing, mixed
 
 
 def _build_files_metadata(
-    *,
-    nwb_paths_with_ljp: list[tuple[Path, float]],
-    ecode_timing: dict[str, dict],
-    canonical_by_class: dict[str, str] | None = None,
+    recordings: list[RecordingInput],
+    used_protocols: dict[str, tuple[str, dict]],
 ) -> list[dict]:
-    """Build ``files_metadata`` rows for the NWB datasets (one file per cell).
+    """Build the ``files_metadata`` rows (one file per cell) from the recordings' summaries.
 
-    Each recording carries its own LJP (read from the ``ElectricalCellRecording``
-    entity); the per-protocol stimulus timing in ``ecode_timing`` is shared across
-    cells. Timing left unset is omitted so bluepyefe auto-detects it from the NWB.
+    Each file lists only the used protocols its summary has. Each entry carries the
+    recording's LJP; the protocol name(s) as written in the file when they differ from
+    the bluepyefe name (e.g. ``IDThreshold`` for ``IDthresh``, a reader hint bluepyefe
+    honours over the files-metadata key); and the stimulus timing: set in the config,
+    else detected in that file (see :func:`_summary_timing`), else left to bluepyefe.
 
-    When ``canonical_by_class`` is given, non-BBP files are inspected for the
-    protocol names bluepyefe's reader will report; any name that resolves to a
-    configured ``Protocol`` subclass but differs from its canonical
-    ``protocol_name`` (e.g. ``GenericStep`` vs ``Step``) is stored as the ecode
-    entry's ``protocol_name`` reader hint, which bluepyefe honours over the
-    files_metadata key.
+    Raises:
+        ValueError: a protocol's ``required_timing`` (which bluepyefe cannot detect)
+            is neither set in the config nor detected consistently in a file.
     """
     rows: list[dict] = []
-    for path, ljp in sorted(nwb_paths_with_ljp, key=operator.itemgetter(0)):
-        reported = _nwb_reported_protocol_names(path) if canonical_by_class else []
+    undetermined: list[str] = []
+    for recording in sorted(recordings, key=lambda r: r.path):
         ecodes: dict[str, dict] = {}
-        for ecode, timing in ecode_timing.items():
-            entry = {**timing, "ljp": ljp}
-            if reported and canonical_by_class:
-                names = _reader_protocol_names(reported, ecode, canonical_by_class)
-                if names and names != [ecode]:
-                    entry["protocol_name"] = names if len(names) > 1 else names[0]
-            ecodes[ecode] = entry
-        rows.append({"cell_name": path.stem, "filepath": str(path), "ecodes": ecodes})
+        for type_name, (protocol_name, config_timing) in used_protocols.items():
+            raw_names = sorted(
+                raw
+                for raw in recording.summary.protocols
+                if protocol_class_name_for(raw) == type_name
+            )
+            if not raw_names:
+                continue
+            protocol_class = protocol_class_by_type(type_name)
+            required = protocol_class.required_timing if protocol_class else ()
+            summary_timing, mixed = _summary_timing(recording, raw_names)
+            if set(mixed) - set(config_timing) and not required:
+                # the sweeps differ on a key the config does not set: give bluepyefe
+                # only the config's timing, and it detects the rest per sweep
+                summary_timing = {}
+            entry: dict[str, Any] = {**summary_timing, **config_timing, "ljp": recording.ljp}
+            if missing := [key for key in required if key not in entry]:
+                differing = {key: mixed[key] for key in missing if key in mixed}
+                reason = f"sweeps differ: {differing}" if differing else "not detected"
+                undetermined.append(
+                    f"{recording.path.name} {protocol_name} needs {', '.join(missing)} ({reason})"
+                )
+            elif set(mixed) - set(config_timing):
+                L.warning(
+                    "The %s sweeps of %s have different timings %s: bluepyefe detects them"
+                    " instead. Set the protocol's timing to choose one.",
+                    protocol_name,
+                    recording.path.name,
+                    mixed,
+                )
+            if raw_names != [protocol_name]:
+                entry["protocol_name"] = raw_names if len(raw_names) > 1 else raw_names[0]
+            ecodes[protocol_name] = entry
+        rows.append(
+            {
+                "cell_name": recording.cell_name,
+                "filepath": str(recording.path),
+                "ecodes": ecodes,
+            }
+        )
+    if undetermined:
+        msg = (
+            f"No single stimulus timing for {'; '.join(undetermined)}. bluepyefe cannot"
+            " detect these times for this stimulus and would fail or use fixed defaults."
+            " Set the protocol's timing in the config, or leave these recordings out."
+        )
+        raise ValueError(msg)
     return rows
+
+
+def _warn_missing_rheobases(recordings: list[RecordingInput], settings: Settings) -> None:
+    """Warn about recordings whose summary has no usable rheobase from the rheobase protocols.
+
+    bluepyefe recomputes the rheobases with the configured eFEL settings, so a recording
+    whose summary used other ones (:func:`_warn_rheobase_settings_mismatch`) can still
+    get one (or lose it). bluepyefe leaves a recording without rheobase out of every
+    relative target silently; :func:`_check_extraction` fails on that after extraction.
+    """
+    missing = {
+        recording.path.name: {
+            raw: protocol.rheobase
+            for raw, protocol in recording.summary.protocols.items()
+            if protocol_class_name_for(raw) in settings.rheobase_protocols
+        }
+        for recording in recordings
+        if recording.summary.rheobase_for(settings.rheobase_protocols) is None
+    }
+    if missing:
+        details = "; ".join(
+            f"{name}: {rheobases or 'no such sweeps'}" for name, rheobases in missing.items()
+        )
+        L.warning(
+            "No rheobase from %s in the summaries of %s. Relative amplitudes need every"
+            " recording to have sweeps of these protocols that fire, and none that fires"
+            " at 0 nA or below; extraction fails if bluepyefe finds none either.",
+            ", ".join(settings.rheobase_protocols),
+            details,
+        )
+
+
+def _warn_rheobase_settings_mismatch(recordings: list[RecordingInput], settings: Settings) -> None:
+    """Warn about recordings whose summary's rheobases used other eFEL settings.
+
+    bluepyefe recomputes each recording's rheobase with the configured global eFEL
+    settings, so it can differ from the stored one, and the relative amplitudes offered
+    from the stored rheobases may then match no sweep.
+    """
+    configured = settings.global_efel_settings()
+    differing = {
+        recording.path.name: recording.summary.rheobase_efel_settings
+        for recording in recordings
+        if recording.summary.rheobase_efel_settings != configured
+    }
+    if differing:
+        details = "; ".join(f"{name}: {stored}" for name, stored in differing.items())
+        L.warning(
+            "The rheobases in the summaries of %s were computed with other eFEL settings"
+            " than this extraction's %s. bluepyefe recomputes them with this extraction's,"
+            " so a relative amplitude chosen from the stored rheobases may match no sweep.",
+            details,
+            configured,
+        )
+
+
+def _role_targets(
+    selection: SelectEFeaturesByProtocol, settings: Settings
+) -> list[tuple[Protocol, float, tuple[EFeature, ...]]]:
+    """``(protocol, amplitude, features)`` of the RMP and input-resistance targets.
+
+    A role feature the protocol already selects keeps its setting overrides;
+    otherwise a default instance is used.
+    """
+    targets = []
+    for type_name, amplitude, feature_classes in (
+        (settings.rmp_protocol, settings.rmp_amplitude, RMP_FEATURES),
+        (settings.rin_protocol, settings.rin_amplitude, RIN_FEATURES),
+    ):
+        protocol = selection.protocol_of_type(type_name)
+        if protocol is None:
+            msg = f"{type_name} is not one of the selected protocols."
+            raise ValueError(msg)
+        selected = {feature.efel_name: feature for feature in selection.features_for(protocol)}
+        features = tuple(selected.get(cls.efel_name) or cls() for cls in feature_classes)
+        targets.append((protocol, amplitude, features))
+    return targets
 
 
 def _build_targets(
     selection: SelectEFeaturesByProtocol,
-    global_efel_settings: dict,
+    settings: Settings,
 ) -> tuple[list[dict], list[str]]:
     """Flatten the per-protocol selection into ``bluepyefe.extract`` target rows.
 
-    For every protocol, every ``(amplitude, is_validation)`` pair in
+    For every protocol, every ``(amplitude, is_validation)`` pair of its
     ``extraction_amplitudes`` and every feature in ``selection.features_for(protocol)``
-    yields one target. Each target's ``efel_settings`` apply the cascade
+    yields one target. Amplitudes are in nA, matched within ``AMPLITUDE_TOLERANCE``, or
+    in relative mode in % of rheobase, matched within the settings'
+    ``relative_amplitude_tolerance`` percentage points; a protocol that is not
+    ``amplitude_targeted`` (SpikeRec) is matched on pulse gaps (ms) within
+    ``PULSE_GAP_TOLERANCE`` in both modes. Relative mode also adds the
+    RMP and input-resistance targets threshold-based optimisation needs
+    (:data:`RMP_FEATURES` at ``rmp_amplitude``, :data:`RIN_FEATURES` at
+    ``rin_amplitude``). A feature already targeted at the same protocol and amplitude
+    is not repeated. Each target's ``efel_settings`` apply the cascade
     feature > protocol > global.
     Amplitudes flagged ``is_validation`` are returned as ``{protocol}_{amplitude}``
     validation-protocol names for the recipe.
     """
-    rows: list[dict] = []
+    relative = _is_relative(settings)
+    tolerance = settings.relative_amplitude_tolerance if relative else AMPLITUDE_TOLERANCE
+    global_efel_settings = settings.global_efel_settings()
+    targets: list[tuple[Protocol, float, tuple[EFeature, ...]]] = []
     validation_names: list[str] = []
     for protocol in selection.protocols:
-        protocol_overrides = protocol.efel_settings_overrides()
         features = selection.features_for(protocol)
         for amplitude, is_validation in protocol.extraction_amplitudes:
             if is_validation:
                 validation_names.append(f"{protocol.protocol_name}_{amplitude}")
-            rows.extend(
+            targets.append((protocol, amplitude, features))
+    if relative and targets:
+        targets.extend(_role_targets(selection, settings))
+
+    rows: list[dict] = []
+    seen: set[tuple[str, str, float]] = set()
+    for protocol, amplitude, features in targets:
+        protocol_overrides = protocol.efel_settings_overrides()
+        for feature in features:
+            key = (feature.efel_name, protocol.protocol_name, amplitude)
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append(
                 {
                     "efeature": feature.efel_name,
                     "protocol": protocol.protocol_name,
                     "amplitude": amplitude,
-                    "tolerance": AMPLITUDE_TOLERANCE,
+                    "tolerance": tolerance if protocol.amplitude_targeted else PULSE_GAP_TOLERANCE,
                     "weight": DEFAULT_TARGET_WEIGHT,
                     "efel_settings": {
                         **global_efel_settings,
@@ -155,9 +340,27 @@ def _build_targets(
                         **feature.efel_settings_overrides(),
                     },
                 }
-                for feature in features
             )
     return rows, validation_names
+
+
+def _relative_pipeline_settings(settings: Settings) -> dict:
+    """Pipeline settings that make BluePyEModel extract relative amplitudes.
+
+    With ``extract_absolute_amplitudes`` False and both the RMP and input-resistance
+    protocols named (``{protocol}_{amplitude}``, amplitude in % of rheobase), every
+    extracted protocol becomes a ``ThresholdBasedProtocol``: optimisation and
+    validation then stimulate each e-model at the same % of its own threshold
+    current, found by BluePyEModel's holding and threshold current searches.
+    """
+    rmp = _protocol_canonical_name(settings.rmp_protocol)
+    rin = _protocol_canonical_name(settings.rin_protocol)
+    return {
+        "extract_absolute_amplitudes": False,
+        "name_rmp_protocol": f"{rmp}_{settings.rmp_amplitude}",
+        "name_Rin_protocol": f"{rin}_{settings.rin_amplitude}",
+        "rheobase_strategy_extraction": RHEOBASE_STRATEGY,
+    }
 
 
 def _build_extraction_recipes(
@@ -169,9 +372,10 @@ def _build_extraction_recipes(
 
     Only the ``pipeline_settings`` consumed by ``extract_save_features_protocols``
     are populated — no morphology, mechanisms or model parameters are needed.
-    Amplitudes are absolute (nA), so ``extract_absolute_amplitudes`` is always True.
-    ``efel_settings`` is the global base of the cascade; the per-target overrides in
-    the targets configuration refine it (feature > protocol > global).
+    Amplitudes are absolute (nA) unless ``amplitude_mode`` is relative, which
+    switches to :func:`_relative_pipeline_settings`. ``efel_settings`` is the global
+    base of the cascade; the per-target overrides in the targets configuration refine
+    it (feature > protocol > global).
     """
     pipeline_settings: dict = {
         "path_extract_config": TARGETS_CONFIG_RELPATH,
@@ -186,12 +390,93 @@ def _build_extraction_recipes(
         "minimum_protocol_delay": settings.minimum_protocol_delay,
         "validation_protocols": sorted(set(validation_protocol_names)),
     }
+    if _is_relative(settings):
+        pipeline_settings.update(_relative_pipeline_settings(settings))
     return {
         EMODEL_NAME: {
             "features": EXTRACTED_FEATURES_FILENAME,
             "pipeline_settings": pipeline_settings,
         },
     }
+
+
+class _CellCapture:
+    """A ``map`` replacement that keeps the bluepyefe cells extraction reads.
+
+    BluePyEModel hands its mapper to bluepyefe, which maps the reading of each cell
+    with it. The cells are the objects bluepyefe then computes the rheobases on and
+    groups into targets, so after extraction they tell which recordings were used.
+    """
+
+    def __init__(self) -> None:
+        self.cells: list = []
+
+    def __call__(self, function: Callable, iterable: Iterable) -> list:
+        from bluepyefe.cell import Cell  # ruff: ignore[import-outside-top-level]
+
+        results = list(map(function, iterable))
+        self.cells.extend(result for result in results if isinstance(result, Cell))
+        return results
+
+
+def _target_unit(protocol_name: str, *, relative: bool) -> str:
+    """Unit of a target of the bluepyefe protocol ``protocol_name``."""
+    cls = protocol_class_for(protocol_name)
+    if cls is not None and not cls.amplitude_targeted:
+        return "ms pulse gap"
+    return "% of rheobase" if relative else "nA"
+
+
+def _check_extraction(
+    cells: list,
+    recordings: list[RecordingInput],
+    targets: list[dict],
+    *,
+    relative: bool,
+) -> None:
+    """Report what extraction left out, which bluepyefe does silently.
+
+    Warns for each target amplitude no sweep matched, and fails when a recording
+    contributed to no target at all: no rheobase in relative mode (bluepyefe drops the
+    cell), or no sweep at any selected amplitude.
+    """
+    by_name = {cell.name: cell for cell in cells}
+    amplitudes = sorted({(t["protocol"], t["amplitude"], t["tolerance"]) for t in targets})
+    matched: set[tuple[str, float, float]] = set()
+    unused: dict[str, str] = {}
+    for recording in recordings:
+        cell = by_name.get(recording.cell_name)
+        if cell is None:
+            unused[recording.path.name] = "none of the selected protocols"
+            continue
+        if relative and cell.rheobase is None:
+            unused[recording.path.name] = "no rheobase"
+            continue
+        used = False
+        for protocol, amplitude, tolerance in amplitudes:
+            if any(
+                rec.in_target(amplitude, tolerance, absolute_amplitude=not relative)
+                for rec in cell.get_recordings_by_protocol_name(protocol)
+            ):
+                matched.add((protocol, amplitude, tolerance))
+                used = True
+        if not used:
+            unused[recording.path.name] = "no sweep at the selected amplitudes"
+    for protocol, amplitude, _ in amplitudes:
+        if not any(m[:2] == (protocol, amplitude) for m in matched):
+            L.warning(
+                "No sweep matched the %s target at %s %s.",
+                protocol,
+                amplitude,
+                _target_unit(protocol, relative=relative),
+            )
+    if unused:
+        details = "; ".join(f"{name} ({reason})" for name, reason in unused.items())
+        msg = (
+            f"These recordings contributed to no extraction target: {details}. Choose"
+            " amplitudes they have, or leave them out."
+        )
+        raise ValueError(msg)
 
 
 class EModelEFeatureExtractionTask(Task):
@@ -208,13 +493,20 @@ class EModelEFeatureExtractionTask(Task):
     1. Download the NWB asset of every ``ElectricalCellRecording`` listed in
        ``initialize.electrical_cell_recording`` into ``./ephys_data/<id>/``.
     2. Build ``files_metadata`` + ``targets`` rows from the per-protocol blocks
-       (amplitudes, stimulus timing and the eFEL settings cascade) into a
+       (amplitudes and the eFEL settings cascade) and each recording's
+       ``recording_summary`` (protocol names and stimulus timing per file) into a
        :class:`bluepyemodel.efeatures_extraction.targets_configuration.TargetsConfiguration`.
     3. Write a minimal ``./config/recipes.json`` (extraction ``pipeline_settings``
        only) and store the targets configuration through the local access point.
     4. Run ``extract_save_features_protocols`` on that access point, writing the
        fitness-calculator configuration to ``./extracted_features.json`` for the
-       optimisation stage.
+       optimisation stage, then fail if a recording contributed to no target.
+
+    With relative amplitudes (``amplitude_mode`` relative, % of rheobase) bluepyefe
+    computes each recording's rheobase, and every output protocol is a
+    ``ThresholdBasedProtocol`` backed by
+    RMP, input-resistance, holding and threshold current targets, so optimisation
+    and validation stimulate each e-model relative to its own threshold current.
     """
 
     name: ClassVar[str] = "EModel EFeature Extraction"
@@ -228,59 +520,78 @@ class EModelEFeatureExtractionTask(Task):
         self,
         ephys_data_root: Path,
         db_client: entitysdk.client.Client,
-    ) -> list[tuple[Path, float]]:
-        """Download each recording's NWB asset and return ``(path, ljp)`` pairs."""
-        downloaded: list[tuple[Path, float]] = []
+    ) -> list[RecordingInput]:
+        """Download each recording's NWB asset and get its summary and LJP.
+
+        The summary is the recording's ``recording_summary`` asset, or, for a recording
+        without a usable one (see ``fetch_recording_summary``), computed from the
+        downloaded NWB file with this extraction's global eFEL settings (not uploaded).
+        """
+        downloaded: list[RecordingInput] = []
         for recording in self.config.initialize.electrical_cell_recording:
             if not isinstance(recording, ElectricalCellRecordingFromID):
                 msg = f"Expected ElectricalCellRecordingFromID, got {type(recording).__name__}."
                 raise TypeError(msg)
-            target_dir = ephys_data_root / recording.id_str
-            path = recording.download_nwb_asset(dest_dir=target_dir, db_client=db_client)
-            ljp = recording.entity(db_client=db_client).ljp
-            downloaded.append((path, ljp))
+            path = recording.download_nwb_asset(
+                dest_dir=ephys_data_root / recording.id_str, db_client=db_client
+            )
+            entity = recording.entity(db_client=db_client)
+            summary = fetch_recording_summary(db_client, entity)
+            if summary is None:
+                L.info("Recording %s has no summary: computing it from %s", entity.id, path.name)
+                summary = compute_recording_summary(
+                    path, efel_settings=self.config.settings.global_efel_settings()
+                )
+            downloaded.append(
+                RecordingInput(
+                    path=path, ljp=entity.ljp, summary=summary, recording_id=recording.id_str
+                )
+            )
         return downloaded
 
     def _build_targets_configuration(
-        self, downloaded: list[tuple[Path, float]]
-    ) -> tuple[Any, list[str]]:
+        self, recordings: list[RecordingInput]
+    ) -> tuple[Any, list[dict], list[str]]:
         """Assemble the BluePyEModel ``TargetsConfiguration`` from the recordings.
 
-        Stimulus timing and amplitudes come from the per-protocol config (the
-        amplitudes were discovered up front via the mapped-properties endpoint), so
-        the NWBs only need downloading — no timing or amplitude discovery happens
-        here. Returns the configuration and the validation-protocol names.
+        Amplitudes come from the per-protocol config; protocol names and stimulus timing
+        per file from the recordings' summaries, so no NWB file is read here. In
+        relative mode the ``rheobase_protocols`` become the configuration's
+        ``protocols_rheobase``, and recordings whose summary has no rheobase or one
+        computed with other eFEL settings are reported first
+        (:func:`_warn_missing_rheobases`, :func:`_warn_rheobase_settings_mismatch`).
+        Returns the configuration, the target rows and the validation-protocol names.
         """
         from bluepyemodel.efeatures_extraction.targets_configuration import (  # ruff: ignore[import-outside-top-level]
             TargetsConfiguration,
         )
 
         selection = self.config.efeatures_by_protocol.selection
-        ecode_timing = {p.protocol_name: p.stim_timing() for p in selection.protocols}
-        canonical_by_class = {type(p).__name__: p.protocol_name for p in selection.protocols}
-
-        files = _build_files_metadata(
-            nwb_paths_with_ljp=downloaded,
-            ecode_timing=ecode_timing,
-            canonical_by_class=canonical_by_class,
-        )
-        if not files:
+        settings = self.config.settings
+        if not recordings:
             msg = "No NWB ephys files were downloaded for extraction."
             raise FileNotFoundError(msg)
 
-        targets, validation_names = _build_targets(
-            selection, self.config.settings.global_efel_settings()
-        )
+        targets, validation_names = _build_targets(selection, settings)
         if not targets:
             msg = (
-                "No extraction targets were built: `extraction_amplitudes` is empty "
-                "for every configured protocol. Populate the amplitudes from the "
-                "recordings (mapped-electrical-cell-recording-properties endpoint) "
-                "before launching the task."
+                "No extraction targets were built: `extraction_amplitudes` is empty for"
+                " every configured protocol. Populate the amplitudes from the recordings"
+                " (mapped-electrical-cell-recording-properties endpoint) before"
+                " launching the task."
             )
             raise ValueError(msg)
-        configuration = TargetsConfiguration(files=files, targets=targets, protocols_rheobase=[])
-        return configuration, validation_names
+
+        protocols_rheobase: list[str] = []
+        if _is_relative(settings):
+            _warn_rheobase_settings_mismatch(recordings, settings)
+            _warn_missing_rheobases(recordings, settings)
+            protocols_rheobase = [_protocol_canonical_name(t) for t in settings.rheobase_protocols]
+        files = _build_files_metadata(recordings, _used_protocols(selection, settings))
+        configuration = TargetsConfiguration(
+            files=files, targets=targets, protocols_rheobase=protocols_rheobase
+        )
+        return configuration, targets, validation_names
 
     def execute(
         self,
@@ -302,11 +613,14 @@ class EModelEFeatureExtractionTask(Task):
             db_client=db_client, execution_activity_id=execution_activity_id
         )
 
-        # 1. Download the NWB ephys assets from entitycore (with per-recording LJP).
-        downloaded = self._download_recordings(coord_root / "ephys_data", db_client)
+        # 1. Download the NWB ephys assets from entitycore, with each recording's LJP
+        #    and summary.
+        recordings = self._download_recordings(coord_root / "ephys_data", db_client)
 
         # 2. Build the targets configuration + collect validation-protocol names.
-        targets_configuration, validation_names = self._build_targets_configuration(downloaded)
+        targets_configuration, targets, validation_names = self._build_targets_configuration(
+            recordings
+        )
 
         # 3. Write a minimal BluePyEModel recipe so extraction runs through the
         #    local access point rather than calling bluepyefe directly.
@@ -323,7 +637,9 @@ class EModelEFeatureExtractionTask(Task):
 
         # 4. Run BluePyEModel's extraction. chdir so the local access point anchors
         #    its relative paths (recipes, targets config, figures, extracted
-        #    features) to the coordinate working directory.
+        #    features) to the coordinate working directory. The mapper keeps the
+        #    bluepyefe cells for the check of what extraction left out.
+        capture = _CellCapture()
         with chdir(coord_root):
             access_point = get_access_point(
                 access_point="local",
@@ -332,7 +648,13 @@ class EModelEFeatureExtractionTask(Task):
                 final_path="final.json",
             )
             access_point.store_targets_configuration(targets_configuration)
-            extract_save_features_protocols(access_point=access_point, mapper=map)
+            extract_save_features_protocols(access_point=access_point, mapper=capture)
+        _check_extraction(
+            capture.cells,
+            recordings,
+            targets,
+            relative=_is_relative(self.config.settings),
+        )
 
         # 5. Register TaskResult entity and upload assets to entitycore.
         #    A failure here must fail the task: without a TaskResult the run has no output.

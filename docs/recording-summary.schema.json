@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ElectricalCellRecording recording_summary asset",
+  "type": "object",
+  "required": ["version", "units", "rheobase_efel_settings", "protocols"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "units": {
+      "type": "object",
+      "required": ["current", "time"],
+      "additionalProperties": false,
+      "properties": {
+        "current": { "const": "nA", "description": "Unit of every amp, amp2, long_amp and rheobase value." },
+        "time": { "const": "ms", "description": "Unit of every ton, tmid, tmid2 and toff value." }
+      }
+    },
+    "rheobase_efel_settings": {
+      "type": "object",
+      "description": "The eFEL settings every rheobase was computed with, e.g. {\"Threshold\": -20.0, \"strict_stiminterval\": true, \"interp_step\": 0.025} (the e-feature extraction's global defaults). bluepyefe recomputes the rheobases during extraction with the extraction's own settings.",
+      "additionalProperties": { "type": ["number", "boolean"] }
+    },
+    "protocols": {
+      "type": "object",
+      "description": "Keyed by protocol (eCode) name as written in the NWB file, e.g. \"IDrest\", \"sAHP\", \"GenericStep\". Current-clamp protocols only; voltage-clamp, conductance-clamp and extracellular stimuli are not included.",
+      "additionalProperties": { "$ref": "#/$defs/Protocol" }
+    }
+  },
+  "$defs": {
+    "Amplitudes": {
+      "type": "array",
+      "items": { "type": "number" },
+      "uniqueItems": true,
+      "description": "Distinct values relative to the holding current, across all sweeps and repetitions; sorted, rounded to 0.001 nA. Lists are not paired sweep by sweep."
+    },
+    "Times": {
+      "type": "array",
+      "items": { "type": "number", "minimum": 0 },
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Distinct times from the start of the sweep, detected per sweep; sorted, rounded to 0.01 ms, values within 2 ms counted once. Several values mean the protocol's sweeps differ."
+    },
+    "Protocol": {
+      "type": "object",
+      "required": ["amp"],
+      "additionalProperties": false,
+      "properties": {
+        "amp": { "$ref": "#/$defs/Amplitudes", "minItems": 1 },
+        "amp2": { "$ref": "#/$defs/Amplitudes" },
+        "long_amp": { "$ref": "#/$defs/Amplitudes" },
+        "ton": { "$ref": "#/$defs/Times" },
+        "tmid": { "$ref": "#/$defs/Times" },
+        "tmid2": { "$ref": "#/$defs/Times" },
+        "toff": { "$ref": "#/$defs/Times" },
+        "delta": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "SpikeRec only: distinct gaps (ms) between the current pulses of each sweep with several pulses, as bluepyefe computes them (the sweep's mean gap); sorted, rounded to 0.01 ms. SpikeRec targets are matched on it, not on amp (there the pulse height)."
+        },
+        "rheobase": {
+          "type": ["number", "null"],
+          "description": "Step protocols only (absent for any other): the smallest amp whose sweep fires at least one spike, from this protocol's sweeps alone (bluepyefe 'absolute' strategy with rheobase_efel_settings, read with the stored timing). null if no sweep fires; 0 or below if a sweep fires without current injected."
+        }
+      }
+    }
+  }
+}
