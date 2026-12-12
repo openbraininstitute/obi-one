@@ -11,7 +11,11 @@ from pathlib import Path
 from typing import Any
 
 import entitysdk
-from entitysdk.registration.validation_result import register_validation_result
+from entitysdk.models import ValidationResult
+from entitysdk.registration.validation_result import (
+    register_validation_result,
+    update_validation_result,
+)
 from entitysdk.types import ID
 
 L = logging.getLogger(__name__)
@@ -40,6 +44,24 @@ def flagged_validation_protocols(features_path: Path) -> list[str]:
     return [p["name"] for p in data.get("protocols", []) if p.get("validation")]
 
 
+def mark_validation_protocols(features_path: Path, validation_protocols: list[str]) -> None:
+    """Align each protocol's ``validation`` flag with the chosen validation protocols.
+
+    BluePyEModel skips flagged protocols but filters their e-features by the recipe's
+    ``validation_protocols``; the two must agree or the evaluator cannot be built.
+    """
+    from bluepyemodel.tools.utils import (  # ruff: ignore[import-outside-top-level]
+        are_same_protocol,
+    )
+
+    data = json.loads(features_path.read_text(encoding="utf-8"))
+    for protocol in data.get("protocols", []):
+        protocol["validation"] = any(
+            are_same_protocol(protocol.get("name"), name) for name in validation_protocols
+        )
+    features_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
 def aggregate(scores: list[float], validation_function: str) -> float:
     """Aggregate e-feature scores the way BluePyEModel's validation functions do."""
     from numpy import max as np_max, mean as np_mean  # ruff: ignore[import-outside-top-level]
@@ -53,6 +75,15 @@ def aggregate(scores: list[float], validation_function: str) -> float:
         return float(np_mean(scores))
     msg = f"Unknown validation function {validation_function!r}."
     raise ValueError(msg)
+
+
+def not_validated_summary(reason: str) -> dict:
+    """Summary of an e-feature validation that did not run: failed, with the reason.
+
+    Registered like a real summary, so the EModel shows that it was not validated
+    instead of passing on its analysis figures alone.
+    """
+    return {"passed": False, "not_run": reason, "settings": {}, "protocols": {}}
 
 
 def summarise_model(model: Any, settings: ResolvedValidationSettings) -> dict:
@@ -194,6 +225,53 @@ def score_model_isolated(
         ).result()
 
 
+@dataclass(frozen=True)
+class ValidationResultSpec:
+    """Name, verdict and assets of one ValidationResult to register or update."""
+
+    name: str
+    passed: bool
+    details_text: str
+    figure_files: list[Path] | None = None
+
+
+def validation_result_specs(
+    summary: dict,
+    *,
+    name_suffix: str = "",
+    figure_files: list[Path] | None = None,
+    run_info: dict | None = None,
+) -> list[ValidationResultSpec]:
+    """Describe the overall result and one result per validation protocol.
+
+    ``run_info`` (e.g. the run's date, activity and campaign) is added to every
+    result's details under ``run``.
+    """
+    run = {"run": run_info} if run_info else {}
+    specs = [
+        ValidationResultSpec(
+            name=f"{OVERALL_RESULT_NAME}{name_suffix}",
+            passed=bool(summary["passed"]),
+            details_text=json.dumps({**run, **summary}, indent=2),
+            # no figures keeps the existing ones (entitysdk rejects an empty list)
+            figure_files=figure_files or None,
+        )
+    ]
+    specs.extend(
+        ValidationResultSpec(
+            name=f"{PROTOCOL_RESULT_PREFIX}: {protocol}{name_suffix}",
+            passed=bool(entry["passed"]),
+            details_text=json.dumps(
+                {**run, "protocol": protocol, "settings": summary["settings"], **entry},
+                indent=2,
+            ),
+        )
+        for protocol, entry in summary["protocols"].items()
+        if entry["validation"]
+    )
+    return specs
+
+
 def register_validation_results(
     *,
     client: entitysdk.Client,
@@ -203,35 +281,90 @@ def register_validation_results(
     name_suffix: str = "",
     figure_files: list[Path] | None = None,
 ) -> list[str]:
-    """Register overall and per-validation-protocol results; return the new IDs.
+    """Register overall and per-validation-protocol results; return their IDs.
 
-    entitysdk skips results whose name already exists on the entity.
+    A result whose name already exists on the entity is kept (entitysdk skips it).
     """
-    generated: list[str] = []
-    overall = register_validation_result(
-        client=client,
-        name=f"{OVERALL_RESULT_NAME}{name_suffix}",
-        passed=bool(summary["passed"]),
-        validated_entity_id=validated_entity_id,
-        authorized_public=authorized_public,
-        figure_files=figure_files,
-        details_text=json.dumps(summary, indent=2),
-    )
-    if overall is not None:
-        generated.append(str(overall.id))
-    for protocol, entry in summary["protocols"].items():
-        if not entry["validation"]:
-            continue
-        result = register_validation_result(
+    generated = []
+    for spec in validation_result_specs(
+        summary, name_suffix=name_suffix, figure_files=figure_files
+    ):
+        registered = register_validation_result(
             client=client,
-            name=f"{PROTOCOL_RESULT_PREFIX}: {protocol}{name_suffix}",
-            passed=bool(entry["passed"]),
+            name=spec.name,
+            passed=spec.passed,
             validated_entity_id=validated_entity_id,
             authorized_public=authorized_public,
-            details_text=json.dumps(
-                {"protocol": protocol, "settings": summary["settings"], **entry}, indent=2
-            ),
+            figure_files=spec.figure_files,
+            details_text=spec.details_text,
         )
-        if result is not None:
-            generated.append(str(result.id))
+        if registered is not None:
+            generated.append(str(registered.id))
+    return generated
+
+
+def existing_validation_results(
+    client: entitysdk.Client,
+    specs: list[ValidationResultSpec],
+    validated_entity_id: ID,
+) -> dict[str, list[ValidationResult]]:
+    """Return the visible ValidationResults of the entity named like ``specs``, by name."""
+    return {
+        spec.name: client.search_entity(
+            entity_type=ValidationResult,
+            query={"name": spec.name, "validated_entity_id": validated_entity_id},
+        ).all()
+        for spec in specs
+    }
+
+
+def write_validation_results(
+    *,
+    client: entitysdk.Client,
+    specs: list[ValidationResultSpec],
+    existing: dict[str, list[ValidationResult]],
+    validated_entity_id: ID,
+    authorized_public: bool,
+    generated: list[str] | None = None,
+) -> list[str]:
+    """Update the results in ``existing`` in place and register the others; return their IDs.
+
+    The caller has checked that it may update every result in ``existing``. Each ID is
+    appended to ``generated`` (when given) as soon as it is written, so a caller still
+    has the IDs written before a failure.
+    """
+    generated = [] if generated is None else generated
+    for spec in specs:
+        matches = existing.get(spec.name, [])
+        if len(matches) > 1:
+            msg = (
+                f"{len(matches)} ValidationResults named {spec.name!r} exist for "
+                f"{validated_entity_id}; cannot choose the one to update."
+            )
+            raise ValueError(msg)
+        if matches:
+            result = update_validation_result(
+                client=client,
+                validation_result_id=matches[0].id,
+                passed=spec.passed,
+                figure_files=spec.figure_files,
+                details_text=spec.details_text,
+            )
+        else:
+            result = register_validation_result(
+                client=client,
+                name=spec.name,
+                passed=spec.passed,
+                validated_entity_id=validated_entity_id,
+                authorized_public=authorized_public,
+                figure_files=spec.figure_files,
+                details_text=spec.details_text,
+            )
+            if result is None:
+                msg = (
+                    f"ValidationResult {spec.name!r} of {validated_entity_id} was registered "
+                    "by another run while this one was writing its results."
+                )
+                raise RuntimeError(msg)
+        generated.append(str(result.id))
     return generated

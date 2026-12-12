@@ -39,10 +39,14 @@ from entitysdk.types import (
 )
 
 from obi_one.db_sdk import db_sdk
+from obi_one.scientific.library.memodel_calibration_validation import (
+    registrable_validation_results,
+)
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.config import (
     EModelOptimizationSingleConfig,
 )
 from obi_one.scientific.tasks.emodel_building.validation_scoring import (
+    not_validated_summary,
     register_validation_results,
 )
 
@@ -77,62 +81,98 @@ class RegisteredOptimizationOutputs:
     generated_ids: list[str]
 
 
-def parse_final_json(final_path: Path, emodel_name: str) -> dict:
-    """Parse final.json (written by store_best_model) for score, calibration, iteration.
+def parse_final_json(final_path: Path, emodel_name: str, seed: int) -> dict:
+    """Parse final.json (written by store_best_model) for the model's score and iteration.
 
-    BluePyEModel's ``store_best_model`` writes ``final.json`` at the
-    coordinate output root. Its structure is::
+    BluePyEModel's ``store_best_model`` writes ``final.json`` at the coordinate
+    output root, one entry per optimised model keyed ``{emodel}__{iteration}__{seed}``,
+    or ``{emodel}__{seed}`` without an iteration tag::
 
-        {emodel_name: [{fitness, holding_current, threshold_current, ...}]}
+        {"L5PC__1": {"emodel": "L5PC", "seed": 1, "score": <sum of the objective
+                     scores>, "fitness": {<objective>: <score>}, "iteration": ..., ...}}
+
+    ``final.json`` holds no holding/threshold currents, so those are ``None``; the
+    MEModel calibration computes them.
+
+    Raises ValueError when the file or the seed's scored entry is missing: it is written
+    just before, so either is a bug, and registering a default score would hide it.
 
     Returns a dict with keys: name, total_score, holding_current,
     threshold_current, iteration.
     """
-    defaults = {
-        "name": emodel_name,
-        "total_score": 0.0,
-        "holding_current": None,
-        "threshold_current": None,
-        "iteration": "0",
-    }
     if not final_path.exists():
-        L.warning("final.json not found at %s; using defaults for registration.", final_path)
-        return defaults
+        msg = f"final.json not found at {final_path}."
+        raise ValueError(msg)
 
     data = json.loads(final_path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        return defaults
+    entry = find_emodel_data(data, emodel_name, seed) if isinstance(data, dict) else None
+    if entry is None or entry.get("score") is None:
+        msg = (
+            f"final.json at {final_path} has no scored entry for emodel={emodel_name!r}, "
+            f"seed={seed}."
+        )
+        raise ValueError(msg)
 
-    models = data.get(emodel_name, [])
-    if not models:
-        # Try the placeholder key "emodel" that extraction stage writes
-        models = data.get("emodel", [])
-    if not models:
-        return defaults
-
-    best = models[0] if isinstance(models, list) else models
-    total_score = float(best.get("fitness", best.get("score", 0.0)))
-    holding_current = best.get("holding_current")
-    threshold_current = best.get("threshold_current")
-
-    # Iteration from the model dict or filename convention
-    iteration = str(best.get("iteration", "0"))
-
+    iteration = entry.get("iteration")
     return {
         "name": emodel_name,
-        "total_score": total_score,
-        "holding_current": holding_current,
-        "threshold_current": threshold_current,
-        "iteration": iteration,
+        "total_score": float(entry["score"]),
+        "holding_current": entry.get("holding_current"),
+        "threshold_current": entry.get("threshold_current"),
+        "iteration": "0" if iteration is None else str(iteration),
     }
 
 
 def find_emodel_data(data: dict, emodel_name: str, seed: int) -> dict | None:
     """Return the ``final.json`` entry matching ``emodel_name`` and ``seed``, if any."""
     for entry in data.values():
-        if entry.get("emodel") == emodel_name and entry.get("seed") == seed:
+        if (
+            isinstance(entry, dict)
+            and entry.get("emodel") == emodel_name
+            and entry.get("seed") == seed
+        ):
             return entry
     return None
+
+
+def _figure_kind(figure: Path) -> str:
+    """BluePyEModel figure kind: the stem's suffix after the last ``__``, e.g. ``thumbnail``."""
+    return figure.stem.rsplit("__", maxsplit=1)[-1].split(".")[0]
+
+
+def register_thumbnail_fallback(
+    *,
+    client: entitysdk.Client,
+    validation: dict,
+    emodel_figures: list[Path],
+    emodel_id: ID,
+    authorized_public: bool,
+) -> list[str]:
+    """Register bluecellulab's thumbnail on the EModel if BluePyEModel made none.
+
+    BluePyEModel makes one only with ``plot_thumbnail=True`` and when plotting works;
+    the platform preview looks up ``ValidationResult(name="thumbnail")``. Returns the
+    registered ID, if any.
+    """
+    if any(_figure_kind(figure) == "thumbnail" for figure in emodel_figures):
+        return []
+    figures = [
+        Path(figure)
+        for value in validation.values()
+        if isinstance(value, dict) and value.get("name") == "thumbnail"
+        for figure in value.get("figures", [])
+    ]
+    if not figures:
+        return []
+    result = register_validation_result(
+        client=client,
+        name="thumbnail",
+        passed=True,
+        validated_entity_id=emodel_id,
+        authorized_public=authorized_public,
+        figure_files=figures,
+    )
+    return [] if result is None else [str(result.id)]
 
 
 def write_emodel_optimization_output(
@@ -219,7 +259,7 @@ def upload_optimization_assets(
         )
 
 
-def register_output_entities(  # ruff: ignore[too-many-locals,too-many-statements,complex-structure]
+def register_output_entities(  # ruff: ignore[too-many-locals,too-many-statements]
     config: EModelOptimizationSingleConfig,
     coord_root: Path,
     db_client: entitysdk.Client,
@@ -316,13 +356,13 @@ def register_output_entities(  # ruff: ignore[too-many-locals,too-many-statement
 
     # EModel analysis figures are registered as ValidationResult assets by
     # register_emodel; entitysdk uploads them with extension-preserving names.
-    # Only BluePyEModel figure kinds known to entitysdk are registered.
+    # Only BluePyEModel figure kinds known to entitysdk are registered, including its
+    # thumbnail (thumbnail generation looks up ValidationResult(name="thumbnail") on the
+    # EModel).
     emodel_figures: list[Path] = [
         fp
         for fp in sorted(figures_dir.rglob("*"))
-        if fp.is_file()
-        and fp.suffix in {".pdf", ".png"}
-        and fp.stem.rsplit("__", maxsplit=1)[-1].split(".")[0] in SUFFIX_TO_NAME
+        if fp.is_file() and fp.suffix in {".pdf", ".png"} and _figure_kind(fp) in SUFFIX_TO_NAME
     ]
 
     # --- Register TaskResult ---
@@ -394,7 +434,10 @@ def register_output_entities(  # ruff: ignore[too-many-locals,too-many-statement
         ),
         electrical_cell_recording_ids=trace_ids or [],
         validation_result_figure_files=emodel_figures,
-        validation_result_status=False,
+        # Analysis figures are not tests. The platform's EModel verdict is the AND of
+        # all its ValidationResults, so it comes from the e-feature score validation
+        # registered below.
+        validation_result_status=True,
     )
     L.info("EModel registered: %s", emodel_entity.id)
 
@@ -420,15 +463,16 @@ def register_output_entities(  # ruff: ignore[too-many-locals,too-many-statement
     generated_ids = [str(task_result.id), str(emodel_entity.id), memodel_id]
 
     # --- EModel e-feature score validation (held-out protocols) ---
-    if pipeline_results.emodel_validation is not None:
-        generated_ids.extend(
-            register_validation_results(
-                client=db_client,
-                summary=pipeline_results.emodel_validation,
-                validated_entity_id=emodel_entity.id,
-                authorized_public=authorized_public,
-            )
+    # Always registered: without it the EModel would pass on its analysis figures alone.
+    generated_ids.extend(
+        register_validation_results(
+            client=db_client,
+            summary=pipeline_results.emodel_validation
+            or not_validated_summary("Not validated: e-feature validation did not run."),
+            validated_entity_id=emodel_entity.id,
+            authorized_public=authorized_public,
         )
+    )
 
     # --- MEModel calibration/validation results (computed pre-registration) ---
     if calibration is not None:
@@ -443,32 +487,24 @@ def register_output_entities(  # ruff: ignore[too-many-locals,too-many-statement
         if calibration_result is not None:
             generated_ids.append(str(calibration_result.id))
     if validation is not None:
-        # Thumbnail generation looks up ValidationResult(name="thumbnail") on
-        # the EModel; bluecellulab's thumbnail entry is also registered against
-        # the MEModel below.
-        thumbnail_figures = [
-            Path(figure)
-            for value in validation.values()
-            if isinstance(value, dict) and value.get("name") == "thumbnail"
-            for figure in value.get("figures", [])
-        ]
-        if thumbnail_figures:
-            emodel_thumbnail = register_validation_result(
+        # The bluecellulab validations (with their thumbnail) belong to the MEModel; the
+        # EModel carries its own analysis figures and e-feature validation, and gets
+        # bluecellulab's thumbnail only when BluePyEModel made none.
+        generated_ids.extend(
+            register_thumbnail_fallback(
                 client=db_client,
-                name="thumbnail",
-                passed=True,
-                validated_entity_id=emodel_entity.id,
+                validation=validation,
+                emodel_figures=emodel_figures,
+                emodel_id=emodel_entity.id,
                 authorized_public=authorized_public,
-                figure_files=thumbnail_figures,
             )
-            if emodel_thumbnail is not None:
-                generated_ids.append(str(emodel_thumbnail.id))
+        )
         generated_ids.extend(
             str(result.id)
             for result in register_memodel_validation_results(
                 client=db_client,
                 memodel_id=memodel_entity.id,
-                validation_dict=validation,
+                validation_dict=registrable_validation_results(validation),
                 authorized_public=authorized_public,
             )
         )

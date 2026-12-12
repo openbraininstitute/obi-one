@@ -26,13 +26,17 @@ from obi_one.scientific.tasks.emodel_building.task3_emodel_validation import (
 from obi_one.scientific.tasks.emodel_building.task3_emodel_validation.config import (
     EModelValidationSingleConfig,
 )
-from obi_one.scientific.tasks.emodel_building.validation_scoring import score_model_isolated
+from obi_one.scientific.tasks.emodel_building.validation_scoring import (
+    not_validated_summary,
+    score_model_isolated,
+)
 from obi_one.utils.filesystem import chdir
 
 L = logging.getLogger(__name__)
 
 FIGURES_DIRNAME = "figures"
 RESULTS_FILENAME = "validation_results.json"
+NO_VALIDATION_PROTOCOLS = "Not validated: no protocol was held out from the optimisation."
 
 
 def run_validation_pipeline(
@@ -56,13 +60,19 @@ def run_validation_pipeline(
         "brain_region": entry.get("brain_region"),
         "iteration_tag": entry.get("iteration"),
     }
-    summary = score_model_isolated(
-        access_point_factory=create_entitycore_access_point,
-        access_point_kwargs=access_point_kwargs,
-        working_dir=coord_root,
-        seed=seed,
-        settings=staged.settings,
-    )
+    if staged.settings.validation_protocols:
+        summary = score_model_isolated(
+            access_point_factory=create_entitycore_access_point,
+            access_point_kwargs=access_point_kwargs,
+            working_dir=coord_root,
+            seed=seed,
+            settings=staged.settings,
+        )
+    else:
+        # Scoring the optimisation protocols alone would pass a model that no held-out
+        # data checked; register it as not validated, as Task 2 does.
+        L.info("No validation protocol to score; registering the EModel as not validated.")
+        summary = not_validated_summary(NO_VALIDATION_PROTOCOLS)
     with chdir(coord_root):
         access_point = create_entitycore_access_point(**access_point_kwargs)
         plotting.plot_models(
