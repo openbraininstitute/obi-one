@@ -87,6 +87,13 @@ simplification = ["sonata-simplify[simulation,reduction]>=0.4.2"]
 # libsonata and h5py are already core dependencies; only NEST and NESTML are task-scoped here.
 nest = ["nest-simulator>=3.10", "nestml>=8.0.0"]
 
+# PD14 - optional, needed for the PD14 point-neuron network write task. Installed from the
+# OBI fork's `sonata-write` branch, which adds the SONATA export (SonataNetwork) this task
+# relies on; the package lives in the repo's `PyNEST` subdirectory.
+pd14 = [
+    "microcircuit @ git+https://github.com/openbraininstitute/microcircuit-PD14-model.git@sonata-write#subdirectory=PyNEST",
+]
+
 # NOTEBOOKS - optional, needed to run the notebooks locally
 notebooks = [
     "ipykernel",
@@ -120,7 +127,7 @@ service = [
 
 # ALL - convenience alias to install all optional dependencies.
 # emodel is listed explicitly (also pulled by service) so all stays complete if it leaves service later.
-all = ["obi-one[bluecellulab,brian2,circuit-extraction,connectivity,emodel,meshing,nest,notebooks,service]"]
+all = ["obi-one[bluecellulab,brian2,circuit-extraction,connectivity,emodel,meshing,nest,notebooks,pd14,service]"]
 
 # BLUERECORDING - optional, needed for extracellular recording array tasks.
 # neurodamus 4.2.8 frees the memory of the cells built in each batch.
