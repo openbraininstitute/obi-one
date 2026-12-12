@@ -3,6 +3,21 @@ from pathlib import Path
 
 import h5py
 
+from obi_one.core.info import Info
+from obi_one.scientific.from_id.electrical_cell_recording_from_id import (
+    ElectricalCellRecordingFromID,
+)
+from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.blocks.initialize import (
+    ExtractionInitialize,
+)
+from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.blocks.protocol_and_feature_selection import (  # ruff: ignore[line-too-long]
+    ProtocolAndFeatureSelection,
+    SelectEFeaturesByProtocol,
+)
+from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.config import (
+    EModelEFeatureExtractionScanConfig,
+)
+
 DATA_DIR = Path(__file__).parent / "test_data"
 EXAMPLES_DIR = Path(__file__).parents[1] / "examples"
 CIRCUIT_DIR = EXAMPLES_DIR / "data" / "tiny_circuits"
@@ -94,3 +109,18 @@ def stage_circuit_with_etypes(dest_dir: Path, etypes: list[str | None] | None) -
             dtype = "int32" if None in etypes else "uint32"
             group.create_dataset("etype", data=indices, dtype=dtype)
     return config_path
+
+
+def make_efeature_extraction_config(*protocols) -> EModelEFeatureExtractionScanConfig:
+    """An e-feature extraction scan config on one placeholder recording, with ``protocols``."""
+    return EModelEFeatureExtractionScanConfig(
+        info=Info(campaign_name="e-features", campaign_description="From traces."),
+        initialize=ExtractionInitialize(
+            electrical_cell_recording=(
+                ElectricalCellRecordingFromID(id_str="00000000-0000-0000-0000-000000000000"),
+            )
+        ),
+        efeatures_by_protocol=ProtocolAndFeatureSelection(
+            selection=SelectEFeaturesByProtocol(protocols=protocols)
+        ),
+    )

@@ -16,12 +16,15 @@ from obi_one.scientific.blocks.neuron_sets.predefined import (
 )
 from obi_one.scientific.blocks.stimuli.stimulus import ConstantCurrentClampSomaticStimulus
 from obi_one.scientific.library.circuit import Circuit
+from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocols_and_features.protocols import (  # ruff: ignore[line-too-long]
+    IVProtocol,
+)
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
     CircuitSimulationScanConfig,
 )
 from obi_one.types import ScanType
 
-from tests.utils import CIRCUIT_DIR
+from tests.utils import CIRCUIT_DIR, make_efeature_extraction_config
 
 COUNT_ENDPOINT = "/declared/scan_config/grid-scan-coordinate-count"
 GENERATE_ENDPOINT = "/generated/circuit-simulation-scan-config-generate-grid"
@@ -341,12 +344,7 @@ EFEATURE_GENERATE_ENDPOINT = "/generated/e-model-e-feature-extraction-scan-confi
 @pytest.mark.parametrize("endpoint", [COUNT_ENDPOINT, EFEATURE_GENERATE_ENDPOINT])
 def test_efeature_protocol_without_amplitudes_is_a_client_error(client, endpoint):
     """The UI posts here before launching, so the user sees why nothing can be extracted."""
-    from tests.obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.test_config import (  # ruff: ignore[line-too-long, import-outside-top-level]
-        IVProtocol,
-        make_config,
-    )
-
-    payload = json.loads(make_config(IVProtocol()).model_dump_json())
+    payload = json.loads(make_efeature_extraction_config(IVProtocol()).model_dump_json())
 
     response = client.post(endpoint, json=payload)
 
