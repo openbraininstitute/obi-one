@@ -29,15 +29,12 @@ def _draw_inhomogeneous_poisson_interval_ms(rng: np.random.Generator, lam_max_hz
 
 
 class SinusoidalPoissonSpikeStimulus(SpikeStimulus):
-    """Spike times drawn from an inhomogeneous Poisson process with sinusoidal rate.
-
-    Sinusoid defined by a minimum and maximum rate.
-
-    Sent from all neurons in the source neuron set to efferently connected
-    neurons in the target neuron set.
+    """Spike times drawn from an inhomogeneous Poisson process whose rate varies sinusoidally \
+    between a minimum and a maximum, sent from all neurons in the source neuron set to the \
+    neurons they connect to in the target neuron set.
     """
 
-    title: ClassVar[str] = "Sinusoidal Poisson spikes (efferent)"
+    title: ClassVar[str] = "Sinusoidal Poisson spikes"
 
     # --- timing ---
     duration: (

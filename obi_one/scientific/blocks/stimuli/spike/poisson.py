@@ -17,16 +17,13 @@ from obi_one.scientific.library.constants import (
 
 
 class PoissonSpikeStimulus(SpikeStimulus):
-    """Spike times drawn from a Poisson process with a given frequency.
-
-    Sent from all neurons in the source neuron set to efferently connected
-
-    When using repeated resolved_timestamps (i.e. Regular Timestamps), stimulus durations
-    should be small enough such that stimulus periods do not overlap across
-    repetitions of the same stimulus.
+    """Spike times drawn from a Poisson process with a given frequency, sent from all neurons in \
+    the source neuron set to the neurons they connect to in the target neuron set. With \
+    repeated timestamps (such as Regular Timestamps), keep the stimulus duration short enough \
+    that repetitions do not overlap.
     """
 
-    title: ClassVar[str] = "Poisson spikes (efferent)"
+    title: ClassVar[str] = "Poisson spikes"
 
     duration: (
         Annotated[NonNegativeFloat, Field(le=MAX_SIMULATION_LENGTH_MILLISECONDS)]

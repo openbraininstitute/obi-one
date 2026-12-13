@@ -1,3 +1,5 @@
+import re
+
 from obi_one.core.schema import SchemaKey
 
 
@@ -17,3 +19,18 @@ def order_schema_properties(schema: dict) -> dict:
 
     ordered = dict(sorted(properties.items(), key=lambda item: -priority(item[1])))
     return {**schema, "properties": ordered}
+
+
+MID_LINE_SPACES = re.compile(r"(?<=\S) {2,}")
+
+
+def tidy_description(json_schema: dict) -> dict:
+    """Trim a schema's description and collapse the runs of spaces inside its lines.
+
+    A docstring continued with a backslash keeps the next line's indentation in the middle of the
+    text; line breaks and indentation at the start of a line are left alone.
+    """
+    description = json_schema.get("description")
+    if isinstance(description, str):
+        json_schema["description"] = MID_LINE_SPACES.sub(" ", description).strip()
+    return json_schema

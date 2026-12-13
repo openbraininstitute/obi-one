@@ -11,7 +11,7 @@ from obi_one.core.base import OBIBaseModel
 from obi_one.core.block_subunit.complex_variable_holder import ComplexVariableHolder
 from obi_one.core.param import MultiValueScanParam
 from obi_one.core.parametric_multi_values import MAX_N_COORDINATES, ParametericMultiValue
-from obi_one.utils.pydantic import order_schema_properties
+from obi_one.utils.pydantic import order_schema_properties, tidy_description
 
 if TYPE_CHECKING:
     from obi_one.core.block_reference import BlockReference
@@ -36,10 +36,10 @@ class Block(OBIBaseModel, extra="forbid"):
     def __get_pydantic_json_schema__(  # ruff: ignore[bad-dunder-method-name]
         cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler
     ) -> JsonSchemaValue:
-        """Order the schema properties by priority when generating the JSON schema."""
+        """Order the schema properties by priority and tidy the description."""
         json_schema = handler(core_schema)
         json_schema = handler.resolve_ref_schema(json_schema)
-        return order_schema_properties(json_schema)
+        return tidy_description(order_schema_properties(json_schema))
 
     @property
     def block_name(self) -> str:

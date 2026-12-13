@@ -4,7 +4,7 @@ from pydantic import Field, NonNegativeFloat, PositiveFloat
 
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.units import Units
-from obi_one.scientific.blocks.stimuli.stimulus import ContinuousStimulus
+from obi_one.scientific.blocks.stimuli.stimulus import ContinuousStimulus, StimulusGroup
 from obi_one.scientific.library.entity_property_types import (
     CircuitUsability,
     MappedPropertiesGroup,
@@ -13,6 +13,10 @@ from obi_one.scientific.library.entity_property_types import (
 
 class OrnsteinUhlenbeckCurrentSomaticStimulus(ContinuousStimulus):
     """A current injection based on the Ornstein-Uhlenbeck process."""
+
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.ABSOLUTE_CURRENT_CLAMP,
+    }
 
     title: ClassVar[str] = "Ornstein-Uhlenbeck current clamp (absolute)"
 
@@ -66,6 +70,10 @@ class OrnsteinUhlenbeckCurrentSomaticStimulus(ContinuousStimulus):
 
 class OrnsteinUhlenbeckConductanceSomaticStimulus(ContinuousStimulus):
     """A conductance injection based on the Ornstein-Uhlenbeck process."""
+
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.ABSOLUTE_CONDUCTANCE_CLAMP,
+    }
 
     title: ClassVar[str] = "Ornstein-Uhlenbeck conductance clamp (absolute)"
 
@@ -131,6 +139,10 @@ class OrnsteinUhlenbeckConductanceSomaticStimulus(ContinuousStimulus):
 class RelativeOrnsteinUhlenbeckCurrentSomaticStimulus(ContinuousStimulus):
     """Ornstein-Uhlenbeck current injection as a percentage of each cell's threshold current."""
 
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.THRESHOLD_CURRENT_CLAMP,
+    }
+
     title: ClassVar[str] = "Ornstein-Uhlenbeck current clamp (relative)"
 
     _module: str = "relative_ornstein_uhlenbeck"
@@ -187,6 +199,7 @@ class RelativeOrnsteinUhlenbeckConductanceSomaticStimulus(ContinuousStimulus):
     title: ClassVar[str] = "Ornstein-Uhlenbeck conductance clamp (relative)"
 
     json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.INPUT_CONDUCTANCE_CLAMP,
         SchemaKey.BLOCK_USABILITY_DICTIONARY: {
             SchemaKey.PROPERTY_GROUP: MappedPropertiesGroup.CIRCUIT,
             SchemaKey.PROPERTY: CircuitUsability.SHOW_INPUT_RESISTANCE_BASED_STIMULI,

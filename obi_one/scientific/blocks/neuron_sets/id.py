@@ -7,10 +7,7 @@ from pydantic import Field
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.tuple import NamedTuple
 from obi_one.scientific.blocks.neuron_sets.constants import (
-    BIOPHYSICAL_NEURON_SET_TITLE_SUFFIX,
-    ID_NEURON_SET_TITLE_PREFIX,
-    POINT_NEURON_SET_TITLE_SUFFIX,
-    VIRTUAL_NEURON_SET_TITLE_SUFFIX,
+    ID_NEURON_SET_TITLE,
 )
 from obi_one.scientific.blocks.neuron_sets.population import (
     BiophysicalPopulationNeuronSetMixin,
@@ -59,7 +56,7 @@ class BiophysicalPopulationIDNeuronSet(
     Resolved in one selected biophysical node population.
     """
 
-    title: ClassVar[str] = f"{ID_NEURON_SET_TITLE_PREFIX}{BIOPHYSICAL_NEURON_SET_TITLE_SUFFIX}"
+    title: ClassVar[str] = ID_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use neurons by providing a list of IDs, resolved in a single biophysical population."
     )
@@ -71,7 +68,7 @@ class VirtualPopulationIDNeuronSet(VirtualPopulationNeuronSetMixin, IDPopulation
     Resolved in one selected virtual node population.
     """
 
-    title: ClassVar[str] = f"{ID_NEURON_SET_TITLE_PREFIX}{VIRTUAL_NEURON_SET_TITLE_SUFFIX}"
+    title: ClassVar[str] = ID_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use neurons by providing a list of IDs, resolved in a single virtual population."
     )
@@ -83,7 +80,7 @@ class PointPopulationIDNeuronSet(PointPopulationNeuronSetMixin, IDPopulationBase
     Resolved in one selected point neuron population.
     """
 
-    title: ClassVar[str] = f"{ID_NEURON_SET_TITLE_PREFIX}{POINT_NEURON_SET_TITLE_SUFFIX}"
+    title: ClassVar[str] = ID_NEURON_SET_TITLE
     description: ClassVar[str] = (
         "Use neurons by providing a list of IDs, resolved in a single point neuron population."
     )

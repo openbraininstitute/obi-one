@@ -3,6 +3,14 @@ from enum import StrEnum
 
 class SchemaKey(StrEnum):
     ACCEPTED_INPUT_TYPES = "accepted_input_types"
+    ADD_NEW_TITLE = "add_new_title"
+    # Note: ADD_NEW_TITLE sits on a block_dictionary and heads the list of block types offered
+    # when an entry is added. The UI falls back to "Add new <singular_name>...".
+    ADD_NEW_DESCRIPTION = "add_new_description"
+    # Note: ADD_NEW_DESCRIPTION is markdown shown under that heading.
+    BLOCK_TYPE_GROUP = "block_type_group"
+    # Note: BLOCK_TYPE_GROUP sits on a block class and names the heading it is listed under when
+    # a block_dictionary or block_union offers its block types to choose from.
     BLOCK_USABILITY_DICTIONARY = "block_usability_dictionary"
     DEFAULT_BLOCK_REFERENCE_LABEL = "default_block_reference_label"
     DEFAULT_BLOCK_REFERENCE_LABELS = "default_block_reference_labels"

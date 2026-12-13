@@ -1,5 +1,6 @@
 from abc import abstractmethod
 from pathlib import Path
+from typing import ClassVar
 
 import h5py
 import numpy as np
@@ -10,6 +11,7 @@ from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.scientific.blocks.neuron_sets.base import NeuronSet
 from obi_one.scientific.blocks.stimuli.stimulus import (
     _TIMESTAMPS_OFFSET_FIELD,
+    StimulusGroup,
     StimulusWithTimestamps,
 )
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
@@ -29,6 +31,9 @@ from obi_one.scientific.unions_and_references.timestamps import (
 
 
 class SpikeStimulus(StimulusWithTimestamps):
+    json_schema_extra_additions: ClassVar[dict] = {
+        SchemaKey.BLOCK_TYPE_GROUP: StimulusGroup.SPIKE_REPLAY,
+    }
     source_neuron_set: ALL_NEURON_SETS_REFERENCE_UNION | None = Field(  # ty:ignore[no-matching-overload]
         default=None,
         title="Neuron set (source)",
