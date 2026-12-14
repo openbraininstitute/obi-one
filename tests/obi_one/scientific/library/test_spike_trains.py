@@ -67,6 +67,20 @@ class TestAddSpikeTrains:
             add_spike_trains(spikes_by_gid, [10, 20], np.array([1.0, 2.0]), np.array([1, 0]))
 
 
+def test_one_slice_maps_spikes_to_each_window():
+    # 4000 expected spikes, far below MAX_SPIKES_PER_CHUNK: one slice spans both windows and the gap
+    chunks = list(poisson_spike_chunks(np.random.default_rng(0), 100, 20.0, [0.0, 2000.0], 1000.0))
+    times, sources = chunks[0]
+
+    assert len(chunks) == 1
+    assert np.all(np.diff(times) >= 0)
+    assert np.all(((times >= 0) & (times < 1000)) | ((times >= 2000) & (times < 3000)))
+    assert np.sum(times < 1000) == pytest.approx(2000, rel=0.1)
+    assert np.sum(times >= 2000) == pytest.approx(2000, rel=0.1)
+    assert sources.min() >= 0
+    assert sources.max() < 100
+
+
 @pytest.fixture
 def small_chunks(monkeypatch):
     monkeypatch.setattr(spike_trains, "MAX_SPIKES_PER_CHUNK", 1000)

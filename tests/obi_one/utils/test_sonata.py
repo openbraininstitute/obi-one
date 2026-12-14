@@ -39,6 +39,38 @@ class TestWriteSpikeChunks:
             assert f["spikes/B/timestamps"][:].tolist() == [2.0, 4.0]
             assert f["spikes/B/node_ids"][:].tolist() == [5, 5]
         assert libsonata.SpikeReader(str(spike_file))["B"].get() == [(5, 2.0), (5, 4.0)]
+        with h5py.File(spike_file, "r") as f:
+            assert f["spikes/A/timestamps"].chunks == (test_module.SPIKE_FILE_CHUNK_SIZE,)
+
+    def test_large_single_chunk_is_written_resizable(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(test_module, "SPIKE_FILE_CHUNK_SIZE", 4)
+        spike_file = tmp_path / "spikes.h5"
+        chunks = [(np.arange(4.0), np.zeros(4, dtype=int))]
+        test_module.write_spike_chunks({"A": [5]}, chunks, spike_file)
+
+        with h5py.File(spike_file, "r") as f:
+            assert f["spikes/A/timestamps"][:].tolist() == [0.0, 1.0, 2.0, 3.0]
+            assert f["spikes/A/timestamps"].chunks == (4,)
+
+    def test_single_chunk_is_not_padded(self, tmp_path):
+        spike_file = tmp_path / "spikes.h5"
+        chunks = [(np.array([1.0, 2.0]), np.array([1, 0]))]
+        test_module.write_spike_chunks({"A": [5], "B": [5]}, chunks, spike_file)
+
+        with h5py.File(spike_file, "r") as f:
+            for population, time in (("A", 2.0), ("B", 1.0)):
+                timestamps, node_ids = (
+                    f[f"spikes/{population}/timestamps"],
+                    f[f"spikes/{population}/node_ids"],
+                )
+                assert timestamps[:].tolist() == [time]
+                assert node_ids[:].tolist() == [5]
+                assert (timestamps.dtype, node_ids.dtype) == (np.float64, np.uint64)
+                assert timestamps.chunks is None
+                assert node_ids.chunks is None
+            assert f["spikes/A/timestamps"].attrs["units"] == "ms"
+        # One padded HDF5 chunk alone would be 8 * SPIKE_FILE_CHUNK_SIZE bytes
+        assert spike_file.stat().st_size < 8 * test_module.SPIKE_FILE_CHUNK_SIZE
 
     def test_no_chunks_give_empty_datasets(self, tmp_path):
         spike_file = tmp_path / "spikes.h5"

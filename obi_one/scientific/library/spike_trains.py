@@ -1,6 +1,5 @@
 """Vectorised spike train generation shared by the spike stimulus blocks."""
 
-import bisect
 from collections.abc import Callable, Iterable, Iterator
 
 import numpy as np
@@ -81,31 +80,29 @@ def poisson_spike_chunks(
     Yields:
         Spike times in ms and the index of their source, sorted by time within and across chunks.
     """
-    starts = sorted(window_starts)
-    if n_sources == 0 or duration <= 0 or not starts:
+    starts = np.sort(np.fromiter(window_starts, dtype=float))
+    if n_sources == 0 or duration <= 0 or starts.size == 0:
         return
-    open_windows = max(
-        index + 1 - bisect.bisect_right(starts, start - duration)
-        for index, start in enumerate(starts)
+    # Most windows open at once: each window plus the earlier ones still open at its start
+    open_windows = np.max(
+        np.arange(1, starts.size + 1) - np.searchsorted(starts, starts - duration, side="right")
     )
     slice_duration = MAX_SPIKES_PER_CHUNK / (n_sources * rate_hz / 1000.0 * open_windows)
     begin, end = starts[0], starts[-1] + duration
     for index in range(int(np.ceil((end - begin) / slice_duration))):
         slice_start = begin + index * slice_duration
         slice_end = min(begin + (index + 1) * slice_duration, end)
-        overlaps = [
-            (start, max(slice_start, start), min(slice_end, start + duration)) for start in starts
-        ]
-        pieces = [
-            draw_thinned_poisson_spikes(
-                rng, n_sources, rate_hz, start, (low, high), keep_probability
-            )
-            for start, low, high in overlaps
-            if low < high
-        ]
-        if pieces:
-            times, sources = (
-                pieces[0] if len(pieces) == 1 else map(np.concatenate, zip(*pieces, strict=True))
+        first = np.searchsorted(starts, slice_start - duration, side="right")
+        open_starts = starts[first : np.searchsorted(starts, slice_end)]
+        if open_starts.size > 0:
+            times, sources = draw_thinned_poisson_spikes(
+                rng,
+                n_sources,
+                rate_hz,
+                open_starts,
+                duration,
+                (slice_start, slice_end),
+                keep_probability,
             )
             by_time = np.argsort(times)
             yield times[by_time], sources[by_time]
@@ -115,16 +112,33 @@ def draw_thinned_poisson_spikes(
     rng: np.random.Generator,
     n_sources: int,
     rate_hz: float,
-    window_start: float,
+    window_starts: np.ndarray,
+    duration: float,
     interval: tuple[float, float],
     keep_probability: Callable[[np.ndarray], np.ndarray] | None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Draw the spikes of one window that fall in ``interval``, thinned by ``keep_probability``."""
-    low, high = interval
+    """Draw the spikes of the windows open in ``interval``, thinned by ``keep_probability``.
+
+    The parts of the windows inside ``interval`` are laid end to end and drawn as one Poisson
+    process, then each spike is mapped back to its window. This is the same as drawing each window
+    separately (independent Poisson processes on disjoint intervals add up to one), with one count
+    per source for the slice rather than per source and window.
+    """
+    lows = np.maximum(interval[0], window_starts)
+    highs = np.minimum(interval[1], window_starts + duration)
+    offsets = np.concatenate([[0.0], np.cumsum(highs - lows)])
+    # Positions along the windows laid end to end, shifted in place to times below
     times, sources = draw_poisson_spike_trains(
-        rng, n_sources, rate_hz, start_time=low, duration=high - low
+        rng, n_sources, rate_hz, start_time=0.0, duration=offsets[-1]
     )
+    if window_starts.size == 1:  # Usual case: nothing to map
+        times += lows[0]
+        spike_window_starts = window_starts[0]
+    else:
+        window = np.searchsorted(offsets, times, side="right") - 1
+        times += (lows - offsets[:-1])[window]
+        spike_window_starts = window_starts[window]
     if keep_probability is None:
         return times, sources
-    keep = rng.uniform(size=times.size) <= keep_probability(times - window_start)
+    keep = rng.uniform(size=times.size) <= keep_probability(times - spike_window_starts)
     return times[keep], sources[keep]
