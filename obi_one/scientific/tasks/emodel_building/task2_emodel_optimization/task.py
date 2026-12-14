@@ -19,6 +19,7 @@ compute, no database access).
 
 import json
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Any, ClassVar, cast
@@ -255,6 +256,17 @@ def validation_status_from_results(validation_dict: dict) -> ValidationStatus:
     return ValidationStatus.created
 
 
+def available_cpu_count() -> int:
+    """Return the number of CPUs this process may run on.
+
+    Uses the CPU affinity mask where available, so a Slurm/cgroup CPU limit is
+    respected; ``os.cpu_count()`` would report every core of the node.
+    """
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
 def run_optimization_pipeline(
     *,
     config: EModelOptimizationSingleConfig,
@@ -292,6 +304,9 @@ def run_optimization_pipeline(
     from bluepyemodel.tools.checkpoint_hdf5 import (  # ruff: ignore[import-outside-top-level]
         convert_checkpoint,
     )
+    from bluepyemodel.tools.multiprocessing import (  # ruff: ignore[import-outside-top-level]
+        NestedPool,
+    )
 
     emodel = config.initialize.emodel
 
@@ -306,16 +321,29 @@ def run_optimization_pipeline(
     with chdir(coord_root):
         access_point = create_entitycore_access_point(**access_point_kwargs)
 
-        mapper = map
         seeds = [config.optimization_settings.seed]
-        for seed in seeds:
-            setup_and_run_optimisation(
-                access_point,
-                seed=seed,
-                mapper=mapper,
-                terminator=None,
-            )
-            store_best_model(access_point=access_point, seed=seed)
+        # Evaluate each generation's candidates in parallel. BluePyOpt runs every
+        # protocol in a child process, so the workers must be non-daemonic
+        # (BluePyEModel's NestedPool); a plain multiprocessing.Pool cannot be used.
+        n_processes = emodel_building_utils.determine_core_count(
+            offspring_size=cast("int", config.optimization_settings.offspring_size),
+            max_ngen=cast("int", config.optimization_settings.max_ngen),
+            max_cpus=available_cpu_count(),
+        )
+        L.info("Evaluating optimisation candidates with %d processes", n_processes)
+        pool = NestedPool(processes=n_processes)
+        try:
+            for seed in seeds:
+                setup_and_run_optimisation(
+                    access_point,
+                    seed=seed,
+                    mapper=pool.map,
+                    terminator=None,
+                )
+                store_best_model(access_point=access_point, seed=seed)
+        finally:
+            pool.close()
+            pool.join()
 
         # Convert pkl checkpoints to HDF5 for storage and registration.
         # BluePyOpt always writes .pkl; we convert after each seed so that
@@ -337,9 +365,10 @@ def run_optimization_pipeline(
             seed=cast("int", seeds[0]),
         )
 
+        # Plotting and export handle the few final models only, so they stay serial.
         emodel_building_utils.run_plot_models(
             access_point=access_point,
-            mapper=mapper,
+            mapper=map,
             seeds=seeds,  # ty:ignore[invalid-argument-type]
             figures_dir=Path("./figures") / emodel,
             only_validated=False,
@@ -351,7 +380,7 @@ def run_optimization_pipeline(
             access_point=access_point,
             only_best=False,
             seeds=seeds,
-            map_function=mapper,
+            map_function=map,
         )
 
     # --- MEModel calibration + bluecellulab validation (subprocesses, local files) ---

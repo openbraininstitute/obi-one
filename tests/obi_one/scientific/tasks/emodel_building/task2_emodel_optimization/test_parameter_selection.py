@@ -1649,6 +1649,7 @@ def test_execute_uses_morphology_metadata_for_local_access_point(tmp_path, monke
         "bluepyemodel.optimisation.store_best_model",
         Mock(),
     )
+    monkeypatch.setattr("bluepyemodel.tools.multiprocessing.NestedPool", Mock())
     monkeypatch.setattr(
         "bluepyemodel.export_emodel.export_emodel.export_emodels_sonata",
         Mock(),
@@ -1678,7 +1679,7 @@ def test_execute_uses_morphology_metadata_for_local_access_point(tmp_path, monke
         morphology=SimpleNamespace(cell_morphology=morphology),
         morphology_settings=SimpleNamespace(axon_modifier="none"),
         parameters_selection=SimpleNamespace(ion_channel_model_references=()),
-        optimization_settings=SimpleNamespace(seed=7),
+        optimization_settings=SimpleNamespace(seed=7, offspring_size=2, max_ngen=1),
     )
     task = EModelOptimizationTask.model_construct(config=config)
 

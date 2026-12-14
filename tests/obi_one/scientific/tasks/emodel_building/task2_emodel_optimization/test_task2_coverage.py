@@ -23,6 +23,7 @@ from obi_one.scientific.library import memodel_calibration_validation as calibra
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization import (
     registration,
     staging,
+    task as task_module,
     utils,
 )
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.blocks import (
@@ -891,6 +892,80 @@ def test_morphology_preflight_ignores_unknown_section_types():
     assert morphology_preflight._available_physical_sections(morphology, AxonModifier.none) == ()
 
 
+class _FakePool:
+    def __init__(self, processes):
+        self.processes = processes
+        self.closed = False
+        self.joined = False
+
+    def map(self, func, iterable):
+        return list(map(func, iterable))
+
+    def close(self):
+        self.closed = True
+
+    def join(self):
+        self.joined = True
+
+
+def _pipeline_config(offspring_size):
+    return SimpleNamespace(
+        initialize=SimpleNamespace(emodel="test"),
+        optimization_settings=SimpleNamespace(seed=0, offspring_size=offspring_size, max_ngen=5),
+    )
+
+
+@pytest.mark.parametrize(
+    ("offspring_size", "cpus", "expected_processes"),
+    [(20, 192, 20), (20, 8, 8)],
+)
+def test_run_optimization_pipeline_evaluates_candidates_in_a_pool_and_closes_it(
+    tmp_path, monkeypatch, offspring_size, cpus, expected_processes
+):
+    pools = []
+    monkeypatch.setattr(
+        "bluepyemodel.tools.multiprocessing.NestedPool",
+        lambda processes: pools.append(_FakePool(processes)) or pools[-1],
+    )
+    setup_and_run = Mock()
+    monkeypatch.setattr("bluepyemodel.optimisation.setup_and_run_optimisation", setup_and_run)
+    # Stop right after the optimisation: the pool must still be shut down.
+    monkeypatch.setattr(
+        "bluepyemodel.optimisation.store_best_model",
+        Mock(side_effect=RuntimeError("stop after optimisation")),
+    )
+    monkeypatch.setattr(task_module, "create_entitycore_access_point", Mock())
+    monkeypatch.setattr(task_module, "available_cpu_count", Mock(return_value=cpus))
+
+    with pytest.raises(RuntimeError, match="stop after optimisation"):
+        task_module.run_optimization_pipeline(
+            config=_pipeline_config(offspring_size=offspring_size),
+            coord_root=tmp_path,
+            normalized_models={},
+            mtype=None,
+            etype="cADpyr",
+            species="Mus musculus",
+            brain_region="SSCx",
+            morphology_path=tmp_path / "morphology.swc",
+        )
+
+    assert [(pool.processes, pool.closed, pool.joined) for pool in pools] == [
+        (expected_processes, True, True)
+    ]
+    assert setup_and_run.call_args.kwargs["mapper"] == pools[0].map
+
+
+def test_available_cpu_count_uses_affinity_mask(monkeypatch):
+    monkeypatch.setattr(task_module.os, "sched_getaffinity", lambda _pid: {0, 1, 2}, raising=False)
+    assert task_module.available_cpu_count() == 3
+
+
+def test_available_cpu_count_falls_back_to_cpu_count(monkeypatch):
+    monkeypatch.delattr(task_module.os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(task_module.os, "cpu_count", lambda: None)
+    assert task_module.available_cpu_count() == 1
+
+
 def test_execute_covers_local_access_point_hooks_and_registration_path(tmp_path, monkeypatch):
     access_points = []
 
@@ -917,6 +992,7 @@ def test_execute_covers_local_access_point_hooks_and_registration_path(tmp_path,
         "bluepyemodel.export_emodel.export_emodel.export_emodels_sonata",
         Mock(),
     )
+    monkeypatch.setattr("bluepyemodel.tools.multiprocessing.NestedPool", Mock())
     monkeypatch.setattr("obi_one.scientific.tasks.emodel_building.utils.compile_mechanisms", Mock())
     monkeypatch.setattr("obi_one.scientific.tasks.emodel_building.utils.run_plot_models", Mock())
     monkeypatch.setattr(
@@ -989,7 +1065,7 @@ def test_execute_covers_local_access_point_hooks_and_registration_path(tmp_path,
         morphology=SimpleNamespace(cell_morphology=morphology),
         morphology_settings=SimpleNamespace(axon_modifier="none"),
         parameters_selection=SimpleNamespace(ion_channel_model_references=()),
-        optimization_settings=SimpleNamespace(seed=7),
+        optimization_settings=SimpleNamespace(seed=7, offspring_size=20, max_ngen=2),
     )
     task = EModelOptimizationTask.model_construct(config=config)
     db_client = object()
