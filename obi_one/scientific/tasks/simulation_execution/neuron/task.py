@@ -39,9 +39,6 @@ if TYPE_CHECKING:
 
 L = logging.getLogger(__name__)
 
-# The ranks of runs outside the launch system, which sets JOB_CPUS.
-DEFAULT_MAX_MPI_PROCESSES = 4
-
 
 class NeuronSimulationExecutionTask(SimulationExecutionTask):
     simulation_backend: ClassVar[SimulationBackend] = SimulationBackend.neurodamus
@@ -76,7 +73,7 @@ class NeuronSimulationExecutionTask(SimulationExecutionTask):
             parameters=simulation_parameters,
             results_dir=results_dir,
             simulation_backend=self.simulation_backend,
-            max_mpi_processes=int(os.environ.get("JOB_CPUS") or DEFAULT_MAX_MPI_PROCESSES),
+            max_mpi_processes=int(os.environ.get("JOB_CPUS") or 1),
         )
 
 

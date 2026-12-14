@@ -194,7 +194,7 @@ def test_execute_tracked_registers_results(
     )
 
 
-@pytest.mark.parametrize(("job_cpus", "expected"), [("16", 16), ("1", 1), (None, 4), ("", 4)])
+@pytest.mark.parametrize(("job_cpus", "expected"), [("16", 16), ("4", 4), (None, 1), ("", 1)])
 @patch(f"{_TASK}.run_simulation")
 @patch(f"{_TASK}.get_simulation_parameters", MagicMock())
 @patch(f"{_TASK}.compile_mechanisms", MagicMock())
@@ -213,7 +213,7 @@ def test_execute_runs_on_the_job_cpus(
     job_cpus,
     expected,
 ):
-    """At most one MPI process per CPU in JOB_CPUS; without it, at most 4."""
+    """At most one MPI process per CPU in JOB_CPUS; without it, one."""
     if job_cpus is None:
         monkeypatch.delenv("JOB_CPUS", raising=False)
     else:

@@ -59,7 +59,7 @@ The `GenerateSimulationTask` class (`obi_one/scientific/tasks/generate_simulatio
 Circuit simulations use the same execution backend as single cell simulations (`obi_one/scientific/library/simulation_execution.py`):
 
 - **BlueCelluLab Backend**: Primary simulation backend using NEURON
-- **MPI Support**: Distributed execution across multiple processes, one per two cells, at most one per CPU of the job: the task passes the launch-system's `JOB_CPUS` to `run_simulation` (at most 4 when it is unset, as in local runs)
+- **MPI Support**: Distributed execution across multiple processes, one per two cells, at most one per CPU of the job: the task passes the launch-system's `JOB_CPUS` to `run_simulation` (one when it is unset, as in local runs)
 - **Cell Distribution**: Automatically distributes neurons across MPI ranks
 - **Result Gathering**: Collects voltage traces and spikes from all ranks
 
