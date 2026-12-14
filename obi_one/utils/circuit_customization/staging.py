@@ -43,7 +43,8 @@ def stage_customized_circuit(
         edge_overrides: Edge H5 files to replace or add.
         emodel_overrides: HOC files to add/replace.
         emodel_population_map: Maps HOC filename → population name for per-population
-            placement. Files not in the map go to the component-level model dir.
+            placement. Required for a file unless the biophysical populations share a
+            single model directory.
         mechanism_overrides: MOD files to add/replace.
         node_overrides: Node H5 files to replace or add.
         node_sets_override: Replacement SONATA nodeset JSON file.
@@ -250,29 +251,50 @@ def _apply_emodel_overrides(
     config: libsonata.CircuitConfig,
     circuit_dir: Path,
 ) -> None:
-    """Place HOC files in the appropriate population-specific or component-level model dir.
+    """Place HOC files into the model directory of a biophysical population.
 
-    population_map maps filename → population name. Files not in the map fall back to
-    the component-level biophysical_neuron_models_dir.
+    ``population_map`` maps HOC filename to population name. A file not in the map is only
+    accepted if the biophysical populations share a single model directory, so that its
+    target is unambiguous.
+
+    Raises:
+        ValueError: If a mapped population is not a biophysical population with a model
+            directory, or an unmapped file has no unambiguous target directory.
     """
     pop_dirs: dict[str, Path] = {}
     for pop_name in config.node_populations:
-        pop_model_dir = config.node_population_properties(pop_name).biophysical_neuron_models_dir
-        if pop_model_dir:
-            path = Path(pop_model_dir)
-            pop_dirs[pop_name] = path if path.is_absolute() else circuit_dir / path
-
-    component_dir = _resolve_hoc_dir(config, circuit_dir)
+        properties = config.node_population_properties(pop_name)
+        # libsonata inherits the component-level directory into every population,
+        # including virtual ones, so only biophysical populations are candidates.
+        if properties.type != "biophysical" or not properties.biophysical_neuron_models_dir:
+            continue
+        path = Path(properties.biophysical_neuron_models_dir)
+        pop_dirs[pop_name] = path if path.is_absolute() else circuit_dir / path
 
     for override in overrides:
         target_pop = population_map.get(override.name)
-        if target_pop and target_pop in pop_dirs:
+        if target_pop is not None:
+            if target_pop not in pop_dirs:
+                msg = (
+                    f"emodel_population_map: population '{target_pop}' for '{override.name}' is"
+                    " not a biophysical population with a biophysical_neuron_models_dir"
+                    f" (available: {sorted(pop_dirs)})"
+                )
+                raise ValueError(msg)
             target_dir = pop_dirs[target_pop]
-            target_dir.mkdir(parents=True, exist_ok=True)
-            _copy_into([override], target_dir)
-            L.info("Placed HOC '%s' into population '%s' model dir", override.name, target_pop)
         else:
-            _copy_into([override], component_dir)
+            distinct_dirs = set(pop_dirs.values())
+            if len(distinct_dirs) != 1:
+                msg = (
+                    f"Cannot place '{override.name}': the biophysical populations have"
+                    f" {len(distinct_dirs)} model directories. Map the file to one of the"
+                    f" populations {sorted(pop_dirs)} in emodel_population_map."
+                )
+                raise ValueError(msg)
+            (target_dir,) = distinct_dirs
+        target_dir.mkdir(parents=True, exist_ok=True)
+        _copy_into([override], target_dir)
+        L.info("Placed HOC '%s' into %s", override.name, target_dir)
 
 
 def _apply_node_sets_override(
@@ -406,16 +428,6 @@ def _component_dir(
         resolved = circuit_dir / fallback_name
     resolved.mkdir(parents=True, exist_ok=True)
     return resolved
-
-
-def _resolve_hoc_dir(config: libsonata.CircuitConfig, circuit_dir: Path) -> Path:
-    """Find or create the HOC/e-model directory from the component-level config."""
-    return _component_dir(
-        config,
-        circuit_dir,
-        component_key="biophysical_neuron_models_dir",
-        fallback_name="hoc",
-    )
 
 
 def _resolve_mod_dir(config: libsonata.CircuitConfig, circuit_dir: Path) -> Path:

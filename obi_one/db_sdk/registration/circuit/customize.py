@@ -55,7 +55,8 @@ def customize_circuit_with_remote_validation(  # ruff: ignore[too-many-arguments
         edge_overrides: Edge H5 files to replace or add.
         emodel_overrides: HOC files to add or replace.
         emodel_population_map: Maps HOC filename to population name for per-population
-            placement. Files not in the map go to the component-level model directory.
+            placement. Required for a file unless the biophysical populations share a
+            single model directory.
         mechanism_overrides: MOD files to add or replace.
         node_overrides: Node H5 files to replace or add.
         node_sets_override: Replacement SONATA nodeset JSON file.

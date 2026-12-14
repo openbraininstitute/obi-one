@@ -88,7 +88,7 @@ Form fields:
   parent_circuit_id: UUID (required)
   name: str (required)
   description: str (optional)
-  emodel_population_manifest: str (optional, JSON mapping filename → population)
+  emodel_population_manifest: str (optional, JSON mapping filename → population; required for a HOC file unless the biophysical populations share a single model directory)
 
 File fields (at least one required):
   edges_files: list[UploadFile]       — Edge population H5 files
