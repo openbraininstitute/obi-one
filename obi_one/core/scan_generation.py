@@ -163,8 +163,17 @@ class ScanGenerationTask(Task, abc.ABC):
         raise NotImplementedError(msg)
 
     def coordinate_count(self) -> int:
-        """The number of coordinates the scan generates, counted without generating them."""
-        msg = "coordinate_count() must be implemented by a subclass of Scan."
+        """The number of coordinates the scan generates, counted without generating them.
+
+        First refuses a config that cannot run (``ScanConfig.check_runnable`` raises a
+        ``ConfigValidationError``), so counting and generating both reject it.
+        """
+        self.form.check_runnable()
+        return self._count_coordinates()
+
+    def _count_coordinates(self) -> int:
+        """Must be implemented by a subclass of Scan."""
+        msg = "_count_coordinates() must be implemented by a subclass of Scan."
         raise NotImplementedError(msg)
 
     def set_nested_single_coordinate_scan_param_value(
@@ -362,7 +371,7 @@ class GridScanGenerationTask(ScanGenerationTask):
 
     scan_type: ClassVar[ScanType] = ScanType.grid
 
-    def coordinate_count(self) -> int:
+    def _count_coordinates(self) -> int:
         """The product of the number of values of every parameter that holds several."""
         return math.prod(
             len(multi_value.values) for multi_value in self.multiple_value_parameters()
@@ -412,7 +421,7 @@ class CoupledScanGenerationTask(ScanGenerationTask):
 
     scan_type: ClassVar[ScanType] = ScanType.coupled
 
-    def coordinate_count(self) -> int:
+    def _count_coordinates(self) -> int:
         """The number of values every scanned parameter holds; 1 when none holds several.
 
         Raises:

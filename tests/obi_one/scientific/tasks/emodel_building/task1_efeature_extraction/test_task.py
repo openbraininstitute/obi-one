@@ -251,5 +251,5 @@ class TestBuildTargetsConfiguration:
         task.config.efeatures_by_protocol.selection.protocols = (protocol,)
         task.config.settings.global_efel_settings.return_value = {}
 
-        with pytest.raises(ValueError, match="extraction_amplitudes"):
+        with pytest.raises(ValueError, match="no amplitudes are selected for any protocol"):
             task._build_targets_configuration([(tmp_path / "missing.nwb", 0.0)])
