@@ -55,3 +55,8 @@ class TestAddSpikeTrains:
         spikes_by_gid = defaultdict(list)
         add_spike_trains(spikes_by_gid, [], np.array([]), np.array([], dtype=int))
         assert dict(spikes_by_gid) == {}
+
+    def test_ungrouped_train_ids_raise(self):
+        spikes_by_gid = defaultdict(list)
+        with pytest.raises(ValueError, match="grouped by train"):
+            add_spike_trains(spikes_by_gid, [10, 20], np.array([1.0, 2.0]), np.array([1, 0]))

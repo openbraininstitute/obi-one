@@ -34,7 +34,13 @@ def add_spike_trains(
     """Append each train's spike times, sorted, to its gid's list.
 
     ``times`` must be grouped by train, in increasing ``train_ids`` order.
+
+    Raises:
+        ValueError: If ``train_ids`` is not in increasing order.
     """
+    if np.any(train_ids[1:] < train_ids[:-1]):
+        msg = "Spike times must be grouped by train, in increasing train_ids order."
+        raise ValueError(msg)
     counts = np.bincount(train_ids, minlength=len(source_gids))
     ends = np.cumsum(counts)
     starts = ends - counts

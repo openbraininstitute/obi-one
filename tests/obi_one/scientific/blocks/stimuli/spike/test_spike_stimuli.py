@@ -278,6 +278,22 @@ class TestSinusoidalPoissonSpikeStimulus:
         assert np.sum(np.abs(times - 500.0) < 100.0) < np.sum(times < 100.0)
         assert all(np.all(np.diff(result[gid]) > 0) for gid in gids)
 
+    def test_sinusoid_phase_restarts_at_each_window_start(self):
+        ts_ref = _make_timestamps_ref(SingleTimestamp(start_time=250.0))
+        stim = SinusoidalPoissonSpikeStimulus(
+            duration=1000.0,
+            minimum_rate=1.0,
+            maximum_rate=40.0,
+            modulation_frequency_hz=1.0,
+            phase_degrees=90.0,
+            random_seed=3,
+            timestamps=ts_ref,
+        )
+        result = stim.generate_spikes_by_gid(list(range(1000)))
+        relative_times = np.concatenate(list(result.values())) - 250.0
+        # Peak at 0 ms after the window start, trough at 500 ms
+        assert np.sum(np.abs(relative_times - 500.0) < 100.0) < np.sum(relative_times < 100.0)
+
     def test_lambda_t_ms_peak_and_trough(self):
         # At the peak of the sinusoid, lambda should be close to maximum_rate
         # sin(pi/2) = 1 => lambda = min + (max - min) * (1 + 1)/2 = max
