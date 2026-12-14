@@ -895,24 +895,58 @@ def test_morphology_preflight_ignores_unknown_section_types():
 class _FakePool:
     def __init__(self, processes):
         self.processes = processes
-        self.closed = False
-        self.joined = False
+        self.calls = []
 
     def map(self, func, iterable):
         return list(map(func, iterable))
 
     def close(self):
-        self.closed = True
+        self.calls.append("close")
+
+    def terminate(self):
+        self.calls.append("terminate")
 
     def join(self):
-        self.joined = True
+        self.calls.append("join")
 
 
-def _pipeline_config(offspring_size):
-    return SimpleNamespace(
-        initialize=SimpleNamespace(emodel="test"),
-        optimization_settings=SimpleNamespace(seed=0, offspring_size=offspring_size, max_ngen=5),
+def _run_pipeline_with_fake_pool(
+    tmp_path, monkeypatch, *, offspring_size, cpus, optimisation_fails
+):
+    """Run ``run_optimization_pipeline`` until just past the pool and return the pools."""
+    pools = []
+    monkeypatch.setattr(
+        "bluepyemodel.tools.multiprocessing.NestedPool",
+        lambda processes: pools.append(_FakePool(processes)) or pools[-1],
     )
+    setup_and_run = Mock()
+    monkeypatch.setattr("bluepyemodel.optimisation.setup_and_run_optimisation", setup_and_run)
+    store_best = Mock(side_effect=RuntimeError("stop") if optimisation_fails else None)
+    monkeypatch.setattr("bluepyemodel.optimisation.store_best_model", store_best)
+    # The first step after the pool: stop there once the pool is shut down.
+    monkeypatch.setattr(
+        task_module, "run_inline_validation", Mock(side_effect=RuntimeError("stop"))
+    )
+    monkeypatch.setattr(task_module, "create_entitycore_access_point", Mock())
+    monkeypatch.setattr(task_module, "available_cpu_count", Mock(return_value=cpus))
+
+    with pytest.raises(RuntimeError, match="stop"):
+        task_module.run_optimization_pipeline(
+            config=SimpleNamespace(
+                initialize=SimpleNamespace(emodel="test"),
+                optimization_settings=SimpleNamespace(
+                    seed=0, offspring_size=offspring_size, max_ngen=5
+                ),
+            ),
+            coord_root=tmp_path,
+            normalized_models={},
+            mtype=None,
+            etype="cADpyr",
+            species="Mus musculus",
+            brain_region="SSCx",
+            morphology_path=tmp_path / "morphology.swc",
+        )
+    return pools, setup_and_run
 
 
 @pytest.mark.parametrize(
@@ -922,37 +956,24 @@ def _pipeline_config(offspring_size):
 def test_run_optimization_pipeline_evaluates_candidates_in_a_pool_and_closes_it(
     tmp_path, monkeypatch, offspring_size, cpus, expected_processes
 ):
-    pools = []
-    monkeypatch.setattr(
-        "bluepyemodel.tools.multiprocessing.NestedPool",
-        lambda processes: pools.append(_FakePool(processes)) or pools[-1],
+    pools, setup_and_run = _run_pipeline_with_fake_pool(
+        tmp_path, monkeypatch, offspring_size=offspring_size, cpus=cpus, optimisation_fails=False
     )
-    setup_and_run = Mock()
-    monkeypatch.setattr("bluepyemodel.optimisation.setup_and_run_optimisation", setup_and_run)
-    # Stop right after the optimisation: the pool must still be shut down.
-    monkeypatch.setattr(
-        "bluepyemodel.optimisation.store_best_model",
-        Mock(side_effect=RuntimeError("stop after optimisation")),
-    )
-    monkeypatch.setattr(task_module, "create_entitycore_access_point", Mock())
-    monkeypatch.setattr(task_module, "available_cpu_count", Mock(return_value=cpus))
 
-    with pytest.raises(RuntimeError, match="stop after optimisation"):
-        task_module.run_optimization_pipeline(
-            config=_pipeline_config(offspring_size=offspring_size),
-            coord_root=tmp_path,
-            normalized_models={},
-            mtype=None,
-            etype="cADpyr",
-            species="Mus musculus",
-            brain_region="SSCx",
-            morphology_path=tmp_path / "morphology.swc",
-        )
-
-    assert [(pool.processes, pool.closed, pool.joined) for pool in pools] == [
-        (expected_processes, True, True)
+    assert [(pool.processes, pool.calls) for pool in pools] == [
+        (expected_processes, ["close", "join"])
     ]
     assert setup_and_run.call_args.kwargs["mapper"] == pools[0].map
+
+
+def test_run_optimization_pipeline_terminates_the_pool_when_the_optimisation_fails(
+    tmp_path, monkeypatch
+):
+    pools, _ = _run_pipeline_with_fake_pool(
+        tmp_path, monkeypatch, offspring_size=20, cpus=192, optimisation_fails=True
+    )
+
+    assert [pool.calls for pool in pools] == [["terminate", "join"]]
 
 
 def test_available_cpu_count_uses_affinity_mask(monkeypatch):

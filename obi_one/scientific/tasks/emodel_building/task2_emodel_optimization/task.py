@@ -259,8 +259,10 @@ def validation_status_from_results(validation_dict: dict) -> ValidationStatus:
 def available_cpu_count() -> int:
     """Return the number of CPUs this process may run on.
 
-    Uses the CPU affinity mask where available, so a Slurm/cgroup CPU limit is
-    respected; ``os.cpu_count()`` would report every core of the node.
+    Uses the CPU affinity mask where available, so a Slurm/cpuset CPU binding is
+    respected; ``os.cpu_count()`` would report every core of the node. A CPU quota
+    (cgroup ``cpu.max``, Docker ``--cpus``, a Kubernetes CPU limit) does not change the
+    mask and is not taken into account.
     """
     if hasattr(os, "sched_getaffinity"):
         return len(os.sched_getaffinity(0))
@@ -341,8 +343,15 @@ def run_optimization_pipeline(
                     terminator=None,
                 )
                 store_best_model(access_point=access_point, seed=seed)
-        finally:
+        except BaseException:
+            # Once the optimisation has failed nothing queued is worth finishing, and a
+            # worker that died mid-map never completes its task, so close() + join()
+            # could wait forever: stop the workers instead.
+            pool.terminate()
+            raise
+        else:
             pool.close()
+        finally:
             pool.join()
 
         # Convert pkl checkpoints to HDF5 for storage and registration.
