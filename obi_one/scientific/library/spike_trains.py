@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Iterator
 
 import numpy as np
 
-# Expected spikes drawn per chunk and per overlapping window. Bounds the temporary arrays.
+# Expected spikes drawn per chunk, over all overlapping windows. Bounds the temporary arrays.
 MAX_SPIKES_PER_CHUNK = 500_000
 
 
@@ -66,8 +66,8 @@ def poisson_spike_chunks(
     """Yield Poisson spikes of ``n_sources`` sources in time-ordered chunks.
 
     Each source spikes at ``rate_hz`` in every window ``[start, start + duration)``. Time is cut
-    into slices of about ``MAX_SPIKES_PER_CHUNK`` expected spikes; the spikes of each slice are
-    drawn, sorted and yielded before the next slice is drawn.
+    into slices of at most about ``MAX_SPIKES_PER_CHUNK`` expected spikes, counting every open
+    window; the spikes of each slice are drawn, sorted and yielded before the next slice is drawn.
 
     Args:
         rng: Random number generator.
