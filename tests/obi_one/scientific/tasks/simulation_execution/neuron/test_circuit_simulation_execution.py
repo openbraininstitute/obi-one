@@ -192,3 +192,40 @@ def test_execute_tracked_registers_results(
         entity_type=test_module.CircuitSimulationExecutionTask.activity_type,
         attrs_or_entity={"generated_ids": [str(generated_entity.id)]},
     )
+
+
+@pytest.mark.parametrize(("job_cpus", "expected"), [("16", 16), ("1", 1), (None, 4), ("", 4)])
+@patch(f"{_TASK}.run_simulation")
+@patch(f"{_TASK}.get_simulation_parameters", MagicMock())
+@patch(f"{_TASK}.compile_mechanisms", MagicMock())
+@patch(f"{_BASE}.stage_simulation", MagicMock())
+@patch(f"{_TASK}.stage_circuit", MagicMock())
+@patch(f"{_TASK}.db_sdk.get_identifiable")
+@patch(f"{_BASE}.create_dir", lambda path: path)
+def test_execute_runs_on_the_job_cpus(
+    mock_get_identifiable,
+    mock_run_simulation,
+    config,
+    db_client,
+    simulation_entity,
+    tmp_path,
+    monkeypatch,
+    job_cpus,
+    expected,
+):
+    """At most one MPI process per CPU in JOB_CPUS; without it, at most 4."""
+    if job_cpus is None:
+        monkeypatch.delenv("JOB_CPUS", raising=False)
+    else:
+        monkeypatch.setenv("JOB_CPUS", job_cpus)
+    mock_get_identifiable.return_value = simulation_entity
+    mock_run_simulation.return_value = SimulationResults(
+        spike_report_file=tmp_path / "spikes.h5",
+        voltage_report_files=[],
+    )
+
+    CircuitSimulationExecutionTask(config=config).execute(
+        db_client=db_client, execution_activity_id=None
+    )
+
+    assert mock_run_simulation.call_args.kwargs["max_mpi_processes"] == expected
