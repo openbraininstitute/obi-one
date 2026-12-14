@@ -12,15 +12,12 @@ from pydantic import (
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.units import Units
 from obi_one.scientific.blocks.stimuli.spike.base import SpikeStimulus
-from obi_one.scientific.blocks.stimuli.spike.poisson import (
-    add_spike_trains,
-    draw_poisson_spike_trains,
-)
 from obi_one.scientific.library.constants import (
     DEFAULT_STIMULUS_LENGTH_MILLISECONDS,
     MAX_POISSON_SPIKE_LIMIT,
     MAX_SIMULATION_LENGTH_MILLISECONDS,
 )
+from obi_one.scientific.library.spike_trains import add_spike_trains, draw_poisson_spike_trains
 
 
 class SinusoidalPoissonSpikeStimulus(SpikeStimulus):
