@@ -100,6 +100,14 @@ class TestPoissonSpikeChunks:
             np.sum((times >= 500) & (times < 1000)), rel=0.15
         )
 
+    def test_overlapping_windows_keep_chunks_bounded(self):
+        # 10 windows open at once, 100 sources x 20 Hz: 20 spikes/ms where they all overlap
+        starts = list(np.arange(10.0))
+        chunks = list(poisson_spike_chunks(np.random.default_rng(0), 100, 20.0, starts, 1000.0))
+
+        assert all(chunk_times.size < 1200 for chunk_times, _ in chunks)
+        assert sum(chunk_times.size for chunk_times, _ in chunks) == pytest.approx(20000, rel=0.05)
+
     def test_keep_probability_thins_by_time_since_window_start(self):
         def keep_first_half(time_since_window_start):
             return (time_since_window_start < 500.0).astype(float)

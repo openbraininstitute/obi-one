@@ -97,6 +97,7 @@ def test_the_blocks_carrying_tags_are_the_expected_ones():
         "SinusoidalPoissonSpikeStimulus",
         "InterSpikeIntervalDistributionSpikeStimulus",
         "SpikeTimeDistributionSpikeStimulus",
+        "ChunkedSpikeStimulus",
         "RepeatingSynchronousSpikeStimulus",
         "FrequencyRepeatingSynchronousSpikeStimulus",
         "IntervalRepeatingSynchronousSpikeStimulus",

@@ -1,5 +1,6 @@
 """Vectorised spike train generation shared by the spike stimulus blocks."""
 
+import bisect
 from collections.abc import Callable, Iterable, Iterator
 
 import numpy as np
@@ -25,7 +26,7 @@ def draw_poisson_spike_trains(
         each spike belongs to.
     """
     counts = rng.poisson(rate_hz * duration / 1000.0, size=n_trains)
-    train_ids = np.repeat(np.arange(n_trains), counts)
+    train_ids = np.repeat(np.arange(n_trains, dtype=np.int32), counts)
     times = start_time + rng.uniform(0.0, duration, size=train_ids.size)
     return times, train_ids
 
@@ -83,7 +84,11 @@ def poisson_spike_chunks(
     starts = sorted(window_starts)
     if n_sources == 0 or duration <= 0 or not starts:
         return
-    slice_duration = MAX_SPIKES_PER_CHUNK / (n_sources * rate_hz / 1000.0)
+    open_windows = max(
+        index + 1 - bisect.bisect_right(starts, start - duration)
+        for index, start in enumerate(starts)
+    )
+    slice_duration = MAX_SPIKES_PER_CHUNK / (n_sources * rate_hz / 1000.0 * open_windows)
     begin, end = starts[0], starts[-1] + duration
     for index in range(int(np.ceil((end - begin) / slice_duration))):
         slice_start = begin + index * slice_duration
@@ -99,9 +104,10 @@ def poisson_spike_chunks(
             if low < high
         ]
         if pieces:
-            times = np.concatenate([piece_times for piece_times, _ in pieces])
-            sources = np.concatenate([piece_sources for _, piece_sources in pieces])
-            by_time = np.argsort(times, kind="stable")
+            times, sources = (
+                pieces[0] if len(pieces) == 1 else map(np.concatenate, zip(*pieces, strict=True))
+            )
+            by_time = np.argsort(times)
             yield times[by_time], sources[by_time]
 
 

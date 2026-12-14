@@ -14,6 +14,7 @@ from obi_one.scientific.blocks.neuron_sets.id import (
     BiophysicalPopulationIDNeuronSet,
     VirtualPopulationIDNeuronSet,
 )
+from obi_one.scientific.blocks.stimuli.spike import base as spike_base
 from obi_one.scientific.blocks.stimuli.spike.base import SpikeStimulus
 from obi_one.scientific.blocks.stimuli.spike.fully_synchronous import FullySynchronousSpikeStimulus
 from obi_one.scientific.blocks.stimuli.spike.poisson import PoissonSpikeStimulus
@@ -186,6 +187,12 @@ class TestPoissonSpikeStimulus:
 
     def test_write_spikes_streams_chunks_to_file(self, tmp_path, monkeypatch):
         monkeypatch.setattr(spike_trains, "MAX_SPIKES_PER_CHUNK", 100)
+
+        def fail(*_args, **_kwargs):
+            msg = "write_spikes must not collect all spike trains in memory"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(spike_base, "add_spike_trains", fail)
         stim = PoissonSpikeStimulus(duration=1000.0, frequency=20.0, random_seed=0)
         spike_file = tmp_path / "spikes.h5"
         stim.write_spikes({"A": [3, 4], "B": [3, 4, 5]}, spike_file)

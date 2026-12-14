@@ -1,3 +1,4 @@
+import itertools
 import json
 from collections.abc import Iterable
 from pathlib import Path
@@ -34,9 +35,8 @@ def write_spike_chunks(
         spike_file: Output path. Spike file format specs:
             https://github.com/AllenInstitute/sonata/blob/master/docs/SONATA_DEVELOPER_GUIDE.md#spike-file
     """
-    source_population = np.repeat(
-        np.arange(len(gids_by_population)), [len(gids) for gids in gids_by_population.values()]
-    )
+    sizes = [len(gids) for gids in gids_by_population.values()]
+    source_ranges = list(itertools.pairwise(np.cumsum([0, *sizes])))
     source_gid = np.concatenate(
         [np.asarray(gids, dtype=np.uint64) for gids in gids_by_population.values()]
     )
@@ -50,9 +50,8 @@ def write_spike_chunks(
             datasets.append((timestamps, _create_appendable_dataset(group, "node_ids", np.uint64)))
 
         for times, sources in chunks:
-            spike_population = source_population[sources]
-            for population_index, (timestamps, node_ids) in enumerate(datasets):
-                in_population = spike_population == population_index
+            for (timestamps, node_ids), (first, last) in zip(datasets, source_ranges, strict=True):
+                in_population = (sources >= first) & (sources < last)
                 _append(timestamps, times[in_population])
                 _append(node_ids, source_gid[sources[in_population]])
 
