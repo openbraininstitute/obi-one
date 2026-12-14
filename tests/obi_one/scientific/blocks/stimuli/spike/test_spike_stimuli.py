@@ -22,6 +22,7 @@ from obi_one.scientific.blocks.stimuli.spike.sinusoidal_poisson import (
 )
 from obi_one.scientific.blocks.timestamps.regular import RegularTimestamps
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
+from obi_one.scientific.library import spike_trains
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
     CircuitSimulationScanConfig,
@@ -172,6 +173,29 @@ class TestPoissonSpikeStimulus:
         assert counts.mean() == pytest.approx(20.0, rel=0.05)
         assert counts.var() / counts.mean() == pytest.approx(1.0, rel=0.15)  # Poisson: Fano = 1
         assert all(np.all(np.diff(result[gid]) > 0) for gid in gids)
+
+    def test_overlapping_windows_give_sorted_trains(self):
+        ts_ref = _make_timestamps_ref(
+            RegularTimestamps(start_time=0.0, number_of_repetitions=2, interval=50.0)
+        )
+        stim = PoissonSpikeStimulus(
+            duration=200.0, frequency=50.0, random_seed=0, timestamps=ts_ref
+        )
+        result = stim.generate_spikes_by_gid(list(range(100)))
+        assert all(np.all(np.diff(spike_times) > 0) for spike_times in result.values())
+
+    def test_write_spikes_streams_chunks_to_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(spike_trains, "MAX_SPIKES_PER_CHUNK", 100)
+        stim = PoissonSpikeStimulus(duration=1000.0, frequency=20.0, random_seed=0)
+        spike_file = tmp_path / "spikes.h5"
+        stim.write_spikes({"A": [3, 4], "B": [3, 4, 5]}, spike_file)
+
+        for population, gids in (("A", {3, 4}), ("B", {3, 4, 5})):
+            node_ids, timestamps = _read_spike_file(spike_file, population)
+            assert set(node_ids) == gids
+            assert np.all(np.diff(timestamps) >= 0)
+            assert np.all((timestamps >= 0) & (timestamps < 1000))
+            assert len(timestamps) == pytest.approx(20 * len(gids), rel=0.5)
 
     def test_multiple_timestamps_produce_spikes_in_each_window(self):
         ts_ref = _make_timestamps_ref(
