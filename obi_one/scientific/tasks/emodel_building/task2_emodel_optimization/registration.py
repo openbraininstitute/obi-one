@@ -46,7 +46,6 @@ from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.config i
     EModelOptimizationSingleConfig,
 )
 from obi_one.scientific.tasks.emodel_building.validation_scoring import (
-    not_validated_summary,
     register_validation_results,
 )
 
@@ -259,6 +258,28 @@ def upload_optimization_assets(
         )
 
 
+def register_emodel_validation(
+    client: entitysdk.Client,
+    *,
+    summary: dict | None,
+    emodel_id: ID,
+    authorized_public: bool,
+) -> list[str]:
+    """Register the e-feature score validation of the EModel; return the result IDs.
+
+    ``summary`` is ``None`` when no protocol was held out or scoring failed: nothing is
+    registered, and a missing result means the EModel was not validated.
+    """
+    if summary is None:
+        return []
+    return register_validation_results(
+        client=client,
+        summary=summary,
+        validated_entity_id=emodel_id,
+        authorized_public=authorized_public,
+    )
+
+
 def register_output_entities(  # ruff: ignore[too-many-locals,too-many-statements]
     config: EModelOptimizationSingleConfig,
     coord_root: Path,
@@ -463,13 +484,11 @@ def register_output_entities(  # ruff: ignore[too-many-locals,too-many-statement
     generated_ids = [str(task_result.id), str(emodel_entity.id), memodel_id]
 
     # --- EModel e-feature score validation (held-out protocols) ---
-    # Always registered: without it the EModel would pass on its analysis figures alone.
     generated_ids.extend(
-        register_validation_results(
-            client=db_client,
-            summary=pipeline_results.emodel_validation
-            or not_validated_summary("Not validated: e-feature validation did not run."),
-            validated_entity_id=emodel_entity.id,
+        register_emodel_validation(
+            db_client,
+            summary=pipeline_results.emodel_validation,
+            emodel_id=emodel_entity.id,
             authorized_public=authorized_public,
         )
     )

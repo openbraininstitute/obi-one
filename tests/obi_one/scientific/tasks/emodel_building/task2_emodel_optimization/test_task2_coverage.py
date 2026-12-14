@@ -597,7 +597,7 @@ def test_register_output_entities_registers_all_outputs_and_updates_activity(tmp
         entity_id=UUID("00000000-0000-0000-0000-0000000000aa"),
         entity_type=pytest.importorskip("entitysdk.models").TaskActivity,
         attrs_or_entity={
-            "generated_ids": ["task-result-id", "emodel-id", "memodel-id", "efeature-vr"],
+            "generated_ids": ["task-result-id", "emodel-id", "memodel-id"],
         },
     )
     assert outputs.task_result_id == "task-result-id"
@@ -661,7 +661,6 @@ def test_register_output_entities_registers_calibration_and_validation(tmp_path,
         "task-result-id",
         "emodel-id",
         "memodel-id",
-        "efeature-vr",
         "cal-1",
         "em-thumbnail",
         "vr-memodel-id",
@@ -739,10 +738,10 @@ def test_register_output_entities_figure_results_are_not_verdicts(
     assert reg_results.call_args.kwargs["summary"]["passed"] is emodel_passed
 
 
-def test_register_output_entities_without_e_feature_validation_registers_a_failure(
+def test_register_output_entities_without_e_feature_validation_registers_none(
     tmp_path, monkeypatch
 ):
-    """Without a validation the EModel must not pass on its analysis figures alone."""
+    """No e-feature validation ran: nothing is registered, which means not validated."""
     calls = {}
     _install_registration_helpers(monkeypatch, calls)
     config, db_client, _, _, _, _ = _registration_fixture(tmp_path)
@@ -751,11 +750,8 @@ def test_register_output_entities_without_e_feature_validation_registers_a_failu
         config, tmp_path, db_client, pipeline_results=_pipeline_results()
     )
 
-    summary = calls["emodel_validation"]["summary"]
-    assert summary["passed"] is False
-    assert summary["protocols"] == {}
-    assert "did not run" in summary["not_run"]
-    assert "efeature-vr" in outputs.generated_ids
+    assert "emodel_validation" not in calls
+    assert "efeature-vr" not in outputs.generated_ids
 
 
 def test_register_output_entities_raises_when_checkpoint_missing(tmp_path, monkeypatch):

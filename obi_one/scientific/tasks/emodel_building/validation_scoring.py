@@ -12,10 +12,7 @@ from typing import Any
 
 import entitysdk
 from entitysdk.models import ValidationResult
-from entitysdk.registration.validation_result import (
-    register_validation_result,
-    update_validation_result,
-)
+from entitysdk.registration.validation_result import register_validation_result
 from entitysdk.types import ID
 
 L = logging.getLogger(__name__)
@@ -75,15 +72,6 @@ def aggregate(scores: list[float], validation_function: str) -> float:
         return float(np_mean(scores))
     msg = f"Unknown validation function {validation_function!r}."
     raise ValueError(msg)
-
-
-def not_validated_summary(reason: str) -> dict:
-    """Summary of an e-feature validation that did not run: failed, with the reason.
-
-    Registered like a real summary, so the EModel shows that it was not validated
-    instead of passing on its analysis figures alone.
-    """
-    return {"passed": False, "not_run": reason, "settings": {}, "protocols": {}}
 
 
 def summarise_model(model: Any, settings: ResolvedValidationSettings) -> dict:
@@ -227,7 +215,7 @@ def score_model_isolated(
 
 @dataclass(frozen=True)
 class ValidationResultSpec:
-    """Name, verdict and assets of one ValidationResult to register or update."""
+    """Name, verdict and assets of one ValidationResult to register."""
 
     name: str
     passed: bool
@@ -253,7 +241,7 @@ def validation_result_specs(
             name=f"{OVERALL_RESULT_NAME}{name_suffix}",
             passed=bool(summary["passed"]),
             details_text=json.dumps({**run, **summary}, indent=2),
-            # no figures keeps the existing ones (entitysdk rejects an empty list)
+            # entitysdk rejects an empty list of figures
             figure_files=figure_files or None,
         )
     ]
@@ -322,49 +310,32 @@ def write_validation_results(
     *,
     client: entitysdk.Client,
     specs: list[ValidationResultSpec],
-    existing: dict[str, list[ValidationResult]],
     validated_entity_id: ID,
     authorized_public: bool,
     generated: list[str] | None = None,
 ) -> list[str]:
-    """Update the results in ``existing`` in place and register the others; return their IDs.
+    """Register a new ValidationResult for each of ``specs``; return their IDs.
 
-    The caller has checked that it may update every result in ``existing``. Each ID is
-    appended to ``generated`` (when given) as soon as it is written, so a caller still
-    has the IDs written before a failure.
+    Results are never updated: each run adds its own. Each ID is appended to
+    ``generated`` (when given) as soon as it is registered, so a caller still has the
+    IDs written before a failure.
     """
     generated = [] if generated is None else generated
     for spec in specs:
-        matches = existing.get(spec.name, [])
-        if len(matches) > 1:
+        result = register_validation_result(
+            client=client,
+            name=spec.name,
+            passed=spec.passed,
+            validated_entity_id=validated_entity_id,
+            authorized_public=authorized_public,
+            figure_files=spec.figure_files,
+            details_text=spec.details_text,
+        )
+        if result is None:
             msg = (
-                f"{len(matches)} ValidationResults named {spec.name!r} exist for "
-                f"{validated_entity_id}; cannot choose the one to update."
+                f"ValidationResult {spec.name!r} of {validated_entity_id} was registered "
+                "by another run while this one was writing its results."
             )
-            raise ValueError(msg)
-        if matches:
-            result = update_validation_result(
-                client=client,
-                validation_result_id=matches[0].id,
-                passed=spec.passed,
-                figure_files=spec.figure_files,
-                details_text=spec.details_text,
-            )
-        else:
-            result = register_validation_result(
-                client=client,
-                name=spec.name,
-                passed=spec.passed,
-                validated_entity_id=validated_entity_id,
-                authorized_public=authorized_public,
-                figure_files=spec.figure_files,
-                details_text=spec.details_text,
-            )
-            if result is None:
-                msg = (
-                    f"ValidationResult {spec.name!r} of {validated_entity_id} was registered "
-                    "by another run while this one was writing its results."
-                )
-                raise RuntimeError(msg)
+            raise RuntimeError(msg)
         generated.append(str(result.id))
     return generated

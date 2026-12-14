@@ -1,4 +1,3 @@
-import base64
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -78,11 +77,13 @@ class TestResolveSettings:
         settings = staging.resolve_settings(config, optimisation_config(), features)
         assert settings.validation_protocols == ["IDrest_150", "IV_-40"]
 
-    def test_validation_only_without_protocols_raises(self, tmp_path):
+    @pytest.mark.parametrize("validation_protocols_only", [False, True])
+    def test_no_held_out_protocol_raises(self, tmp_path, validation_protocols_only):
+        """Scoring the optimisation protocols alone would pass an unchecked model."""
         features = tmp_path / "f.json"
         write_features(features, ["IDrest_150"])
-        config = make_config(settings={"validation_protocols_only": True})
-        with pytest.raises(ValueError, match="no validation protocols"):
+        config = make_config(settings={"validation_protocols_only": validation_protocols_only})
+        with pytest.raises(ValueError, match="No validation protocol to score"):
             staging.resolve_settings(config, optimisation_config(()), features)
 
 
@@ -389,38 +390,21 @@ def test_uses_optimisation_targets():
     )
 
 
-USER, COLLEAGUE, PROJECT = uuid4(), uuid4(), uuid4()
 RUN_TIME = datetime(2026, 12, 2, 14, 35, 12, tzinfo=UTC)
-COPY = " (02Dec2026_1435UTC)"
+STAMP = " (02Dec2026_1435UTC)"
 
 
-def test_result_name_suffix():
-    # the optimisation's own targets and default settings: Task 2's names
-    assert not registration.result_name_suffix(make_config(), uses_optimisation_targets=True)
-    config = make_config(
-        targets="1234567890",
-        settings={
-            "validation_protocols_only": True,
-            "validation_function": "mean_score",
-            "validation_threshold": 3.0,
-        },
-    )
-    assert registration.result_name_suffix(config, uses_optimisation_targets=False) == (
-        " (extraction 12345678, validation protocols only, mean_score, threshold 3)"
-    )
-
-
-def test_copy_suffix_is_the_utc_date_and_time():
-    assert registration.copy_suffix(RUN_TIME) == COPY
+def test_run_suffix_is_the_utc_date_and_time():
+    assert registration.run_suffix(RUN_TIME) == STAMP
     # 15:35 in UTC+1 is 14:35 UTC
     assert (
-        registration.copy_suffix(datetime(2026, 12, 2, 15, 35, tzinfo=timezone(timedelta(hours=1))))
-        == COPY
+        registration.run_suffix(datetime(2026, 12, 2, 15, 35, tzinfo=timezone(timedelta(hours=1))))
+        == STAMP
     )
     # a naive time is taken to be UTC
     naive = datetime(2026, 1, 9, 8, 5)  # ruff: ignore[call-datetime-without-tzinfo]
-    assert registration.copy_suffix(naive) == " (09Jan2026_0805UTC)"
-    assert registration.copy_suffix(RUN_TIME, "a1b2c3d4") == " (02Dec2026_1435UTC, a1b2c3d4)"
+    assert registration.run_suffix(naive) == " (09Jan2026_0805UTC)"
+    assert registration.run_suffix(RUN_TIME, "a1b2c3d4") == " (02Dec2026_1435UTC, a1b2c3d4)"
 
 
 SUMMARY = {
@@ -441,38 +425,24 @@ SUMMARY = {
     },
 }
 TASK2_NAMES = ["E-feature score validation", "E-feature validation: IDrest_250"]
-COPY_NAMES = [f"{name}{COPY}" for name in TASK2_NAMES]
+RUN_NAMES = [f"{name}{STAMP}" for name in TASK2_NAMES]
 ACTIVITY_ID = str(uuid4())
 
 
-def token_for(sub):
-    """An unsigned JWT whose ``sub`` claim is ``sub``."""
-    payload = base64.urlsafe_b64encode(json.dumps({"sub": str(sub)}).encode()).rstrip(b"=")
-    return f"header.{payload.decode()}.signature"
+def make_emodel():
+    return SimpleNamespace(id="emodel-id", name="L5PC")
 
 
-def owned_entity(entity_id, *, owner=USER, project=PROJECT, public=False):
-    return SimpleNamespace(
-        id=entity_id,
-        authorized_public=public,
-        authorized_project_id=project,
-        created_by=SimpleNamespace(id=owner),
-    )
-
-
-def validation_client(existing=None):
-    """A client for USER in PROJECT; ``existing`` maps result names to their owner kwargs."""
-    existing = existing or {}
+def validation_client(existing=(), *, public=False):
+    """A client whose EModel already has ValidationResults named ``existing``."""
     client = MagicMock()
-    client._token_manager.get_token.return_value = token_for(USER)
-    client.project_context = SimpleNamespace(project_id=PROJECT)
-    client.get_entity.return_value = SimpleNamespace(authorized_public=False, start_time=RUN_TIME)
+    client.get_entity.return_value = SimpleNamespace(authorized_public=public, start_time=RUN_TIME)
     client.register_entity.return_value = SimpleNamespace(id="tr-id")
 
     def search_entity(*, entity_type, query):
         del entity_type
         name = query["name"]
-        matches = [owned_entity(f"old {name}", **existing[name])] if name in existing else []
+        matches = [SimpleNamespace(id=f"old {name}")] if name in existing else []
         return SimpleNamespace(all=Mock(return_value=matches))
 
     client.search_entity.side_effect = search_entity
@@ -483,27 +453,21 @@ def validation_client(existing=None):
 class Registration:
     outputs: Any
     registered: list
-    updated: list
-    sync: Mock
     activity_update: Mock
 
 
-def run_registration(tmp_path, monkeypatch, client, *, emodel=None, config=None, sync_error=None):
-    """register_output_entities on SUMMARY, with fake entitysdk register/update helpers."""
-    registered, updated = [], []
+def run_registration(
+    tmp_path, monkeypatch, client, *, config=None, register=None, activity_update=None
+):
+    """register_output_entities on SUMMARY, with a fake entitysdk register helper."""
+    registered = []
 
     def fake_register(**kwargs):
         registered.append(kwargs)
         return SimpleNamespace(id=f"new {kwargs['name']}")
 
-    def fake_update(**kwargs):
-        updated.append(kwargs)
-        return SimpleNamespace(id=kwargs["validation_result_id"])
-
-    sync, activity_update = Mock(side_effect=sync_error), Mock()
-    monkeypatch.setattr(validation_scoring, "register_validation_result", fake_register)
-    monkeypatch.setattr(validation_scoring, "update_validation_result", fake_update)
-    monkeypatch.setattr(registration, "sync_emodel_output_verdict", sync)
+    activity_update = activity_update or Mock()
+    monkeypatch.setattr(validation_scoring, "register_validation_result", register or fake_register)
     monkeypatch.setattr(
         registration.db_sdk, "update_execution_activity_with_generated", activity_update
     )
@@ -511,10 +475,8 @@ def run_registration(tmp_path, monkeypatch, client, *, emodel=None, config=None,
     figures.mkdir(exist_ok=True)
     (figures / "traces.pdf").write_bytes(b"%PDF")
     (figures / "ignored.txt").write_text("x")
-    emodel = emodel or owned_entity("emodel-id")
-    emodel.name = "L5PC"
     staged = SimpleNamespace(
-        provenance=SimpleNamespace(emodel=emodel, config=optimisation_config())
+        provenance=SimpleNamespace(emodel=make_emodel(), config=optimisation_config())
     )
     outputs = registration.register_output_entities(
         config or make_config(),
@@ -525,38 +487,57 @@ def run_registration(tmp_path, monkeypatch, client, *, emodel=None, config=None,
         figures_dir=figures,
         execution_activity_id=ACTIVITY_ID,
     )
-    return Registration(outputs, registered, updated, sync, activity_update)
+    return Registration(outputs, registered, activity_update)
 
 
-def test_own_emodel_registers_task2_names(tmp_path, monkeypatch):
+def test_a_run_registers_new_results_named_with_its_date_and_time(tmp_path, monkeypatch):
     client = validation_client()
 
     run = run_registration(tmp_path, monkeypatch, client)
 
-    # the optimisation's own targets and default settings: Task 2's names, no suffix
-    assert [r["name"] for r in run.registered] == TASK2_NAMES
-    assert run.updated == []
+    assert [r["name"] for r in run.registered] == RUN_NAMES
+    assert [r["passed"] for r in run.registered] == [False, False]
     assert run.registered[0]["figure_files"] == [tmp_path / "figures" / "traces.pdf"]
-    assert run.outputs.generated_ids == [*(f"new {name}" for name in TASK2_NAMES), "tr-id"]
+    assert run.registered[1]["figure_files"] is None
+    assert (
+        client.register_entity.call_args.args[0].name == f"EModel Validation Result — L5PC{STAMP}"
+    )
+    assert run.outputs.generated_ids == [*(f"new {name}" for name in RUN_NAMES), "tr-id"]
     assert run.activity_update.call_args.kwargs["generated_ids"] == run.outputs.generated_ids
-    assert client.upload_file.call_count == 2  # TaskResult: summary + one figure
-    run.sync.assert_called_once()
 
 
-def test_own_emodel_updates_task2_results_in_place(tmp_path, monkeypatch):
-    """Task 2's results are updated in place, so the EModel carries the latest verdict."""
-    client = validation_client(existing={name: {} for name in TASK2_NAMES})
+def test_earlier_results_and_the_emodel_are_left_alone(tmp_path, monkeypatch):
+    """Task 2's results keep their verdict; the run adds its own and changes no asset."""
+    client = validation_client(existing=TASK2_NAMES)
 
     run = run_registration(tmp_path, monkeypatch, client)
 
-    assert run.registered == []
-    assert [u["validation_result_id"] for u in run.updated] == [f"old {n}" for n in TASK2_NAMES]
-    assert [u["passed"] for u in run.updated] == [False, False]
-    # the overall result's figures are replaced; the per-protocol results have none
-    assert run.updated[0]["figure_files"] == [tmp_path / "figures" / "traces.pdf"]
-    assert run.updated[1]["figure_files"] is None
-    assert run.outputs.generated_ids == [*(f"old {name}" for name in TASK2_NAMES), "tr-id"]
-    run.sync.assert_called_once()
+    assert [r["name"] for r in run.registered] == RUN_NAMES
+    client.update_entity.assert_not_called()
+    client.update_asset_file.assert_not_called()
+    client.delete_asset.assert_not_called()
+    # only the TaskResult gets files: its summary and the one figure
+    uploads = client.upload_file.call_args_list
+    assert [c.kwargs["entity_id"] for c in uploads] == ["tr-id", "tr-id"]
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_results_follow_the_activity_visibility(tmp_path, monkeypatch, public):
+    client = validation_client(public=public)
+
+    run = run_registration(tmp_path, monkeypatch, client)
+
+    assert all(r["authorized_public"] is public for r in run.registered)
+    assert client.register_entity.call_args.args[0].authorized_public is public
+
+
+def test_names_do_not_depend_on_the_settings(tmp_path, monkeypatch):
+    """The run's settings are in each result's details, not in its name."""
+    config = make_config(targets="fresh-extraction-id", settings={"validation_threshold": 3.0})
+
+    run = run_registration(tmp_path, monkeypatch, validation_client(), config=config)
+
+    assert [r["name"] for r in run.registered] == RUN_NAMES
 
 
 def test_details_say_where_the_result_comes_from(tmp_path, monkeypatch):
@@ -606,91 +587,12 @@ def test_details_name_the_task_config_and_campaign(tmp_path, monkeypatch):
     assert details["campaign_name"] == "My validation"
 
 
-def test_custom_settings_on_own_emodel_keep_their_own_names(tmp_path, monkeypatch):
-    client = validation_client()
-    config = make_config(settings={"validation_threshold": 3.0})
-
-    run = run_registration(tmp_path, monkeypatch, client, config=config)
-
-    assert [r["name"] for r in run.registered] == [f"{n} (threshold 3)" for n in TASK2_NAMES]
-    # Task 2's results keep their verdict, so the optimisation output does too
-    run.sync.assert_not_called()
-
-
-def test_rejects_ambiguous_results(tmp_path, monkeypatch):
-    client = validation_client()
-    client.search_entity.side_effect = None
-    client.search_entity.return_value.all.return_value = [
-        owned_entity("a"),
-        owned_entity("b"),
-    ]
-
-    with pytest.raises(ValueError, match="cannot choose the one to update"):
-        run_registration(tmp_path, monkeypatch, client)
-    # nothing was registered, not even the TaskResult
-    client.register_entity.assert_not_called()
-    client.upload_file.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    "owner",
-    [
-        pytest.param({"owner": COLLEAGUE}, id="colleague"),
-        pytest.param({"public": True}, id="public"),
-        pytest.param({"project": uuid4()}, id="other project"),
-    ],
-)
-def test_results_of_others_get_private_copies(tmp_path, monkeypatch, owner):
-    """Results the user did not create are left alone: this run registers dated copies."""
-    client = validation_client(existing=dict.fromkeys(TASK2_NAMES, owner))
+def test_a_name_taken_in_the_same_minute_gets_the_run_id(tmp_path, monkeypatch):
+    """Another run's results of the same minute (e.g. another scan coordinate) are kept."""
+    client = validation_client(existing=RUN_NAMES)
 
     run = run_registration(tmp_path, monkeypatch, client)
 
-    assert run.updated == []
-    assert [r["name"] for r in run.registered] == COPY_NAMES
-    assert all(r["authorized_public"] is False for r in run.registered)
-    assert client.register_entity.call_args.args[0].name == f"EModel Validation Result — L5PC{COPY}"
-    run.sync.assert_not_called()
-
-
-def test_one_result_of_another_user_sends_the_whole_run_to_copies(tmp_path, monkeypatch):
-    client = validation_client(existing={TASK2_NAMES[0]: {}, TASK2_NAMES[1]: {"owner": COLLEAGUE}})
-
-    run = run_registration(tmp_path, monkeypatch, client)
-
-    assert run.updated == []
-    assert [r["name"] for r in run.registered] == COPY_NAMES
-
-
-@pytest.mark.parametrize(
-    "emodel",
-    [
-        pytest.param(owned_entity("emodel-id", public=True), id="public"),
-        pytest.param(owned_entity("emodel-id", owner=COLLEAGUE), id="colleague"),
-    ],
-)
-def test_emodel_of_others_gets_private_copies(tmp_path, monkeypatch, emodel):
-    """Even without results to protect, a run on another's EModel never takes Task 2's names."""
-    client = validation_client()
-    client.get_entity.return_value = SimpleNamespace(authorized_public=True, start_time=RUN_TIME)
-
-    run = run_registration(tmp_path, monkeypatch, client, emodel=emodel)
-
-    assert [r["name"] for r in run.registered] == COPY_NAMES
-    assert all(r["authorized_public"] is False for r in run.registered)
-    assert client.register_entity.call_args.args[0].authorized_public is False
-    run.sync.assert_not_called()
-
-
-@pytest.mark.parametrize("owner", [{}, {"owner": COLLEAGUE}], ids=["own", "colleague"])
-def test_a_copy_name_taken_in_the_same_minute_gets_the_run_id(tmp_path, monkeypatch, owner):
-    """Copies are never updated: another run's copies of the same minute are kept."""
-    client = validation_client(existing=dict.fromkeys(COPY_NAMES, owner))
-    emodel = owned_entity("emodel-id", public=True)
-
-    run = run_registration(tmp_path, monkeypatch, client, emodel=emodel)
-
-    assert run.updated == []
     with_id = f" (02Dec2026_1435UTC, {ACTIVITY_ID[:8]})"
     assert [r["name"] for r in run.registered] == [f"{n}{with_id}" for n in TASK2_NAMES]
 
@@ -698,35 +600,32 @@ def test_a_copy_name_taken_in_the_same_minute_gets_the_run_id(tmp_path, monkeypa
 RANDOM_ID = UUID("deadbeef-0000-4000-8000-000000000000")
 
 
-def test_a_retried_activity_names_its_copies_with_a_random_id(tmp_path, monkeypatch):
+def test_a_retried_activity_names_its_results_with_a_random_id(tmp_path, monkeypatch):
     """A retry has the same start time and activity ID, so both names may be taken."""
     with_id = f" (02Dec2026_1435UTC, {ACTIVITY_ID[:8]})"
-    taken = [*COPY_NAMES, *(f"{n}{with_id}" for n in TASK2_NAMES)]
-    client = validation_client(existing={name: {} for name in taken})
+    client = validation_client(existing=[*RUN_NAMES, *(f"{n}{with_id}" for n in TASK2_NAMES)])
     monkeypatch.setattr(registration, "uuid4", lambda: RANDOM_ID)
 
-    run = run_registration(
-        tmp_path, monkeypatch, client, emodel=owned_entity("emodel-id", public=True)
-    )
+    run = run_registration(tmp_path, monkeypatch, client)
 
     assert [r["name"] for r in run.registered] == [
         f"{n} (02Dec2026_1435UTC, deadbeef)" for n in TASK2_NAMES
     ]
 
 
-def test_a_copy_name_taken_three_times_stops_the_run(tmp_path, monkeypatch):
+def test_a_name_taken_three_times_stops_the_run(tmp_path, monkeypatch):
     stamps = [f" (02Dec2026_1435UTC, {run_id})" for run_id in (ACTIVITY_ID[:8], "deadbeef")]
-    taken = [*COPY_NAMES, *(f"{n}{stamp}" for n in TASK2_NAMES for stamp in stamps)]
-    client = validation_client(existing={name: {} for name in taken})
+    client = validation_client(
+        existing=[*RUN_NAMES, *(f"{n}{stamp}" for n in TASK2_NAMES for stamp in stamps)]
+    )
     monkeypatch.setattr(registration, "uuid4", lambda: RANDOM_ID)
-    emodel = owned_entity("emodel-id", public=True)
 
     with pytest.raises(ValueError, match="already exist"):
-        run_registration(tmp_path, monkeypatch, client, emodel=emodel)
+        run_registration(tmp_path, monkeypatch, client)
     client.register_entity.assert_not_called()
 
 
-def test_without_an_activity_the_copies_use_the_current_time(tmp_path, monkeypatch):
+def test_without_an_activity_the_names_use_the_current_time(tmp_path, monkeypatch):
     monkeypatch.setattr(
         validation_scoring,
         "register_validation_result",
@@ -734,11 +633,8 @@ def test_without_an_activity_the_copies_use_the_current_time(tmp_path, monkeypat
     )
     client = validation_client()
     staged = SimpleNamespace(
-        provenance=SimpleNamespace(
-            emodel=owned_entity("emodel-id", public=True), config=optimisation_config()
-        )
+        provenance=SimpleNamespace(emodel=make_emodel(), config=optimisation_config())
     )
-    staged.provenance.emodel.name = "L5PC"
 
     outputs = registration.register_output_entities(
         make_config(), tmp_path, client, staged=staged, summary=SUMMARY, figures_dir=tmp_path
@@ -747,42 +643,6 @@ def test_without_an_activity_the_copies_use_the_current_time(tmp_path, monkeypat
     client.get_entity.assert_not_called()
     assert outputs.generated_ids[0].startswith("E-feature score validation (")
     assert outputs.generated_ids[0].endswith("UTC)")
-
-
-def test_a_failed_verdict_sync_fails_the_run_after_recording_the_results(tmp_path, monkeypatch):
-    client = validation_client()
-    activity_update = Mock()
-    monkeypatch.setattr(
-        registration.db_sdk, "update_execution_activity_with_generated", activity_update
-    )
-    monkeypatch.setattr(
-        registration, "sync_emodel_output_verdict", Mock(side_effect=RuntimeError("boom"))
-    )
-    monkeypatch.setattr(
-        validation_scoring,
-        "register_validation_result",
-        lambda **kw: SimpleNamespace(id=f"new {kw['name']}"),
-    )
-    emodel = owned_entity("emodel-id")
-    emodel.name = "L5PC"
-    staged = SimpleNamespace(
-        provenance=SimpleNamespace(emodel=emodel, config=optimisation_config())
-    )
-
-    with pytest.raises(RuntimeError, match="boom"):
-        registration.register_output_entities(
-            make_config(),
-            tmp_path,
-            client,
-            staged=staged,
-            summary=SUMMARY,
-            figures_dir=tmp_path,
-            execution_activity_id=ACTIVITY_ID,
-        )
-    assert activity_update.call_args.kwargs["generated_ids"] == [
-        *(f"new {name}" for name in TASK2_NAMES),
-        "tr-id",
-    ]
 
 
 def test_a_failed_result_write_leaves_no_task_result(tmp_path, monkeypatch):
@@ -798,88 +658,22 @@ def test_a_failed_result_write_leaves_no_task_result(tmp_path, monkeypatch):
 
     client = validation_client()
     activity_update = Mock()
-    monkeypatch.setattr(validation_scoring, "register_validation_result", register)
-    monkeypatch.setattr(
-        registration.db_sdk, "update_execution_activity_with_generated", activity_update
-    )
-    emodel = owned_entity("emodel-id")
-    emodel.name = "L5PC"
-    staged = SimpleNamespace(
-        provenance=SimpleNamespace(emodel=emodel, config=optimisation_config())
-    )
 
     with pytest.raises(RuntimeError, match="second write failed"):
-        registration.register_output_entities(
-            make_config(),
-            tmp_path,
-            client,
-            staged=staged,
-            summary=SUMMARY,
-            figures_dir=tmp_path,
-            execution_activity_id=ACTIVITY_ID,
+        run_registration(
+            tmp_path, monkeypatch, client, register=register, activity_update=activity_update
         )
     client.register_entity.assert_not_called()
-    assert activity_update.call_args.kwargs["generated_ids"] == [f"new {TASK2_NAMES[0]}"]
+    assert activity_update.call_args.kwargs["generated_ids"] == [f"new {RUN_NAMES[0]}"]
 
 
-def test_refreshes_the_optimisation_output(tmp_path, monkeypatch):
-    """On the user's own EModel the optimisation output verdict follows the new summary."""
-    monkeypatch.setattr(
-        validation_scoring, "register_validation_result", lambda **_: SimpleNamespace(id="vr")
-    )
-    monkeypatch.setattr(registration.db_sdk, "update_execution_activity_with_generated", Mock())
+def test_a_result_registered_meanwhile_stops_the_run(tmp_path, monkeypatch):
+    """entitysdk skips a name that appeared since the names were chosen: fail, do not reuse."""
     client = validation_client()
-    asset = SimpleNamespace(id="asset-1", path="emodel_optimization_output.json")
-    client.select_assets.return_value = SimpleNamespace(one=Mock(return_value=asset))
-    client.download_content.return_value = json.dumps(
-        {"passedValidation": None, "scoreValidation": [], "parameter": []}
-    ).encode()
-    emodel = owned_entity("emodel-id")
-    emodel.name, emodel.type, emodel.assets = "L5PC", "emodel", [asset]
-    staged = SimpleNamespace(
-        provenance=SimpleNamespace(emodel=emodel, config=optimisation_config())
-    )
 
-    registration.register_output_entities(
-        make_config(),
-        tmp_path,
-        client,
-        staged=staged,
-        summary=SUMMARY,
-        figures_dir=tmp_path / "no-figures",
-        execution_activity_id=ACTIVITY_ID,
-    )
-
-    assert client.update_asset_file.call_args.kwargs["asset_id"] == "asset-1"
-    updated = json.loads((tmp_path / "emodel_optimization_output.json").read_text())
-    assert updated["passedValidation"] is False
-    assert updated["scoreValidation"] == [{"name": "f_val", "value": 6.0, "unitCode": ""}]
-
-
-def test_sync_emodel_output_verdict_missing_asset_changes_nothing(tmp_path, caplog):
-    client = MagicMock()
-    client.select_assets.return_value.one.side_effect = IteratorResultError
-    emodel = SimpleNamespace(id="emodel-id", type="emodel", assets=[])
-    registration.sync_emodel_output_verdict(
-        client, emodel, {"passed": True, "protocols": {}}, tmp_path
-    )
-    client.update_asset_file.assert_not_called()
-    assert "Could not read the optimisation output" in caplog.text
-
-
-def test_sync_emodel_output_verdict_failed_replacement_raises(tmp_path, monkeypatch):
-    client = MagicMock()
-    client.download_content.return_value = json.dumps({"passedValidation": True})
-    client.update_asset_file.side_effect = RuntimeError("upload failed")
-    asset = SimpleNamespace(id="asset-id", path="emodel_optimization_output.json")
-    monkeypatch.setattr(registration.db_sdk, "get_entity_asset_by_label", lambda **_: asset)
-    emodel = SimpleNamespace(id="emodel-id")
-
-    with pytest.raises(RuntimeError, match="the asset may be gone") as error:
-        registration.sync_emodel_output_verdict(
-            client, emodel, {"passed": False, "protocols": {}}, tmp_path
-        )
-    assert str(tmp_path / "emodel_optimization_output.json") in str(error.value)
+    with pytest.raises(RuntimeError, match="registered by another run"):
+        run_registration(tmp_path, monkeypatch, client, register=lambda **_: None)
+    client.register_entity.assert_not_called()
 
 
 def write_typed_features(path, protocol_type, pre_protocols=()):

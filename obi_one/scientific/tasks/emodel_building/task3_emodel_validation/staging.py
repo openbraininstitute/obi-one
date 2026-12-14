@@ -357,8 +357,13 @@ def resolve_settings(
         validation_protocols = list(
             optimisation_settings.validation_protocols
         ) or flagged_validation_protocols(features_path)
-    if settings.validation_protocols_only and not validation_protocols:
-        msg = "validation_protocols_only is set but there are no validation protocols to score."
+    if not validation_protocols:
+        # Scoring the optimisation protocols alone would pass a model that no held-out
+        # data checked.
+        msg = (
+            "No validation protocol to score: the optimisation held none out. Choose target "
+            "e-features from another extraction to validate this e-model."
+        )
         raise ValueError(msg)
 
     validation_function = (

@@ -1,4 +1,3 @@
-import dataclasses
 import json
 from types import SimpleNamespace
 from typing import ClassVar
@@ -206,26 +205,6 @@ def test_run_validation_pipeline(tmp_path, monkeypatch):
     assert json.loads((tmp_path / task.RESULTS_FILENAME).read_text()) == summary
 
 
-def test_run_validation_pipeline_without_held_out_protocols_is_not_validated(tmp_path, monkeypatch):
-    """Scoring the optimisation protocols alone must not pass the EModel."""
-    score = MagicMock()
-    monkeypatch.setattr(task, "score_model_isolated", score)
-    monkeypatch.setattr(task, "create_entitycore_access_point", lambda **_: "ap")
-    monkeypatch.setattr(plotting, "plot_models", MagicMock())
-    staged = SimpleNamespace(
-        final_entry={"emodel": "L5PC", "seed": 3},
-        normalized_models={},
-        settings=dataclasses.replace(SETTINGS, validation_protocols=[]),
-    )
-
-    summary = task.run_validation_pipeline(coord_root=tmp_path, staged=staged)
-
-    score.assert_not_called()
-    assert summary["passed"] is False
-    assert summary["not_run"] == task.NO_VALIDATION_PROTOCOLS
-    assert summary["protocols"] == {}
-
-
 def test_execute(tmp_path, monkeypatch):
     staged = object()
     register = MagicMock()
@@ -319,25 +298,12 @@ def test_write_validation_results_rejects_a_result_registered_meanwhile(monkeypa
         validation_scoring.write_validation_results(
             client=MagicMock(),
             specs=[spec],
-            existing={},
             validated_entity_id="e",
             authorized_public=False,
         )
 
 
-def test_write_validation_results_rejects_several_matches():
-    spec = validation_scoring.ValidationResultSpec(name="n", passed=True, details_text="{}")
-    with pytest.raises(ValueError, match="cannot choose the one to update"):
-        validation_scoring.write_validation_results(
-            client=MagicMock(),
-            specs=[spec],
-            existing={"n": [SimpleNamespace(id="a"), SimpleNamespace(id="b")]},
-            validated_entity_id="e",
-            authorized_public=False,
-        )
-
-
-def test_validation_result_specs_without_figures_keep_the_existing_ones():
+def test_validation_result_specs_without_figures_have_none():
     summary = {"passed": True, "settings": {}, "protocols": {}}
     (overall,) = validation_scoring.validation_result_specs(summary, figure_files=[])
     assert overall.figure_files is None

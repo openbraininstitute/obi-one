@@ -77,9 +77,7 @@ def run_inline(tmp_path, validation=()):
 def test_run_inline_validation_skips_without_protocols(tmp_path, monkeypatch):
     score = MagicMock()
     monkeypatch.setattr(validation_scoring, "score_model_isolated", score)
-    summary = run_inline(tmp_path)
-    assert summary["passed"] is False
-    assert "no protocol was held out" in summary["not_run"]
+    assert run_inline(tmp_path) is None
     score.assert_not_called()
 
 
@@ -87,9 +85,7 @@ def test_run_inline_validation_failure_is_not_fatal(tmp_path, monkeypatch):
     monkeypatch.setattr(
         validation_scoring, "score_model_isolated", MagicMock(side_effect=RuntimeError("boom"))
     )
-    summary = run_inline(tmp_path, validation=("IDrest_250",))
-    assert summary["passed"] is False
-    assert "RuntimeError('boom')" in summary["not_run"]
+    assert run_inline(tmp_path, validation=("IDrest_250",)) is None
 
 
 def test_run_inline_validation_scores_in_isolated_process(tmp_path, monkeypatch):
