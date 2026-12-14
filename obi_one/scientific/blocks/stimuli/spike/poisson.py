@@ -14,6 +14,7 @@ from obi_one.scientific.library.constants import (
     MAX_SIMULATION_LENGTH_MILLISECONDS,
     MIN_NON_NEGATIVE_FLOAT_VALUE,
 )
+from obi_one.scientific.library.spike_trains import add_spike_trains, draw_poisson_spike_trains
 
 
 class PoissonSpikeStimulus(SpikeStimulus):
@@ -80,17 +81,13 @@ class PoissonSpikeStimulus(SpikeStimulus):
             raise ConfigValidationError(msg)
 
         spikes_by_gid: dict[int, list[float]] = defaultdict(list)
-        for offset_timestamp in self._offset_timestamps():
-            start_time = offset_timestamp
-            end_time = start_time + self.duration  # ty:ignore[unsupported-operator]
-            for gid in source_gids:
-                t = start_time
-                while t < end_time:
-                    # Draw next spike time from exponential distribution
-                    interval = (
-                        rng.exponential(1.0 / self.frequency) * 1000  # ty:ignore[unsupported-operator]
-                    )  # convert s → ms
-                    t += interval
-                    if t < end_time:
-                        spikes_by_gid[gid].append(t)
+        for start_time in self._offset_timestamps():
+            times, train_ids = draw_poisson_spike_trains(
+                rng,
+                n_trains=len(source_gids),
+                rate_hz=self.frequency,  # ty:ignore[invalid-argument-type]
+                start_time=start_time,
+                duration=self.duration,  # ty:ignore[invalid-argument-type]
+            )
+            add_spike_trains(spikes_by_gid, source_gids, times, train_ids)
         return spikes_by_gid
