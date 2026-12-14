@@ -21,6 +21,10 @@ import json
 import logging
 import os
 import re
+from collections.abc import Callable, Generator, Iterable
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
@@ -269,6 +273,31 @@ def available_cpu_count() -> int:
     return os.cpu_count() or 1
 
 
+@contextmanager
+def candidate_mapper(
+    n_processes: int,
+) -> Generator[Callable[[Callable, Iterable], list]]:
+    """Yield a ``map`` that evaluates optimisation candidates in ``n_processes`` processes.
+
+    Uses ``ProcessPoolExecutor`` rather than a ``multiprocessing.Pool``: if a worker dies
+    (OOM kill, a segfault in a C extension), the executor raises ``BrokenProcessPool``
+    and stops the other workers, where ``Pool.map`` would wait forever. Its workers are
+    not daemonic, so they can start the child process BluePyOpt runs each protocol in.
+    ``fork`` matches BluePyOpt's protocol children and keeps the loaded mechanisms.
+
+    If the optimisation fails, queued candidates are cancelled and the ones already
+    running finish before the processes exit.
+    """
+    executor = ProcessPoolExecutor(max_workers=n_processes, mp_context=get_context("fork"))
+    try:
+        yield lambda func, iterable: list(executor.map(func, iterable))
+    except BaseException:
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise
+    else:
+        executor.shutdown()
+
+
 def run_optimization_pipeline(
     *,
     config: EModelOptimizationSingleConfig,
@@ -306,9 +335,6 @@ def run_optimization_pipeline(
     from bluepyemodel.tools.checkpoint_hdf5 import (  # ruff: ignore[import-outside-top-level]
         convert_checkpoint,
     )
-    from bluepyemodel.tools.multiprocessing import (  # ruff: ignore[import-outside-top-level]
-        NestedPool,
-    )
 
     emodel = config.initialize.emodel
 
@@ -324,35 +350,22 @@ def run_optimization_pipeline(
         access_point = create_entitycore_access_point(**access_point_kwargs)
 
         seeds = [config.optimization_settings.seed]
-        # Evaluate each generation's candidates in parallel. BluePyOpt runs every
-        # protocol in a child process, so the workers must be non-daemonic
-        # (BluePyEModel's NestedPool); a plain multiprocessing.Pool cannot be used.
+        # Evaluate each generation's candidates in parallel (see candidate_mapper).
         n_processes = emodel_building_utils.determine_core_count(
             offspring_size=cast("int", config.optimization_settings.offspring_size),
             max_ngen=cast("int", config.optimization_settings.max_ngen),
             max_cpus=available_cpu_count(),
         )
         L.info("Evaluating optimisation candidates with %d processes", n_processes)
-        pool = NestedPool(processes=n_processes)
-        try:
+        with candidate_mapper(n_processes) as mapper:
             for seed in seeds:
                 setup_and_run_optimisation(
                     access_point,
                     seed=seed,
-                    mapper=pool.map,
+                    mapper=mapper,
                     terminator=None,
                 )
                 store_best_model(access_point=access_point, seed=seed)
-        except BaseException:
-            # Once the optimisation has failed nothing queued is worth finishing, and a
-            # worker that died mid-map never completes its task, so close() + join()
-            # could wait forever: stop the workers instead.
-            pool.terminate()
-            raise
-        else:
-            pool.close()
-        finally:
-            pool.join()
 
         # Convert pkl checkpoints to HDF5 for storage and registration.
         # BluePyOpt always writes .pkl; we convert after each seed so that

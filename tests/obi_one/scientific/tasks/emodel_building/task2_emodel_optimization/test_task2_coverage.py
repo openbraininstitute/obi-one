@@ -1,4 +1,8 @@
+import contextlib
 import json
+import os
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -892,38 +896,20 @@ def test_morphology_preflight_ignores_unknown_section_types():
     assert morphology_preflight._available_physical_sections(morphology, AxonModifier.none) == ()
 
 
-class _FakePool:
-    def __init__(self, processes):
-        self.processes = processes
-        self.calls = []
+def _run_pipeline_with_fake_mapper(tmp_path, monkeypatch, *, offspring_size, cpus):
+    """Run ``run_optimization_pipeline`` until just past the optimisation."""
+    used = []
 
-    def map(self, func, iterable):
-        return list(map(func, iterable))
+    @contextmanager
+    def fake_candidate_mapper(n_processes):
+        used.append(n_processes)
+        yield map
 
-    def close(self):
-        self.calls.append("close")
-
-    def terminate(self):
-        self.calls.append("terminate")
-
-    def join(self):
-        self.calls.append("join")
-
-
-def _run_pipeline_with_fake_pool(
-    tmp_path, monkeypatch, *, offspring_size, cpus, optimisation_fails
-):
-    """Run ``run_optimization_pipeline`` until just past the pool and return the pools."""
-    pools = []
-    monkeypatch.setattr(
-        "bluepyemodel.tools.multiprocessing.NestedPool",
-        lambda processes: pools.append(_FakePool(processes)) or pools[-1],
-    )
+    monkeypatch.setattr(task_module, "candidate_mapper", fake_candidate_mapper)
     setup_and_run = Mock()
     monkeypatch.setattr("bluepyemodel.optimisation.setup_and_run_optimisation", setup_and_run)
-    store_best = Mock(side_effect=RuntimeError("stop") if optimisation_fails else None)
-    monkeypatch.setattr("bluepyemodel.optimisation.store_best_model", store_best)
-    # The first step after the pool: stop there once the pool is shut down.
+    monkeypatch.setattr("bluepyemodel.optimisation.store_best_model", Mock())
+    # The first step after the optimisation: stop there.
     monkeypatch.setattr(
         task_module, "run_inline_validation", Mock(side_effect=RuntimeError("stop"))
     )
@@ -946,34 +932,73 @@ def _run_pipeline_with_fake_pool(
             brain_region="SSCx",
             morphology_path=tmp_path / "morphology.swc",
         )
-    return pools, setup_and_run
+    return used, setup_and_run
 
 
 @pytest.mark.parametrize(
     ("offspring_size", "cpus", "expected_processes"),
     [(20, 192, 20), (20, 8, 8)],
 )
-def test_run_optimization_pipeline_evaluates_candidates_in_a_pool_and_closes_it(
+def test_run_optimization_pipeline_evaluates_candidates_with_the_candidate_mapper(
     tmp_path, monkeypatch, offspring_size, cpus, expected_processes
 ):
-    pools, setup_and_run = _run_pipeline_with_fake_pool(
-        tmp_path, monkeypatch, offspring_size=offspring_size, cpus=cpus, optimisation_fails=False
+    used, setup_and_run = _run_pipeline_with_fake_mapper(
+        tmp_path, monkeypatch, offspring_size=offspring_size, cpus=cpus
     )
 
-    assert [(pool.processes, pool.calls) for pool in pools] == [
-        (expected_processes, ["close", "join"])
+    assert used == [expected_processes]
+    assert setup_and_run.call_args.kwargs["mapper"] is map
+
+
+class _OptimisationFailedError(Exception):
+    pass
+
+
+class _FakeExecutor:
+    def __init__(self, max_workers, mp_context):
+        self.max_workers = max_workers
+        self.start_method = mp_context.get_start_method()
+        self.shutdown_calls = []
+
+    def map(self, func, iterable):
+        return map(func, iterable)
+
+    def shutdown(self, **kwargs):
+        self.shutdown_calls.append(kwargs)
+
+
+@pytest.mark.parametrize(
+    ("fails", "expected_shutdown"),
+    [(False, {}), (True, {"wait": False, "cancel_futures": True})],
+)
+def test_candidate_mapper_shuts_the_executor_down(monkeypatch, fails, expected_shutdown):
+    executors = []
+    monkeypatch.setattr(
+        task_module,
+        "ProcessPoolExecutor",
+        lambda **kwargs: executors.append(_FakeExecutor(**kwargs)) or executors[-1],
+    )
+
+    with contextlib.suppress(_OptimisationFailedError), task_module.candidate_mapper(3) as mapper:
+        assert mapper(abs, [-1, 2]) == [1, 2]
+        if fails:
+            raise _OptimisationFailedError
+
+    assert [(e.max_workers, e.start_method, e.shutdown_calls) for e in executors] == [
+        (3, "fork", [expected_shutdown])
     ]
-    assert setup_and_run.call_args.kwargs["mapper"] == pools[0].map
 
 
-def test_run_optimization_pipeline_terminates_the_pool_when_the_optimisation_fails(
-    tmp_path, monkeypatch
-):
-    pools, _ = _run_pipeline_with_fake_pool(
-        tmp_path, monkeypatch, offspring_size=20, cpus=192, optimisation_fails=True
-    )
+def _exit_worker(_):
+    os._exit(1)
 
-    assert [pool.calls for pool in pools] == [["terminate", "join"]]
+
+def test_candidate_mapper_raises_when_a_worker_dies():
+    with (
+        pytest.raises(BrokenProcessPool),
+        task_module.candidate_mapper(2) as mapper,
+    ):
+        mapper(_exit_worker, range(4))
 
 
 def test_available_cpu_count_uses_affinity_mask(monkeypatch):
@@ -1013,7 +1038,6 @@ def test_execute_covers_local_access_point_hooks_and_registration_path(tmp_path,
         "bluepyemodel.export_emodel.export_emodel.export_emodels_sonata",
         Mock(),
     )
-    monkeypatch.setattr("bluepyemodel.tools.multiprocessing.NestedPool", Mock())
     monkeypatch.setattr("obi_one.scientific.tasks.emodel_building.utils.compile_mechanisms", Mock())
     monkeypatch.setattr("obi_one.scientific.tasks.emodel_building.utils.run_plot_models", Mock())
     monkeypatch.setattr(

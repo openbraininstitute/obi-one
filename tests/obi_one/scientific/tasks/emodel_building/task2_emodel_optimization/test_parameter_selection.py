@@ -1649,7 +1649,6 @@ def test_execute_uses_morphology_metadata_for_local_access_point(tmp_path, monke
         "bluepyemodel.optimisation.store_best_model",
         Mock(),
     )
-    monkeypatch.setattr("bluepyemodel.tools.multiprocessing.NestedPool", Mock())
     monkeypatch.setattr(
         "bluepyemodel.export_emodel.export_emodel.export_emodels_sonata",
         Mock(),
