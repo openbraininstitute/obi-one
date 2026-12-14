@@ -48,4 +48,4 @@ A scan saved before the field existed has no `scan_type` in its form. It loads a
 
 The coordinate files of single configs (`obi_one_coordinate.json`) leave `scan_type` out. It means nothing for one coordinate, and the obi-one versions pinned by launch images and Bluenaas reject unknown keys when they load a single config.
 
-In the library, `SCAN_GENERATION_TASKS` in `obi_one/core/scan_generation.py` maps a `ScanType` (`obi_one/types.py`) to its task class, and `coordinate_count()` counts the coordinates of a scan without generating them.
+In the library, `SCAN_GENERATION_TASKS` in `obi_one/core/scan_generation.py` maps a `ScanType` (`obi_one/types.py`) to its task class, and `coordinate_count()` counts the coordinates of a scan without generating them. It first calls `ScanConfig.check_runnable()`, which a config overrides to refuse a launch with a `ConfigValidationError` (a 422 from the count and generate endpoints, an error from `/config-validation/validate`); parsing is not affected, so a config that is still being edited loads.
