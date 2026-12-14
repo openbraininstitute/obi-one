@@ -271,14 +271,14 @@ def register_circuit(  # ruff: ignore[too-many-arguments, too-many-locals, compl
             compressed circuit archive. Set False when the circuit folder is staged
             as symlinks (circuit customization).
         include_overview_images: When generating additional assets, also produce plots
-            and overview / sim-designer images. Set False for post-validation jobs that
-            only need compressed + connectivity matrices.
+            and the overview image, and register a provided sim-designer image. Set False
+            for post-validation jobs that only need compressed + connectivity matrices.
         lifecycle_status: Optional lifecycle status (e.g. ``"draft"`` for async
             validation). When omitted, entitycore's default applies.
         overview_image_path: Path to a pre-existing overview image file (.png or .webp).
             If provided, generation is skipped and this file is registered directly (optional).
-        sim_designer_image_path: Path to a pre-existing simulation designer image file (.png).
-            If provided, generation is skipped and this file is registered directly (optional).
+        sim_designer_image_path: Path to a pre-existing simulation designer image file (.png),
+            registered directly. Without it, no sim-designer image is registered (optional).
         dry_run: If True, perform a dry run without registering anything.
         neurodamus_validation: If True, register as ``draft``, skip the light
             bluepysnap SONATA check, then run MOD compile / HOC / snap validation
@@ -576,11 +576,12 @@ def register_circuit_from_metadata(
             Will be resolved via get_publications(). Optional.
         authorized_public: Whether to make the circuit publicly accessible.
         include_overview_images: When generating additional assets, also produce plots
-            and overview / sim-designer images. Defaults to True.
+            and the overview image, and register a provided sim-designer image. Defaults
+            to True.
         overview_image_path: Path to a pre-existing overview image file (.png or .webp).
             If provided, generation is skipped and this file is registered directly (optional).
-        sim_designer_image_path: Path to a pre-existing simulation designer image file (.png).
-            If provided, generation is skipped and this file is registered directly (optional).
+        sim_designer_image_path: Path to a pre-existing simulation designer image file (.png),
+            registered directly. Without it, no sim-designer image is registered (optional).
         dry_run: If True, perform validation and dry run without registering.
         neurodamus_validation: If True, run MOD compile / HOC / snap validation
             in-process after registration (no launch-system job).
