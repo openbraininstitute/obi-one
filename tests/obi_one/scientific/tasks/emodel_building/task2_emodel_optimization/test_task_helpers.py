@@ -131,3 +131,14 @@ class TestAlignValidationProtocols:
         assert recipes["em"]["pipeline_settings"]["validation_protocols"] == ["IDrest_150"]
         flags = {p["name"]: p["validation"] for p in json.loads(features.read_text())["protocols"]}
         assert flags == {"IDrest_150": True, "IDrest_250": False}
+
+    def test_dropped_held_out_protocols_are_named_in_a_warning(self, tmp_path, caplog):
+        self._stage(tmp_path, {"IDrest_150": False, "IDrest_250": True, "IV_-40": True})
+        recipes = {"em": {}}
+        align_validation_protocols(self._config(("IDrest_250",)), tmp_path, recipes)
+        assert "become optimisation targets: IV_-40" in caplog.text
+
+    def test_no_warning_when_the_list_keeps_every_held_out_protocol(self, tmp_path, caplog):
+        self._stage(tmp_path, {"IDrest_150": False, "IDrest_250": True})
+        align_validation_protocols(self._config(("IDrest_250", "IDrest_150")), tmp_path, {"em": {}})
+        assert "optimisation targets" not in caplog.text

@@ -254,9 +254,14 @@ def align_validation_protocols(
     back to the protocols Task 1 flagged.
     """
     features_path = coord_root / "config" / "features" / f"{config.initialize.emodel}.json"
-    protocols = list(
-        config.optimization_settings.validation_protocols
-    ) or validation_scoring.flagged_validation_protocols(features_path)
+    flagged = validation_scoring.flagged_validation_protocols(features_path)
+    protocols = list(config.optimization_settings.validation_protocols) or flagged
+    if dropped := [p for p in flagged if p not in protocols]:
+        L.warning(
+            "Protocols Task 1 held out for validation are not in the configured "
+            "validation_protocols and become optimisation targets: %s",
+            ", ".join(dropped),
+        )
     validation_scoring.mark_validation_protocols(features_path, protocols)
     recipes[config.initialize.emodel].setdefault("pipeline_settings", {})[
         "validation_protocols"

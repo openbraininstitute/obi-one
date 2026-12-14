@@ -4,8 +4,9 @@ Registers one ``TaskResult`` holding the run summary and figures, an overall
 ``ValidationResult`` and one ``ValidationResult`` per validation protocol, all
 validated against the EModel.
 
-Results are append-only: every run registers new ones, named with its date and time
-(see :func:`run_suffix`), and never updates earlier results or the EModel's assets.
+Results are append-only: every run registers new ones under the standard names (those
+Task 2 uses) and never updates earlier results or the EModel's assets. Runs are told
+apart by the execution activity that generated their results.
 """
 
 import json
@@ -13,7 +14,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import entitysdk
 from entitysdk.models import EModel, TaskActivity, TaskConfig, TaskResult
@@ -28,8 +29,6 @@ from obi_one.scientific.tasks.emodel_building.task3_emodel_validation.staging im
     StagedValidation,
 )
 from obi_one.scientific.tasks.emodel_building.validation_scoring import (
-    ValidationResultSpec,
-    existing_validation_results,
     validation_result_specs,
     write_validation_results,
 )
@@ -37,8 +36,6 @@ from obi_one.scientific.tasks.emodel_building.validation_scoring import (
 L = logging.getLogger(__name__)
 
 SUMMARY_FILENAME = "emodel_validation_summary.txt"
-# Fixed English month abbreviations; strftime's %b follows the locale.
-MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
 @dataclass(frozen=True)
@@ -52,20 +49,6 @@ class RegisteredValidationOutputs:
 def as_utc(when: datetime) -> datetime:
     """``when`` in UTC; a naive datetime is taken to be UTC already."""
     return when.replace(tzinfo=UTC) if when.tzinfo is None else when.astimezone(UTC)
-
-
-def run_suffix(run_time: datetime, run_id: str | None = None) -> str:
-    """Suffix of a run's result names: a UTC date and time, e.g. ``" (02Dec2026_1435UTC)"``.
-
-    ``run_time`` is the start time of the execution activity (set when the job is
-    submitted) or, for a run without one, the time of registration. ``run_id`` is added
-    when another run already took the name, e.g. ``" (02Dec2026_1435UTC, a1b2c3d4)"``.
-
-    The run's settings are in each result's details, not in the name.
-    """
-    when = as_utc(run_time)
-    stamp = f"{when.day:02d}{MONTHS[when.month - 1]}{when.year}_{when:%H%M}UTC"
-    return f" ({stamp}, {run_id})" if run_id else f" ({stamp})"
 
 
 def figure_files(figures_dir: Path) -> list[Path]:
@@ -100,51 +83,6 @@ def run_info(
         "campaign_name": None if campaign is None else campaign.name,
         "target_efeatures_task_result_id": config.target_efeatures.task_result.id_str,
     }
-
-
-@dataclass(frozen=True)
-class ResultPlan:
-    """Names of a run's ValidationResults."""
-
-    suffix: str
-    specs: list[ValidationResultSpec]
-
-
-def plan_results(
-    db_client: entitysdk.Client,
-    staged: StagedValidation,
-    summary: dict,
-    *,
-    figures: list[Path],
-    run_time: datetime,
-    details: dict,
-) -> ResultPlan:
-    """Name the run's results with its date and time, unused on the EModel.
-
-    Checked before anything is registered, so a failure leaves no orphan TaskResult.
-    When another run (e.g. another coordinate of the same scan) took the name, this
-    run's ID is added.
-    """
-    emodel = staged.provenance.emodel
-    activity_id = details.get("execution_activity_id")
-    run_id = str(activity_id)[:8] if activity_id else uuid4().hex[:8]
-    # A retried activity has the same start time and ID: fall back to a random ID.
-    candidates = (
-        run_suffix(run_time),
-        run_suffix(run_time, run_id),
-        run_suffix(run_time, uuid4().hex[:8]),
-    )
-    for suffix in candidates:
-        specs = validation_result_specs(
-            summary, name_suffix=suffix, figure_files=figures, run_info=details
-        )
-        if not any(existing_validation_results(db_client, specs, emodel.id).values()):
-            return ResultPlan(suffix=suffix, specs=specs)
-    msg = (
-        f"ValidationResults named with {suffix.strip()} already exist on EModel "
-        f"{emodel.id}; run the validation again."
-    )
-    raise ValueError(msg)
 
 
 def write_summary(coord_root: Path, details: dict, summary: dict) -> Path:
@@ -215,15 +153,7 @@ def register_output_entities(
     emodel = staged.provenance.emodel
     figures = figure_files(figures_dir)
     details = run_info(db_client, config, run_time, execution_activity_id)
-    plan = plan_results(
-        db_client,
-        staged,
-        summary,
-        figures=figures,
-        run_time=run_time,
-        details=details,
-    )
-    suffix = plan.suffix
+    specs = validation_result_specs(summary, figure_files=figures, run_info=details)
 
     # The ValidationResults go first and the TaskResult last, so a failure part-way
     # leaves no TaskResult without results; the activity records whatever was written.
@@ -231,14 +161,14 @@ def register_output_entities(
     try:
         write_validation_results(
             client=db_client,
-            specs=plan.specs,
+            specs=specs,
             validated_entity_id=emodel.id,
             authorized_public=authorized_public,
             generated=generated_ids,
         )
         task_result = register_task_result(
             db_client,
-            name=f"EModel Validation Result — {emodel.name}{suffix}",
+            name=f"EModel Validation Result — {emodel.name}",
             emodel=emodel,
             summary_path=write_summary(coord_root, details, summary),
             figures=figures,

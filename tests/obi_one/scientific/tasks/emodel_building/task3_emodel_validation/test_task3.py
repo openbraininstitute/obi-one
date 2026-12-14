@@ -1,10 +1,10 @@
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, Mock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from entitysdk.exception import IteratorResultError
@@ -22,6 +22,8 @@ from obi_one.scientific.tasks.emodel_building.task3_emodel_validation import (
 from obi_one.scientific.tasks.emodel_building.task3_emodel_validation.config import (
     EModelValidationSingleConfig,
 )
+
+from tests.utils import emodel_optimisation_scan_data
 
 INFO = {"campaign_name": "c", "campaign_description": "d"}
 
@@ -232,7 +234,7 @@ class TestTaskConfigJson:
 
 
 # A scanned (list-valued) field cannot be deserialized as a single optimisation config.
-UNBUILDABLE_CONFIG = {"type": "EModelOptimizationSingleConfig", "initialize": {"seed": [1, 2]}}
+INVALID_CONFIG = {"type": "EModelOptimizationSingleConfig", "initialize": {"seed": [1, 2]}}
 
 
 def single_task_config_client():
@@ -249,24 +251,26 @@ def single_task_config_client():
     return client
 
 
-def test_resolve_provenance_unrebuildable_campaign_config_raises(monkeypatch):
+def test_resolve_provenance_rebuilds_a_missing_config_from_the_campaign(monkeypatch):
+    rebuilt = Mock()
     monkeypatch.setattr(staging, "_task_config_json", lambda *_: None)
-    monkeypatch.setattr(staging, "_campaign_config_json", lambda *_: UNBUILDABLE_CONFIG)
-    with pytest.raises(ValueError, match="cannot be rebuilt as a single optimisation config"):
-        staging.resolve_optimisation_provenance(str(uuid4()), single_task_config_client())
+    monkeypatch.setattr(staging, "_campaign_config", lambda *_: rebuilt)
+    monkeypatch.setattr(staging, "EModelOptimizationSingleConfig", Mock)
+    provenance = staging.resolve_optimisation_provenance(str(uuid4()), single_task_config_client())
+    assert provenance.config is rebuilt
 
 
 def test_resolve_provenance_invalid_own_config_raises_validation_error(monkeypatch):
     """A TaskConfig's own invalid config is reported as is, not as a campaign problem."""
-    campaign_config_json = Mock()
-    monkeypatch.setattr(staging, "_task_config_json", lambda *_: UNBUILDABLE_CONFIG)
-    monkeypatch.setattr(staging, "_campaign_config_json", campaign_config_json)
+    campaign_config = Mock()
+    monkeypatch.setattr(staging, "_task_config_json", lambda *_: INVALID_CONFIG)
+    monkeypatch.setattr(staging, "_campaign_config", campaign_config)
     with pytest.raises(ValidationError):
         staging.resolve_optimisation_provenance(str(uuid4()), single_task_config_client())
-    campaign_config_json.assert_not_called()
+    campaign_config.assert_not_called()
 
 
-class TestCampaignConfigJson:
+class TestCampaignConfig:
     @staticmethod
     def task_config(**kwargs):
         defaults = {
@@ -276,35 +280,52 @@ class TestCampaignConfigJson:
         }
         return SimpleNamespace(**(defaults | kwargs))
 
-    def test_rebuilds_single_config_from_scan_form(self, monkeypatch):
-        scan = {
-            "type": "GridScanGenerationTask",
-            "form": {"type": "EModelOptimizationScanConfig", "initialize": {"emodel": "L5PC"}},
-        }
-        monkeypatch.setattr(staging.db_sdk, "select_json_asset_content", lambda **_: scan)
+    @staticmethod
+    def rebuild(monkeypatch, scan_json):
+        monkeypatch.setattr(staging.db_sdk, "select_json_asset_content", lambda **_: scan_json)
         client = MagicMock()
         client.get_entity.return_value = SimpleNamespace(id="campaign-id", assets=[])
-        result = staging._campaign_config_json(self.task_config(), client)
-        assert result["type"] == "EModelOptimizationSingleConfig"
-        assert result["initialize"] == {"emodel": "L5PC"}
+        return staging._campaign_config(TestCampaignConfig.task_config(), client)
+
+    def test_rebuilds_the_single_config_from_the_scan_form(self, monkeypatch):
+        scan = {"type": "GridScanGenerationTask", "form": emodel_optimisation_scan_data()}
+        config = self.rebuild(monkeypatch, scan)
+        assert isinstance(config, staging.EModelOptimizationSingleConfig)
+        assert config.initialize.emodel == "L5PC"
 
     def test_bare_scan_config_without_form(self, monkeypatch):
-        scan = {"type": "EModelOptimizationScanConfig", "initialize": {"emodel": "L5PC"}}
-        monkeypatch.setattr(staging.db_sdk, "select_json_asset_content", lambda **_: scan)
-        client = MagicMock()
-        client.get_entity.return_value = SimpleNamespace(id="campaign-id", assets=[])
-        result = staging._campaign_config_json(self.task_config(), client)
-        assert result["type"] == "EModelOptimizationSingleConfig"
+        config = self.rebuild(monkeypatch, emodel_optimisation_scan_data())
+        assert isinstance(config, staging.EModelOptimizationSingleConfig)
+
+    def test_a_one_value_list_becomes_its_value(self, monkeypatch):
+        config = self.rebuild(monkeypatch, emodel_optimisation_scan_data(seed=[3]))
+        assert config.optimization_settings.seed == 3
+
+    @pytest.mark.parametrize(
+        ("settings", "scanned"),
+        [
+            ({"seed": [1, 2]}, "optimization_settings.seed"),
+            ({"validation_threshold": [5.0, 10.0]}, "optimization_settings.validation_threshold"),
+        ],
+    )
+    def test_a_scan_with_several_coordinates_raises(self, monkeypatch, settings, scanned):
+        """Without scan_parameters on the child, its coordinate cannot be told."""
+        with pytest.raises(ValueError, match=f"scans {scanned}: cannot tell which coordinate"):
+            self.rebuild(monkeypatch, emodel_optimisation_scan_data(**settings))
+
+    def test_an_invalid_scan_config_raises(self, monkeypatch):
+        with pytest.raises(ValueError, match="not a valid e-model optimisation config"):
+            self.rebuild(monkeypatch, {"type": "EModelOptimizationScanConfig", "initialize": {}})
 
     def test_scan_parameters_raise(self):
         task_config = self.task_config(meta={"scan_parameters": {"seed": [1, 2]}})
         with pytest.raises(ValueError, match="cannot be reconstructed"):
-            staging._campaign_config_json(task_config, MagicMock())
+            staging._campaign_config(task_config, MagicMock())
 
     def test_missing_campaign_raises(self):
         task_config = self.task_config(task_config_generator_id=None)
         with pytest.raises(ValueError, match="no task_config asset and no campaign"):
-            staging._campaign_config_json(task_config, MagicMock())
+            staging._campaign_config(task_config, MagicMock())
 
     def test_missing_campaign_asset_raises(self, monkeypatch):
         def raise_empty(**_):
@@ -314,7 +335,7 @@ class TestCampaignConfigJson:
         client = MagicMock()
         client.get_entity.return_value = SimpleNamespace(id="campaign-id", assets=[])
         with pytest.raises(ValueError, match="no task_config asset either"):
-            staging._campaign_config_json(self.task_config(), client)
+            staging._campaign_config(self.task_config(), client)
 
 
 class TestSummariseModel:
@@ -391,21 +412,6 @@ def test_uses_optimisation_targets():
 
 
 RUN_TIME = datetime(2026, 12, 2, 14, 35, 12, tzinfo=UTC)
-STAMP = " (02Dec2026_1435UTC)"
-
-
-def test_run_suffix_is_the_utc_date_and_time():
-    assert registration.run_suffix(RUN_TIME) == STAMP
-    # 15:35 in UTC+1 is 14:35 UTC
-    assert (
-        registration.run_suffix(datetime(2026, 12, 2, 15, 35, tzinfo=timezone(timedelta(hours=1))))
-        == STAMP
-    )
-    # a naive time is taken to be UTC
-    naive = datetime(2026, 1, 9, 8, 5)  # ruff: ignore[call-datetime-without-tzinfo]
-    assert registration.run_suffix(naive) == " (09Jan2026_0805UTC)"
-    assert registration.run_suffix(RUN_TIME, "a1b2c3d4") == " (02Dec2026_1435UTC, a1b2c3d4)"
-
 
 SUMMARY = {
     "passed": False,
@@ -424,8 +430,7 @@ SUMMARY = {
         },
     },
 }
-TASK2_NAMES = ["E-feature score validation", "E-feature validation: IDrest_250"]
-RUN_NAMES = [f"{name}{STAMP}" for name in TASK2_NAMES]
+RESULT_NAMES = ["E-feature score validation", "E-feature validation: IDrest_250"]
 ACTIVITY_ID = str(uuid4())
 
 
@@ -433,19 +438,10 @@ def make_emodel():
     return SimpleNamespace(id="emodel-id", name="L5PC")
 
 
-def validation_client(existing=(), *, public=False):
-    """A client whose EModel already has ValidationResults named ``existing``."""
+def validation_client(*, public=False):
     client = MagicMock()
     client.get_entity.return_value = SimpleNamespace(authorized_public=public, start_time=RUN_TIME)
     client.register_entity.return_value = SimpleNamespace(id="tr-id")
-
-    def search_entity(*, entity_type, query):
-        del entity_type
-        name = query["name"]
-        matches = [SimpleNamespace(id=f"old {name}")] if name in existing else []
-        return SimpleNamespace(all=Mock(return_value=matches))
-
-    client.search_entity.side_effect = search_entity
     return client
 
 
@@ -459,15 +455,17 @@ class Registration:
 def run_registration(
     tmp_path, monkeypatch, client, *, config=None, register=None, activity_update=None
 ):
-    """register_output_entities on SUMMARY, with a fake entitysdk register helper."""
+    """register_output_entities on SUMMARY, with a fake ValidationResult registration."""
     registered = []
 
     def fake_register(**kwargs):
         registered.append(kwargs)
-        return SimpleNamespace(id=f"new {kwargs['name']}")
+        return SimpleNamespace(id=f"new {kwargs['spec'].name}")
 
     activity_update = activity_update or Mock()
-    monkeypatch.setattr(validation_scoring, "register_validation_result", register or fake_register)
+    monkeypatch.setattr(
+        validation_scoring, "register_new_validation_result", register or fake_register
+    )
     monkeypatch.setattr(
         registration.db_sdk, "update_execution_activity_with_generated", activity_update
     )
@@ -490,33 +488,34 @@ def run_registration(
     return Registration(outputs, registered, activity_update)
 
 
-def test_a_run_registers_new_results_named_with_its_date_and_time(tmp_path, monkeypatch):
+def test_a_run_registers_new_results_under_the_standard_names(tmp_path, monkeypatch):
+    """The names Task 2 uses: a reader picks the latest result per name by its activity."""
     client = validation_client()
 
     run = run_registration(tmp_path, monkeypatch, client)
 
-    assert [r["name"] for r in run.registered] == RUN_NAMES
-    assert [r["passed"] for r in run.registered] == [False, False]
-    assert run.registered[0]["figure_files"] == [tmp_path / "figures" / "traces.pdf"]
-    assert run.registered[1]["figure_files"] is None
-    assert (
-        client.register_entity.call_args.args[0].name == f"EModel Validation Result — L5PC{STAMP}"
-    )
-    assert run.outputs.generated_ids == [*(f"new {name}" for name in RUN_NAMES), "tr-id"]
+    specs = [r["spec"] for r in run.registered]
+    assert [s.name for s in specs] == RESULT_NAMES
+    assert [s.passed for s in specs] == [False, False]
+    assert specs[0].figure_files == [tmp_path / "figures" / "traces.pdf"]
+    assert specs[1].figure_files is None
+    assert all(r["validated_entity_id"] == "emodel-id" for r in run.registered)
+    assert client.register_entity.call_args.args[0].name == "EModel Validation Result — L5PC"
+    assert run.outputs.generated_ids == [*(f"new {name}" for name in RESULT_NAMES), "tr-id"]
+    # the run's activity lists exactly its own results
     assert run.activity_update.call_args.kwargs["generated_ids"] == run.outputs.generated_ids
 
 
 def test_earlier_results_and_the_emodel_are_left_alone(tmp_path, monkeypatch):
-    """Task 2's results keep their verdict; the run adds its own and changes no asset."""
-    client = validation_client(existing=TASK2_NAMES)
+    """Nothing is looked up, updated or deleted; only the TaskResult gets files."""
+    client = validation_client()
 
-    run = run_registration(tmp_path, monkeypatch, client)
+    run_registration(tmp_path, monkeypatch, client)
 
-    assert [r["name"] for r in run.registered] == RUN_NAMES
+    client.search_entity.assert_not_called()
     client.update_entity.assert_not_called()
     client.update_asset_file.assert_not_called()
     client.delete_asset.assert_not_called()
-    # only the TaskResult gets files: its summary and the one figure
     uploads = client.upload_file.call_args_list
     assert [c.kwargs["entity_id"] for c in uploads] == ["tr-id", "tr-id"]
 
@@ -532,18 +531,20 @@ def test_results_follow_the_activity_visibility(tmp_path, monkeypatch, public):
 
 
 def test_names_do_not_depend_on_the_settings(tmp_path, monkeypatch):
-    """The run's settings are in each result's details, not in its name."""
+    """The run's targets and settings are in each result's details, not in its name."""
     config = make_config(targets="fresh-extraction-id", settings={"validation_threshold": 3.0})
 
     run = run_registration(tmp_path, monkeypatch, validation_client(), config=config)
 
-    assert [r["name"] for r in run.registered] == RUN_NAMES
+    assert [r["spec"].name for r in run.registered] == RESULT_NAMES
+    details = json.loads(run.registered[0]["spec"].details_text)
+    assert details["run"]["target_efeatures_task_result_id"] == "fresh-extraction-id"
 
 
 def test_details_say_where_the_result_comes_from(tmp_path, monkeypatch):
     run = run_registration(tmp_path, monkeypatch, validation_client())
 
-    overall, protocol = (json.loads(r["details_text"]) for r in run.registered)
+    overall, protocol = (json.loads(r["spec"].details_text) for r in run.registered)
     expected_run = {
         "date": "2026-12-02T14:35:12+00:00",
         "execution_activity_id": ACTIVITY_ID,
@@ -581,55 +582,18 @@ def test_details_name_the_task_config_and_campaign(tmp_path, monkeypatch):
 
     run = run_registration(tmp_path, monkeypatch, client, config=config)
 
-    details = json.loads(run.registered[0]["details_text"])["run"]
+    details = json.loads(run.registered[0]["spec"].details_text)["run"]
     assert details["task_config_id"] == str(single_id)
     assert details["campaign_id"] == str(campaign_id)
     assert details["campaign_name"] == "My validation"
 
 
-def test_a_name_taken_in_the_same_minute_gets_the_run_id(tmp_path, monkeypatch):
-    """Another run's results of the same minute (e.g. another scan coordinate) are kept."""
-    client = validation_client(existing=RUN_NAMES)
-
-    run = run_registration(tmp_path, monkeypatch, client)
-
-    with_id = f" (02Dec2026_1435UTC, {ACTIVITY_ID[:8]})"
-    assert [r["name"] for r in run.registered] == [f"{n}{with_id}" for n in TASK2_NAMES]
-
-
-RANDOM_ID = UUID("deadbeef-0000-4000-8000-000000000000")
-
-
-def test_a_retried_activity_names_its_results_with_a_random_id(tmp_path, monkeypatch):
-    """A retry has the same start time and activity ID, so both names may be taken."""
-    with_id = f" (02Dec2026_1435UTC, {ACTIVITY_ID[:8]})"
-    client = validation_client(existing=[*RUN_NAMES, *(f"{n}{with_id}" for n in TASK2_NAMES)])
-    monkeypatch.setattr(registration, "uuid4", lambda: RANDOM_ID)
-
-    run = run_registration(tmp_path, monkeypatch, client)
-
-    assert [r["name"] for r in run.registered] == [
-        f"{n} (02Dec2026_1435UTC, deadbeef)" for n in TASK2_NAMES
-    ]
-
-
-def test_a_name_taken_three_times_stops_the_run(tmp_path, monkeypatch):
-    stamps = [f" (02Dec2026_1435UTC, {run_id})" for run_id in (ACTIVITY_ID[:8], "deadbeef")]
-    client = validation_client(
-        existing=[*RUN_NAMES, *(f"{n}{stamp}" for n in TASK2_NAMES for stamp in stamps)]
-    )
-    monkeypatch.setattr(registration, "uuid4", lambda: RANDOM_ID)
-
-    with pytest.raises(ValueError, match="already exist"):
-        run_registration(tmp_path, monkeypatch, client)
-    client.register_entity.assert_not_called()
-
-
-def test_without_an_activity_the_names_use_the_current_time(tmp_path, monkeypatch):
+def test_without_an_activity_the_details_use_the_current_time(tmp_path, monkeypatch):
+    registered = []
     monkeypatch.setattr(
         validation_scoring,
-        "register_validation_result",
-        lambda **kw: SimpleNamespace(id=kw["name"]),
+        "register_new_validation_result",
+        lambda **kw: registered.append(kw) or SimpleNamespace(id=kw["spec"].name),
     )
     client = validation_client()
     staged = SimpleNamespace(
@@ -641,8 +605,10 @@ def test_without_an_activity_the_names_use_the_current_time(tmp_path, monkeypatc
     )
 
     client.get_entity.assert_not_called()
-    assert outputs.generated_ids[0].startswith("E-feature score validation (")
-    assert outputs.generated_ids[0].endswith("UTC)")
+    assert outputs.generated_ids == [*RESULT_NAMES, "tr-id"]
+    run = json.loads(registered[0]["spec"].details_text)["run"]
+    assert run["execution_activity_id"] is None
+    assert run["date"] != RUN_TIME.isoformat(timespec="seconds")
 
 
 def test_a_failed_result_write_leaves_no_task_result(tmp_path, monkeypatch):
@@ -653,8 +619,8 @@ def test_a_failed_result_write_leaves_no_task_result(tmp_path, monkeypatch):
         if calls:
             msg = "second write failed"
             raise RuntimeError(msg)
-        calls.append(kwargs["name"])
-        return SimpleNamespace(id=f"new {kwargs['name']}")
+        calls.append(kwargs["spec"].name)
+        return SimpleNamespace(id=f"new {kwargs['spec'].name}")
 
     client = validation_client()
     activity_update = Mock()
@@ -664,16 +630,7 @@ def test_a_failed_result_write_leaves_no_task_result(tmp_path, monkeypatch):
             tmp_path, monkeypatch, client, register=register, activity_update=activity_update
         )
     client.register_entity.assert_not_called()
-    assert activity_update.call_args.kwargs["generated_ids"] == [f"new {RUN_NAMES[0]}"]
-
-
-def test_a_result_registered_meanwhile_stops_the_run(tmp_path, monkeypatch):
-    """entitysdk skips a name that appeared since the names were chosen: fail, do not reuse."""
-    client = validation_client()
-
-    with pytest.raises(RuntimeError, match="registered by another run"):
-        run_registration(tmp_path, monkeypatch, client, register=lambda **_: None)
-    client.register_entity.assert_not_called()
+    assert activity_update.call_args.kwargs["generated_ids"] == [f"new {RESULT_NAMES[0]}"]
 
 
 def write_typed_features(path, protocol_type, pre_protocols=()):

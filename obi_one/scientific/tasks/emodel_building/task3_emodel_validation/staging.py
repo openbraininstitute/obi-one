@@ -21,11 +21,13 @@ from entitysdk.types import AssetLabel, EntityType, TaskActivityType, TaskResult
 from pydantic import ValidationError
 
 from obi_one.core.deserialize import deserialize_obi_object_from_json_data
+from obi_one.core.scan_generation import ScanGenerationTask
 from obi_one.db_sdk import db_sdk
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization import (
     staging as optimisation_staging,
 )
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.config import (
+    EModelOptimizationScanConfig,
     EModelOptimizationSingleConfig,
 )
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.utils import (
@@ -82,12 +84,16 @@ def _task_config_json(task_config: TaskConfig, db_client: entitysdk.client.Clien
         return None
 
 
-def _campaign_config_json(task_config: TaskConfig, db_client: entitysdk.client.Client) -> dict:
-    """Rebuild a single-coordinate config from the campaign's scan config asset.
+def _campaign_config(
+    task_config: TaskConfig, db_client: entitysdk.client.Client
+) -> EModelOptimizationSingleConfig:
+    """Rebuild the single optimisation config from the campaign's scan config asset.
 
     Provenance created outside the scan-generation flow (e.g. backfilled for e-models
     optimised off-platform) may leave the coordinate JSON asset off the child
-    TaskConfig; the campaign's scan JSON still holds the full optimisation config.
+    TaskConfig; the campaign's scan JSON still holds the full optimisation config. The
+    scan is expanded as generation does, so a one-value list becomes its value; a scan
+    with several coordinates cannot say which one the EModel came from, and raises.
     """
     if task_config.meta.get("scan_parameters"):
         msg = (
@@ -107,8 +113,30 @@ def _campaign_config_json(task_config: TaskConfig, db_client: entitysdk.client.C
     # obi-one's campaigns store the ScanGenerationTask dump, with the scan config under
     # "form" (core/scan_generation.py); campaign TaskConfigs registered outside obi-one,
     # e.g. those backfilled for existing EModels, store the scan config itself. Both stay.
-    scan_config = scan_json.get("form", scan_json)
-    return {**scan_config, "type": EModelOptimizationSingleConfig.__name__}
+    scan_config_json = scan_json.get("form", scan_json)
+    try:
+        scan_config = EModelOptimizationScanConfig.model_validate(
+            {**scan_config_json, "type": EModelOptimizationScanConfig.__name__}
+        )
+    except ValidationError as e:
+        msg = (
+            f"The scan config of campaign TaskConfig {campaign.id} is not a valid "
+            "e-model optimisation config."
+        )
+        raise ValueError(msg) from e
+    scan = ScanGenerationTask.from_config(scan_config, output_root=Path())
+    if scan.coordinate_count() != 1:
+        scanned = ", ".join(p.location_str for p in scan.multiple_value_parameters())
+        msg = (
+            f"TaskConfig {task_config.id} has no task_config asset and its campaign "
+            f"{campaign.id} scans {scanned}: cannot tell which coordinate it is."
+        )
+        raise ValueError(msg)
+    (config,) = scan.create_single_configs()
+    if not isinstance(config, EModelOptimizationSingleConfig):
+        msg = f"Campaign {campaign.id} does not expand to an EModelOptimizationSingleConfig."
+        raise TypeError(msg)
+    return config
 
 
 def resolve_optimisation_provenance(
@@ -140,19 +168,10 @@ def resolve_optimisation_provenance(
         raise ValueError(msg)
     task_config = db_client.get_entity(entity_id=task_config_ids[0], entity_type=TaskConfig)
     config_json = _task_config_json(task_config, db_client)
-    from_campaign = config_json is None
-    if from_campaign:
-        config_json = _campaign_config_json(task_config, db_client)
-    try:
+    if config_json is None:
+        config = _campaign_config(task_config, db_client)
+    else:
         config = deserialize_obi_object_from_json_data(config_json)
-    except ValidationError as e:
-        if not from_campaign:
-            raise
-        msg = (
-            f"TaskConfig {task_config.id} has no task_config asset and its campaign's scan "
-            "config cannot be rebuilt as a single optimisation config (it may scan parameters)."
-        )
-        raise ValueError(msg) from e
     if not isinstance(config, EModelOptimizationSingleConfig):
         msg = f"TaskConfig {task_config.id} is not an EModelOptimizationSingleConfig."
         raise TypeError(msg)

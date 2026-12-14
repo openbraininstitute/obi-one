@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import tempfile
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -12,8 +13,8 @@ from typing import Any
 
 import entitysdk
 from entitysdk.models import ValidationResult
-from entitysdk.registration.validation_result import register_validation_result
-from entitysdk.types import ID
+from entitysdk.registration.validation_result import FIGURE_EXT_TO_CONTENT_TYPE
+from entitysdk.types import ID, AssetLabel, ContentType
 
 L = logging.getLogger(__name__)
 
@@ -226,7 +227,6 @@ class ValidationResultSpec:
 def validation_result_specs(
     summary: dict,
     *,
-    name_suffix: str = "",
     figure_files: list[Path] | None = None,
     run_info: dict | None = None,
 ) -> list[ValidationResultSpec]:
@@ -238,16 +238,15 @@ def validation_result_specs(
     run = {"run": run_info} if run_info else {}
     specs = [
         ValidationResultSpec(
-            name=f"{OVERALL_RESULT_NAME}{name_suffix}",
+            name=OVERALL_RESULT_NAME,
             passed=bool(summary["passed"]),
             details_text=json.dumps({**run, **summary}, indent=2),
-            # entitysdk rejects an empty list of figures
             figure_files=figure_files or None,
         )
     ]
     specs.extend(
         ValidationResultSpec(
-            name=f"{PROTOCOL_RESULT_PREFIX}: {protocol}{name_suffix}",
+            name=f"{PROTOCOL_RESULT_PREFIX}: {protocol}",
             passed=bool(entry["passed"]),
             details_text=json.dumps(
                 {**run, "protocol": protocol, "settings": summary["settings"], **entry},
@@ -260,50 +259,52 @@ def validation_result_specs(
     return specs
 
 
-def register_validation_results(
+def register_new_validation_result(
     *,
     client: entitysdk.Client,
-    summary: dict,
+    spec: ValidationResultSpec,
     validated_entity_id: ID,
     authorized_public: bool,
-    name_suffix: str = "",
-    figure_files: list[Path] | None = None,
-) -> list[str]:
-    """Register overall and per-validation-protocol results; return their IDs.
+) -> ValidationResult:
+    """Register a ValidationResult with its figures and details, even if the name exists.
 
-    A result whose name already exists on the entity is kept (entitysdk skips it).
+    Results are append-only: every run registers its own under the standard names, and
+    the run is told apart by the activity that generated it. entitysdk's
+    ``register_validation_result`` skips a name that already exists, so it is not used.
+    Assets are uploaded as it does (figures under their file names, details as
+    ``<name without spaces>_validation_details.txt``).
     """
-    generated = []
-    for spec in validation_result_specs(
-        summary, name_suffix=name_suffix, figure_files=figure_files
-    ):
-        registered = register_validation_result(
-            client=client,
+    result = client.register_entity(
+        ValidationResult(
             name=spec.name,
+            description="",
             passed=spec.passed,
             validated_entity_id=validated_entity_id,
             authorized_public=authorized_public,
-            figure_files=spec.figure_files,
-            details_text=spec.details_text,
         )
-        if registered is not None:
-            generated.append(str(registered.id))
-    return generated
-
-
-def existing_validation_results(
-    client: entitysdk.Client,
-    specs: list[ValidationResultSpec],
-    validated_entity_id: ID,
-) -> dict[str, list[ValidationResult]]:
-    """Return the visible ValidationResults of the entity named like ``specs``, by name."""
-    return {
-        spec.name: client.search_entity(
+    )
+    for figure in spec.figure_files or []:
+        client.upload_file(
+            entity_id=result.id,
             entity_type=ValidationResult,
-            query={"name": spec.name, "validated_entity_id": validated_entity_id},
-        ).all()
-        for spec in specs
-    }
+            file_path=figure,
+            file_content_type=FIGURE_EXT_TO_CONTENT_TYPE[figure.suffix],
+            asset_label=AssetLabel.validation_result_figure,
+        )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        details_path = Path(tmpdir) / f"{spec.name.replace(' ', '')}_validation_details.txt"
+        details_path.write_text(spec.details_text, encoding="utf-8")
+        client.upload_file(
+            entity_id=result.id,
+            entity_type=ValidationResult,
+            file_path=details_path,
+            file_content_type=ContentType.text_plain,
+            asset_label=AssetLabel.validation_result_details,
+        )
+    L.info(
+        "Registered ValidationResult(id=%s, name=%r, passed=%s)", result.id, spec.name, spec.passed
+    )
+    return result
 
 
 def write_validation_results(
@@ -316,26 +317,32 @@ def write_validation_results(
 ) -> list[str]:
     """Register a new ValidationResult for each of ``specs``; return their IDs.
 
-    Results are never updated: each run adds its own. Each ID is appended to
-    ``generated`` (when given) as soon as it is registered, so a caller still has the
-    IDs written before a failure.
+    Each ID is appended to ``generated`` (when given) as soon as it is registered, so a
+    caller still has the IDs written before a failure.
     """
     generated = [] if generated is None else generated
     for spec in specs:
-        result = register_validation_result(
+        result = register_new_validation_result(
             client=client,
-            name=spec.name,
-            passed=spec.passed,
+            spec=spec,
             validated_entity_id=validated_entity_id,
             authorized_public=authorized_public,
-            figure_files=spec.figure_files,
-            details_text=spec.details_text,
         )
-        if result is None:
-            msg = (
-                f"ValidationResult {spec.name!r} of {validated_entity_id} was registered "
-                "by another run while this one was writing its results."
-            )
-            raise RuntimeError(msg)
         generated.append(str(result.id))
     return generated
+
+
+def register_validation_results(
+    *,
+    client: entitysdk.Client,
+    summary: dict,
+    validated_entity_id: ID,
+    authorized_public: bool,
+) -> list[str]:
+    """Register the overall and per-validation-protocol results of ``summary``."""
+    return write_validation_results(
+        client=client,
+        specs=validation_result_specs(summary),
+        validated_entity_id=validated_entity_id,
+        authorized_public=authorized_public,
+    )

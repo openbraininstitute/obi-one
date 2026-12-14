@@ -166,12 +166,12 @@ def test_score_model_requires_one_model(monkeypatch):
         validation_scoring.score_model(MagicMock(), seed=1, settings=settings, cell_evaluator="e")
 
 
-def test_register_validation_results_without_suffix(monkeypatch):
+def test_register_validation_results_registers_the_validation_protocols(monkeypatch):
     calls = []
     monkeypatch.setattr(
         validation_scoring,
-        "register_validation_result",
-        lambda **kw: calls.append(kw) or (None if len(calls) == 2 else SimpleNamespace(id="vr")),
+        "register_new_validation_result",
+        lambda **kw: calls.append(kw) or SimpleNamespace(id=f"vr{len(calls)}"),
     )
     summary = {
         "passed": False,
@@ -181,5 +181,6 @@ def test_register_validation_results_without_suffix(monkeypatch):
     ids = validation_scoring.register_validation_results(
         client=MagicMock(), summary=summary, validated_entity_id="e", authorized_public=False
     )
-    assert [c["name"] for c in calls] == ["E-feature score validation", "E-feature validation: A_1"]
-    assert ids == ["vr"]
+    names = [c["spec"].name for c in calls]
+    assert names == ["E-feature score validation", "E-feature validation: A_1"]
+    assert ids == ["vr1", "vr2"]
