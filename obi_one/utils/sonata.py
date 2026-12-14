@@ -63,7 +63,6 @@ def write_spike_chunks(
         datasets = _create_spike_datasets(
             f, list(gids_by_population), by_population(*first_chunk), resizable=resizable
         )
-        del first_chunk  # Not held while the next chunks are drawn
         for chunk in itertools.chain(next_chunks, chunks):
             _append_spikes(datasets, by_population(*chunk))
 

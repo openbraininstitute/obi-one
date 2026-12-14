@@ -12,10 +12,9 @@ def draw_poisson_spike_trains(
     rng: np.random.Generator,
     n_trains: int,
     rate_hz: float,
-    start_time: float,
     duration: float,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Draw independent homogeneous Poisson spike trains over [start_time, start_time + duration).
+    """Draw independent homogeneous Poisson spike trains over [0, duration).
 
     Draws each train's spike count, then places that many spikes uniformly in the window, which
     gives the same process as summing exponential intervals without a Python loop per spike.
@@ -26,7 +25,7 @@ def draw_poisson_spike_trains(
     """
     counts = rng.poisson(rate_hz * duration / 1000.0, size=n_trains)
     train_ids = np.repeat(np.arange(n_trains, dtype=np.int32), counts)
-    times = start_time + rng.uniform(0.0, duration, size=train_ids.size)
+    times = rng.uniform(0.0, duration, size=train_ids.size)
     return times, train_ids
 
 
@@ -95,20 +94,20 @@ def poisson_spike_chunks(
         first = np.searchsorted(starts, slice_start - duration, side="right")
         open_starts = starts[first : np.searchsorted(starts, slice_end)]
         if open_starts.size > 0:
-            times, sources = draw_thinned_poisson_spikes(
+            times, sources = draw_slice_spikes(
                 rng,
                 n_sources,
                 rate_hz,
-                open_starts,
-                duration,
-                (slice_start, slice_end),
-                keep_probability,
+                window_starts=open_starts,
+                duration=duration,
+                interval=(slice_start, slice_end),
+                keep_probability=keep_probability,
             )
             by_time = np.argsort(times)
             yield times[by_time], sources[by_time]
 
 
-def draw_thinned_poisson_spikes(
+def draw_slice_spikes(
     rng: np.random.Generator,
     n_sources: int,
     rate_hz: float,
@@ -128,9 +127,7 @@ def draw_thinned_poisson_spikes(
     highs = np.minimum(interval[1], window_starts + duration)
     offsets = np.concatenate([[0.0], np.cumsum(highs - lows)])
     # Positions along the windows laid end to end, shifted in place to times below
-    times, sources = draw_poisson_spike_trains(
-        rng, n_sources, rate_hz, start_time=0.0, duration=offsets[-1]
-    )
+    times, sources = draw_poisson_spike_trains(rng, n_sources, rate_hz, duration=offsets[-1])
     if window_starts.size == 1:  # Usual case: nothing to map
         times += lows[0]
         spike_window_starts = window_starts[0]
