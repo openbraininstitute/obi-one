@@ -5,6 +5,8 @@ from collections.abc import Callable, Iterable, Iterator
 import numpy as np
 
 # Expected spikes drawn per chunk, over all overlapping windows. Bounds the temporary arrays.
+# It also sets the slice boundaries and so the order of the random draws: changing it changes
+# the spikes a given random seed gives (with the same statistics).
 MAX_SPIKES_PER_CHUNK = 500_000
 
 
