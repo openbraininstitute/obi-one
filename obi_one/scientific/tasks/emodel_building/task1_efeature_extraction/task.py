@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import entitysdk
-import httpx
 
 from obi_one.core.task import Task
 from obi_one.scientific.from_id.electrical_cell_recording_from_id import (
@@ -336,24 +335,14 @@ class EModelEFeatureExtractionTask(Task):
             extract_save_features_protocols(access_point=access_point, mapper=map)
 
         # 5. Register TaskResult entity and upload assets to entitycore.
-        registered_task_result_id: str | None = None
+        #    A failure here must fail the task: without a TaskResult the run has no output.
         if db_client is not None:
-            try:
-                registered_task_result_id = self._register_task_result(coord_root, db_client)
-            except httpx.HTTPError as e:
-                L.warning(
-                    "TaskResult registration failed (extraction output is still"
-                    " available locally at %s): %s",
-                    coord_root,
-                    e,
-                )
-
-            if registered_task_result_id is not None:
-                self._update_execution_activity(
-                    db_client=db_client,
-                    execution_activity=execution_activity,
-                    generated=[registered_task_result_id],
-                )
+            task_result_id = self._register_task_result(coord_root, db_client)
+            self._update_execution_activity(
+                db_client=db_client,
+                execution_activity=execution_activity,
+                generated=[task_result_id],
+            )
 
         return coord_root
 
@@ -400,10 +389,10 @@ class EModelEFeatureExtractionTask(Task):
         self,
         coord_root: Path,
         db_client: entitysdk.client.Client,
-    ) -> str | None:
+    ) -> str:
         """Register a TaskResult entity and upload extraction output assets.
 
-        Returns the registered TaskResult ID, or None if registration fails.
+        Returns the registered TaskResult ID.
         """
         import json  # ruff: ignore[import-outside-top-level]
 

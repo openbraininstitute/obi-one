@@ -11,6 +11,9 @@ Requires the ``nest`` extra; import this module lazily.
 import hashlib
 import json
 import logging
+import math
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +28,8 @@ from obi_one.scientific.library.simulation.nest import (
     soma_reports,
 )
 from obi_one.scientific.library.simulation.nest.constants import (
+    CAPACITANCE,
+    CAPACITANCE_FREE_MODELS,
     IGNORED_KEYS,
     NODE_TYPES,
     TYPE_NEST_CHEMICAL,
@@ -33,10 +38,18 @@ from obi_one.scientific.library.simulation.nest.constants import (
     split_model_template,
 )
 from obi_one.scientific.library.simulation.nest.nest_import import nest
+from obi_one.scientific.library.simulation.nest.steps import steps_of
 from obi_one.scientific.library.simulation.neuron.schemas import SimulationResults
+from obi_one.scientific.library.simulation.progress import (
+    PROGRESS_REPORT_PERIOD_SECONDS,
+    SimulationProgress,
+)
 from obi_one.utils.io import load_json
 
 L = logging.getLogger(__name__)
+
+# NEST runs in about this many chunks, and prints its progress between them.
+PROGRESS_CHUNKS = 100
 
 EDGE_WEIGHT = "syn_weight"
 EDGE_DELAY = "delay"
@@ -45,6 +58,17 @@ CONNECTION_ID = ("source", "target", "target_thread", "synapse_id", "port")
 
 MODULE = libsonata.SimulationConfig.InputBase.Module
 CLAMP_MODULES = (MODULE.linear, MODULE.pulse, MODULE.sinusoidal)
+
+
+@contextmanager
+def nest_warnings_only() -> Generator[None]:
+    """Hide NEST's messages below WARNING, such as the two that every ``nest.Run`` logs."""
+    verbosity = nest.verbosity
+    nest.verbosity = max(verbosity, nest.VerbosityLevel.WARNING)
+    try:
+        yield
+    finally:
+        nest.verbosity = verbosity
 
 
 def _runs(values: list[str]) -> list[tuple[str, int, int]]:
@@ -133,6 +157,8 @@ class NestSonataNetwork:
         self._replay_collections: dict = {}
         self._replay_nodes: dict = {}
         self._current_generators: dict = {}
+        # Per node population, the weight of a current clamp on each node (NaN: cannot be scaled)
+        self._clamp_weights: dict[str, np.ndarray] = {}
         self._report_recorders: dict = {}
         self._base_weights: dict = {}
         raw = json.loads(sim.expanded_json)
@@ -155,9 +181,16 @@ class NestSonataNetwork:
         for key in raw.get("conditions") or {}:
             if key != "v_init":
                 L.warning("'conditions.%s' is ignored by NEST.", key)
-        for name, spec in raw.get("inputs", {}).items():
-            if "represents_physical_electrode" in spec:
-                L.warning("Input '%s': 'represents_physical_electrode' is ignored by NEST.", name)
+        # Every generated input sets it, so it is reported once for all inputs
+        electrode_inputs = sorted(
+            name
+            for name, spec in raw.get("inputs", {}).items()
+            if "represents_physical_electrode" in spec
+        )
+        if electrode_inputs:
+            L.warning(
+                "'represents_physical_electrode' is ignored by NEST (inputs %s).", electrode_inputs
+            )
         # Generated configs always set a top-level node_set for all point neurons; warn only when
         # it is a proper subset that would otherwise be dropped silently.
         if "node_set" in raw and not self._node_set_covers_all_nest_point(raw["node_set"]):
@@ -311,11 +344,17 @@ class NestSonataNetwork:
         templates = list(population.get_attribute("model_template", selection))
         available = population.dynamics_attribute_names
         per_node: dict[str, Any] = {}
+        clamp_weights = np.ones(len(templates))
+        inverse_capacitance = None
         collection = None
         for template_name, start, stop in _runs(templates):
             template = self.load_template(name, template_name)
             model = self._resolve_model_name(name, template["model"])
             self._check_template_parameters(name, template_name, template, model)
+            if model in CAPACITANCE_FREE_MODELS:
+                if inverse_capacitance is None:
+                    inverse_capacitance = self._inverse_capacitance(population, selection)
+                clamp_weights[start:stop] = inverse_capacitance[start:stop]
             created = nest.Create(model, n=stop - start, params=template.get("params") or None)
             for param in template.get("dynamics_params", {}):
                 if param not in available:
@@ -325,7 +364,15 @@ class NestSonataNetwork:
                     per_node[param] = self.read_dynamics(name, population, param, selection)
                 created.set([{param: float(v)} for v in per_node[param][start:stop]])
             collection = created if collection is None else collection + created
+        self._clamp_weights[name] = clamp_weights
         return collection
+
+    @staticmethod
+    def _inverse_capacitance(population: Any, selection: Any) -> np.ndarray:
+        """``1 / C_m`` (1/pF) of every node, from ``/0/C_m``; NaN for all if it is absent."""
+        if CAPACITANCE not in population.attribute_names:
+            return np.full(selection.flat_size, np.nan)
+        return 1.0 / np.asarray(population.get_attribute(CAPACITANCE, selection), dtype=float)
 
     @staticmethod
     def read_dynamics(name: str, population: Any, param: str, selection: Any) -> np.ndarray:
@@ -433,11 +480,21 @@ class NestSonataNetwork:
     def _connect_current_clamp(self, name: str, spec: Any) -> None:
         """Inject the current of a ``linear``, ``pulse`` or ``sinusoidal`` input into its nodes."""
         nest_ids = []
+        weights = []
         for population, collection in self._node_collections.items():
             ids = self._node_set_ids(spec.node_set, population)
             nest_ids.extend(np.asarray(collection.tolist(), dtype=np.int64)[ids])
+            weights.extend(self._clamp_weights[population][ids])
         if not nest_ids:
             msg = f"Input '{name}': node set '{spec.node_set}' contains no nest_point node."
+            raise ValueError(msg)
+        if np.isnan(weights).any():
+            msg = (
+                f"Input '{name}': node set '{spec.node_set}' contains nodes of "
+                f"{sorted(CAPACITANCE_FREE_MODELS)} without a /0/{CAPACITANCE} attribute. These "
+                "models have no capacitance and take a current as dv/dt, so a current clamp "
+                f"needs each node's {CAPACITANCE} (pF)."
+            )
             raise ValueError(msg)
         dt = self.dt
         window = current_clamps.Window.of(float(spec.delay), float(spec.duration), dt)
@@ -474,7 +531,14 @@ class NestSonataNetwork:
                 )
             parameters = current_clamps.step_current(steps, dt)
             generator = nest.Create("step_current_generator", params=parameters)
-        nest.Connect(generator, nest.NodeCollection(sorted(nest_ids)), "all_to_all", {"delay": dt})
+        order = np.argsort(nest_ids)
+        # NEST scales a generator's current by the weight of each connection
+        nest.Connect(
+            generator,
+            nest.NodeCollection(np.asarray(nest_ids)[order].tolist()),
+            "all_to_all",
+            {"delay": dt, "weight": np.asarray(weights)[order].reshape(-1, 1)},
+        )
         self._current_generators[name] = generator
 
     def _replay_population(
@@ -483,11 +547,13 @@ class NestSonataNetwork:
         """Deliver *spikes* of *population* through its edges to the targets in the node set."""
         sources = sorted(spikes)
         plan = []
+        reaches_node_set = False
         for edge_name in self._edge_populations:
             edges = self._circuit.edge_population(edge_name)
             if edges.source != population:
                 continue
             targets = self._node_set_ids(spec.node_set, edges.target)
+            reaches_node_set = reaches_node_set or len(targets) > 0
             everything = edges.select_all()
             source_ids = np.asarray(edges.source_nodes(everything), dtype=np.int64)
             target_ids = np.asarray(edges.target_nodes(everything), dtype=np.int64)
@@ -495,18 +561,33 @@ class NestSonataNetwork:
             if len(indices):
                 selection = libsonata.Selection(values=indices)
                 plan.append((edge_name, edges, selection, source_ids[indices]))
-        if not plan:
+        if not reaches_node_set:
             msg = (
-                f"Input '{name}': node set '{spec.node_set}' contains no target of the edges "
-                f"that leave '{population}', so the input delivers nothing."
+                f"Input '{name}': node set '{spec.node_set}' contains no node of the populations "
+                f"that the edges leaving '{population}' reach, so the input delivers nothing."
             )
             raise ValueError(msg)
+        if not plan:
+            # Depends on the edges, which generation does not stage, so it cannot be refused there
+            L.warning(
+                "Input '%s': no spiking node of '%s' has an edge to node set '%s', so the input "
+                "delivers nothing.",
+                name,
+                population,
+                spec.node_set,
+            )
+            return
         used = np.unique(np.concatenate([source_ids for *_, source_ids in plan]))
+        # NEST refuses a spike at 0 ms; shift_now_spikes delivers it one step later instead
         injectors = nest.Create(
             "spike_train_injector",
             n=len(used),
             params=[
-                {"spike_times": spikes[int(node)].tolist(), "allow_offgrid_times": True}
+                {
+                    "spike_times": spikes[int(node)].tolist(),
+                    "allow_offgrid_times": True,
+                    "shift_now_spikes": True,
+                }
                 for node in used
             ],
         )
@@ -709,22 +790,49 @@ class NestSonataNetwork:
         return recorders
 
     def Simulate(self) -> None:
+        """Simulate ``run.tstop`` ms and print the progress to stdout, as neurodamus does.
+
+        NEST runs in about ``PROGRESS_CHUNKS`` chunks of whole minimum delays, and is also split
+        where a connection override takes effect. A chunk thus ends where one of NEST's update
+        slices does, so the nodes draw their random numbers in the same order as in one run, and
+        the results are the same. NEST's own messages below WARNING are hidden meanwhile.
+        """
         if not self._is_network_built:
             msg = "The network must be built before simulating; call BuildNetwork() first."
             raise RuntimeError(msg)
-        if not self._overrides:
-            nest.Simulate(self.tstop)
-            return
-        last = round(self.tstop / self.dt)
+        last = steps_of(self.tstop, self.dt, "run.tstop")
         self._prepare_overrides()
+        chunk = self._chunk_steps(last)
+        progress = SimulationProgress(last * self.dt, period=PROGRESS_REPORT_PERIOD_SECONDS)
         now = 0
-        for step, group in connection_overrides.schedule(self._overrides, last):
-            if step > now:
-                nest.Simulate(round((step - now) * self.dt, 6))
-                now = step
-            for override in group:
-                self._apply_override(override)
-        nest.Simulate(round((last - now) * self.dt, 6))
+        with nest_warnings_only():
+            for step, group in connection_overrides.schedule(self._overrides, last):
+                if step > now:
+                    self._run_steps(now, step, chunk, progress)
+                    now = step
+                for override in group:
+                    self._apply_override(override)
+            self._run_steps(now, last, chunk, progress)
+
+    def _chunk_steps(self, last: int) -> int:
+        """The steps of a chunk: whole minimum delays, about *last* / ``PROGRESS_CHUNKS``.
+
+        Read once the delays of the overrides are set, since they can lower the minimum delay.
+        """
+        min_delay = round(nest.min_delay / self.dt)
+        return min_delay * max(1, math.ceil(last / (PROGRESS_CHUNKS * min_delay)))
+
+    def _run_steps(self, start: int, stop: int, chunk: int, progress: SimulationProgress) -> None:
+        """Simulate from step *start* to *stop*, in runs that end on multiples of *chunk*."""
+        with nest.RunManager():
+            if start == 0:
+                # The first preparation builds NEST's connection tables: leave it out of the ETA.
+                progress.update(0.0)
+            while start < stop:
+                end = min((start // chunk + 1) * chunk, stop)
+                nest.Run(round((end - start) * self.dt, 6))
+                start = end
+                progress.update(end * self.dt)
 
     def _override_synapses(self, override: connection_overrides.Override) -> Any:
         """The NEST connections that *override* acts on, including those of the replays."""
@@ -816,7 +924,8 @@ class NestSonataNetwork:
         """Write the soma reports; return their paths. Call after :meth:`Simulate`."""
         if any(m is not None for rec in self._report_recorders.values() for m, *_ in rec.values()):
             # a multimeter delivers its samples one minimum delay late; this reaches the last one
-            nest.Simulate(nest.min_delay)
+            with nest_warnings_only():
+                nest.Simulate(nest.min_delay)
         paths = []
         for name, recorded in self._report_recorders.items():
             frames = self._reports[name]

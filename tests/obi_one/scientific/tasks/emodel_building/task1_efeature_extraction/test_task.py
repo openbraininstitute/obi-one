@@ -11,9 +11,9 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import h5py
-import httpx
 import numpy as np
 import pytest
+from entitysdk.exception import EntitySDKError
 
 from obi_one.scientific.from_id.electrical_cell_recording_from_id import (
     ElectricalCellRecordingFromID,
@@ -126,10 +126,8 @@ class TestEModelEFeatureExtractionTask:
             generated=[str(task_result_id)],
         )
 
-    def test_execute_does_not_update_activity_when_registration_fails(
-        self, tmp_path, mock_db_client
-    ):
-        """If _register_task_result raises, _update_execution_activity must not be called."""
+    def test_execute_fails_when_registration_fails(self, tmp_path, mock_db_client):
+        """A failed registration fails the task and leaves the activity without a result."""
         task = _make_task(tmp_path)
         mock_activity = Mock()
         mock_activity.id = uuid4()
@@ -146,9 +144,10 @@ class TestEModelEFeatureExtractionTask:
             patch.object(
                 task,
                 "_register_task_result",
-                side_effect=httpx.HTTPError("network error"),
+                side_effect=EntitySDKError("network error"),
             ),
             patch.object(task, "_update_execution_activity") as mock_update_activity,
+            pytest.raises(EntitySDKError, match="network error"),
         ):
             task.execute(
                 db_client=mock_db_client,

@@ -12,6 +12,8 @@ from obi_one.scientific.tasks.circuit_simplification.algorithms.models import (
     LifNestAlgorithm,
     NeatReductionAlgorithm,
     NeuronReduceAlgorithm,
+    RossertDetailedAlgorithm,
+    RossertGifAlgorithm,
     SingleCompartmentAlgorithm,
 )
 
@@ -92,3 +94,38 @@ class TestServiceSubtypeForAlgorithmBlock:
     def test_single_compartment_follows_filter_method(self, filter_method, expected):
         block = SingleCompartmentAlgorithm(filter_method=filter_method)
         assert service_subtype_for_algorithm_block(block) == expected
+
+    @pytest.mark.parametrize(
+        ("block", "expected"),
+        [
+            (
+                RossertDetailedAlgorithm(filter_method="impedance"),
+                ServiceSubtype.CIRCUIT_SIMPLIFICATION_SMALL,
+            ),
+            (
+                RossertDetailedAlgorithm(filter_method="timedomain"),
+                ServiceSubtype.CIRCUIT_SIMPLIFICATION_LARGE,
+            ),
+            (
+                RossertGifAlgorithm(filter_method="impedance"),
+                ServiceSubtype.CIRCUIT_SIMPLIFICATION_MEDIUM,
+            ),
+            (
+                RossertGifAlgorithm(filter_method="timedomain"),
+                ServiceSubtype.CIRCUIT_SIMPLIFICATION_LARGE,
+            ),
+            (
+                RossertGifAlgorithm(filter_method="impedance", failure_policy="report_only"),
+                ServiceSubtype.CIRCUIT_SIMPLIFICATION_MEDIUM,
+            ),
+        ],
+    )
+    def test_rossert_algorithms_follow_filter_method(self, block, expected):
+        assert service_subtype_for_algorithm_block(block) == expected
+
+    def test_rossert_defaults_are_billed_as_timedomain(self):
+        for block in (RossertDetailedAlgorithm(), RossertGifAlgorithm()):
+            assert (
+                service_subtype_for_algorithm_block(block)
+                == ServiceSubtype.CIRCUIT_SIMPLIFICATION_LARGE
+            )

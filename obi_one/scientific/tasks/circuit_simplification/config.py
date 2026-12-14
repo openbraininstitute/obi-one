@@ -7,14 +7,19 @@ from entitysdk import Client, models
 from pydantic import Field, model_validator
 
 from obi_one.core.block import Block
+from obi_one.core.exception import ConfigValidationError
 from obi_one.core.info import Info
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.single import SingleConfigMixin
 from obi_one.scientific.blocks.neuron_sets.specific import AllBiophysicalNeurons
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
+from obi_one.scientific.library.circuit import Circuit
+from obi_one.scientific.library.circuit_constants import TYPES_OF_BIOPHYS_NODES
 from obi_one.scientific.library.entity_property_types import MappedPropertiesGroup
 from obi_one.scientific.library.info_scan_config.config import InfoScanConfig
 from obi_one.scientific.tasks.circuit_simplification.algorithms.metadata import (
+    SIMPLIFIED_MODEL_ETYPES,
+    algorithm_needs_simplified_models,
     algorithm_supports_node_selection,
 )
 from obi_one.scientific.tasks.circuit_simplification.algorithms.models import (
@@ -30,6 +35,9 @@ from obi_one.scientific.unions_and_references.neuron_sets import (
     AtomicBiophysicalNeuronSetUnion,
     BiophysicalNeuronSetReference,
 )
+
+# How a neuron without an e-type is named in the error message
+NO_ETYPE = "(no e-type)"
 
 
 class BlockGroup(StrEnum):
@@ -52,9 +60,10 @@ class CircuitSimplificationScanConfig(InfoScanConfig):
     description: ClassVar[str] = (
         "Simplifies a SONATA circuit by reducing biophysical complexity while preserving"
         " network connectivity. Supports one target model per campaign (single-compartment,"
-        " LIF, AdEx, Izhikevich, GLIF, GIF, Neuron_Reduce, NEAT). Point-neuron models are"
-        " exported to NEST (or Brian2 for AdEx); single-compartment, Neuron_Reduce and"
-        " NEAT produce NEURON circuits."
+        " LIF, AdEx, Izhikevich, GLIF, GIF, Neuron_Reduce, NEAT, and the two Rössert models:"
+        " detailed cells with soma-corrected synapses, and fitted GIF point neurons)."
+        " Point-neuron models are exported to NEST (or Brian2 for AdEx); single-compartment,"
+        " Neuron_Reduce, NEAT and the Rössert models produce NEURON circuits."
     )
 
     default_target_neuron_set_name: ClassVar[str] = "Default: All Biophysical Neurons"
@@ -69,6 +78,13 @@ class CircuitSimplificationScanConfig(InfoScanConfig):
         ref.block = self.default_neuron_set_type()
         ref.block.set_block_name(self.default_target_neuron_set_name)
         return ref
+
+    @property
+    def target_neuron_set_reference(self) -> ATOMIC_BIOPHYSICAL_NEURON_SETS_REFERENCE_UNION:
+        """The target neuron set, or all biophysical neurons without one."""
+        if self.initialize.target_neuron_set is not None:
+            return self.initialize.target_neuron_set
+        return self.default_neuron_set_reference
 
     json_schema_extra_additions: ClassVar[dict] = {
         SchemaKey.UI_ENABLED: True,
@@ -99,6 +115,47 @@ class CircuitSimplificationScanConfig(InfoScanConfig):
             raise ValueError(msg)
         return self
 
+    def validate_circuit(
+        self, circuit: Circuit, neuron_ids: dict[str, list[int]] | None = None
+    ) -> None:
+        """Check the algorithm has a simplified model for the e-type of every target neuron.
+
+        Called on the circuit staged for the cost estimate, which every launch runs first, so a
+        circuit the job would fail on is refused before anything is launched or charged.
+        ``neuron_ids`` are the target neurons per population, if already resolved.
+
+        Checks what sonata-simplify's preflight checks: the target neurons (all biophysical
+        neurons by default) of the ``biophysical`` populations, as it simplifies only those, and
+        refuses a neuron without an e-type, including an enumerated e-type index of -1.
+        """
+        algorithm_name = self.algorithm.algorithm_name
+        if not algorithm_needs_simplified_models(algorithm_name):
+            return
+        if neuron_ids is None:
+            neuron_ids = self.target_neuron_set_reference.block.get_neuron_ids(circuit=circuit)
+        etypes: set[str] = set()
+        nodes = circuit.sonata_circuit.nodes
+        for population_name, ids in neuron_ids.items():
+            population = nodes[population_name]
+            if len(ids) == 0 or population.type not in TYPES_OF_BIOPHYS_NODES:
+                continue
+            if "etype" in population.property_names:
+                values = population.get(ids, properties="etype").astype(object)
+                etypes |= set(values.fillna(NO_ETYPE).unique())
+            else:
+                etypes.add(NO_ETYPE)
+        unsupported = sorted(etypes - SIMPLIFIED_MODEL_ETYPES)
+        if not unsupported:
+            return
+        msg = (
+            f"The target neuron set has neurons of e-types that the {algorithm_name} algorithm"
+            f" has no simplified model for: {', '.join(unsupported)}. It has simplified models"
+            f" only for {', '.join(sorted(SIMPLIFIED_MODEL_ETYPES))}. Choose a target neuron set"
+            " without them, or Neuron_Reduce (neuron_reduce) or NEAT (neat_reduction): they"
+            " simplify any neuron with a morphology and an e-model."
+        )
+        raise ConfigValidationError(msg)
+
     def input_entities(self, db_client: Client) -> list[models.Entity]:
         input_entities = []
         if isinstance(self.initialize.circuit, CircuitFromID):
@@ -123,7 +180,8 @@ class CircuitSimplificationScanConfig(InfoScanConfig):
             title="Target neuron set",
             description=(
                 "Neuron set to simplify (e.g. by e-type or m-type). If empty, all biophysical"
-                " neurons are simplified. Only supported by the single-compartment algorithm."
+                " neurons are simplified. Only supported by the single-compartment and Rössert"
+                " algorithms."
             ),
             json_schema_extra={
                 SchemaKey.UI_ELEMENT: UIElement.REFERENCE,

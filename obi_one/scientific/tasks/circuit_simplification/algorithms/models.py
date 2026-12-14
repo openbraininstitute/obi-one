@@ -1,7 +1,7 @@
 import sys
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import ConfigDict, Discriminator, Field
+from pydantic import BeforeValidator, ConfigDict, Discriminator, Field
 
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.scientific.tasks.circuit_simplification.algorithms.base import SimplificationAlgorithm
@@ -11,24 +11,35 @@ from obi_one.scientific.tasks.circuit_simplification.algorithms.metadata import 
 )
 
 # sonata_simplify fits 1-4 poles; 1 and 2 map to dedicated ProbFilt mods, 3-4 use the
-# zero-padded ProbFilt5 mods.
-MAX_FILTER_POLES = 4
-FilterPoles = Annotated[int, Field(ge=1, le=MAX_FILTER_POLES)]
+# zero-padded ProbFilt5 mods. Only 1 is offered until simulators load synapse models shipped
+# with the circuit (openbraininstitute/prod-circuit-simulation#279).
+MAX_FILTER_POLES = 1
 
 
-class SingleCompartmentAlgorithm(SimplificationAlgorithm):
-    title: ClassVar[str] = ALGORITHM_EXPORT_TITLES["single_compartment"]
-    algorithm_name: ClassVar[str] = "single_compartment"
-    model_config = ConfigDict(
-        json_schema_extra={"description": ALGORITHM_EXPORT_DESCRIPTIONS["single_compartment"]}
-    )
+def _check_filter_poles(value: Any) -> Any:
+    """Refuse more poles than offered with a message for configs stored before the limit."""
+    if isinstance(value, int) and value > MAX_FILTER_POLES:
+        msg = (
+            f"filter_poles={value} is not offered any more: only {MAX_FILTER_POLES} until"
+            " simulators load synapse models shipped with the circuit"
+            " (openbraininstitute/prod-circuit-simulation#279). Set filter_poles to 1."
+        )
+        raise ValueError(msg)
+    return value
+
+
+FilterPoles = Annotated[int, Field(ge=1, le=MAX_FILTER_POLES), BeforeValidator(_check_filter_poles)]
+
+
+class FilterAlgorithm(SimplificationAlgorithm):
+    """Algorithm that computes Rössert synaptic correction filters on the detailed cells."""
 
     filter_poles: FilterPoles | list[FilterPoles] = Field(
         default=1,
         title="Filter poles",
         description=(
-            "Number of exponential poles of the Rössert synaptic correction filter fit"
-            f" (1-{MAX_FILTER_POLES}). More poles capture several dendritic time constants."
+            "Number of exponential poles of the Rössert synaptic correction filter fit."
+            " Only 1 for now."
         ),
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.INT_PARAMETER_SWEEP},
     )
@@ -59,6 +70,46 @@ class SingleCompartmentAlgorithm(SimplificationAlgorithm):
             "filter_method": self.filter_method,
             "strict_filters": self.strict_filters,
         }
+
+
+class SingleCompartmentAlgorithm(FilterAlgorithm):
+    title: ClassVar[str] = ALGORITHM_EXPORT_TITLES["single_compartment"]
+    algorithm_name: ClassVar[str] = "single_compartment"
+    model_config = ConfigDict(
+        json_schema_extra={"description": ALGORITHM_EXPORT_DESCRIPTIONS["single_compartment"]}
+    )
+
+
+class RossertDetailedAlgorithm(FilterAlgorithm):
+    title: ClassVar[str] = ALGORITHM_EXPORT_TITLES["rossert_detailed"]
+    algorithm_name: ClassVar[str] = "rossert_detailed"
+    model_config = ConfigDict(
+        json_schema_extra={"description": ALGORITHM_EXPORT_DESCRIPTIONS["rossert_detailed"]}
+    )
+
+
+class RossertGifAlgorithm(FilterAlgorithm):
+    title: ClassVar[str] = ALGORITHM_EXPORT_TITLES["rossert_gif"]
+    algorithm_name: ClassVar[str] = "rossert_gif"
+    model_config = ConfigDict(
+        json_schema_extra={"description": ALGORITHM_EXPORT_DESCRIPTIONS["rossert_gif"]}
+    )
+
+    failure_policy: Literal["error", "etype_fallback", "report_only"] = Field(
+        default="error",
+        title="Fit failure policy",
+        description=(
+            "What happens when a cell's GIF fit fails the quality thresholds: 'error' fails"
+            " the task; 'etype_fallback' gives the cell the median parameters of the fitted"
+            " cells of its e-type (and fails the task if there are none); 'report_only' keeps"
+            " the failed fit and flags it. gif_fit_report.json records every cell's fit."
+        ),
+        json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.STRING_SELECTION},
+    )
+
+    def recipe_params(self) -> dict[str, Any]:
+        """The fit failure policy, a parameter of sonata-simplify's rossert_gif recipe target."""
+        return {"failure_policy": self.failure_policy}
 
 
 class LifNestAlgorithm(SimplificationAlgorithm):
@@ -139,6 +190,8 @@ SIMPLIFICATION_ALGORITHM_BLOCKS = (
     | GifNestAlgorithm
     | NeuronReduceAlgorithm
     | NeatReductionAlgorithm
+    | RossertDetailedAlgorithm
+    | RossertGifAlgorithm
 )
 
 SimplificationAlgorithmUnion = Annotated[
@@ -158,6 +211,8 @@ ALGORITHM_BLOCK_CLASSES: dict[str, type[SimplificationAlgorithm]] = {
         GifNestAlgorithm,
         NeuronReduceAlgorithm,
         NeatReductionAlgorithm,
+        RossertDetailedAlgorithm,
+        RossertGifAlgorithm,
     )
 }
 

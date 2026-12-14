@@ -98,8 +98,9 @@ def test_estimate_task_resources_point_neuron(db_client):
     assert resources.compute_cell == "cell_b"
 
 
-def test_estimate_task_resources_single_compartment_scales(db_client):
-    resources = _run_estimate(db_client, _metrics(nbio=200_000), "single_compartment")
+@pytest.mark.parametrize("algorithm", ["single_compartment", "rossert_detailed", "rossert_gif"])
+def test_estimate_task_resources_filter_algorithms_scale(db_client, algorithm):
+    resources = _run_estimate(db_client, _metrics(nbio=200_000), algorithm)
 
     # 200k cells x 100 locations = 20M units -> capped at 16 cores;
     # memory = 2 + 16*2 = 34 GB -> 16-core preset gives 64 GB;

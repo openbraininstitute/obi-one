@@ -6,9 +6,13 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+from entitysdk.exception import EntitySDKError
 from entitysdk.types import FetchFileStrategy
 
-from obi_one.scientific.library.connectivity_metrics import get_connectivity_metrics
+from obi_one.scientific.library.connectivity_metrics import (
+    TemporaryPartialCircuit,
+    get_connectivity_metrics,
+)
 
 TINY_CIRCUIT_DIR = Path("examples/data/tiny_circuits/N_10__top_nodes_dim6")
 
@@ -53,3 +57,14 @@ def test_get_connectivity_metrics(db_client):
     # Verify fetch_file was called with the correct strategy
     for call in db_client.fetch_file.call_args_list:
         assert call.kwargs["strategy"] == FetchFileStrategy.link_or_download
+
+
+def test_temporary_partial_circuit_cleans_up_when_fetch_fails(db_client):
+    """A failed download removes the temporary folder and re-raises the entitysdk error."""
+    db_client.fetch_file.side_effect = EntitySDKError("download failed")
+    partial_circuit = TemporaryPartialCircuit(db_client, str(uuid4()), "edges")
+
+    with pytest.raises(EntitySDKError, match="download failed"), partial_circuit:
+        pass
+
+    assert not Path(partial_circuit.temp_dir.name).exists()

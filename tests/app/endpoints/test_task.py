@@ -20,9 +20,18 @@ from app.schemas.callback import CallBack, CallBackAction, CallBackEvent, HttpRe
 from app.schemas.task import TaskAccountingInfo, TaskLaunchInfo
 from app.services.accounting import _DURATION_BILLING_SCALES, CIRCUIT_SCALE_TO_SERVICE_SUBTYPE
 from app.types import TaskType
+from obi_one.core.info import Info
+from obi_one.scientific.library.circuit import Circuit
+from obi_one.scientific.tasks.circuit_simplification.algorithms.models import (
+    SingleCompartmentAlgorithm,
+)
+from obi_one.scientific.tasks.circuit_simplification.config import (
+    CircuitSimplificationScanConfig,
+    CircuitSimplificationSingleConfig,
+)
 from obi_one.utils.versions import release_tag_ref
 
-from tests.utils import PROJECT_ID, VIRTUAL_LAB_ID, assert_request
+from tests.utils import PROJECT_ID, VIRTUAL_LAB_ID, assert_request, stage_circuit_with_etypes
 
 
 @pytest.fixture
@@ -189,6 +198,47 @@ def test_task_launch_refused_by_resource_estimation(client, monkeypatch):
     assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert resp.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
     assert resp.json()["message"] == refusal.message
+    patched_reservation.assert_not_called()
+    patched_task_job.assert_not_called()
+
+
+@pytest.mark.parametrize("url", ["/declared/task/estimate", "/declared/task/launch"])
+def test_circuit_simplification_refused_for_etypes_without_simplified_model(
+    client, httpx_mock, monkeypatch, tmp_path, url
+):
+    """Refused before any cost estimate, credit reservation or job submission."""
+    config_path = stage_circuit_with_etypes(tmp_path / "circuit", ["dAD_ltb"] + ["cADpyr"] * 9)
+    single_config = CircuitSimplificationSingleConfig(
+        info=Info(campaign_name="test", campaign_description="test"),
+        initialize=CircuitSimplificationScanConfig.Initialize(
+            circuit=Circuit(name="circuit", path=str(config_path))
+        ),
+        algorithm=SingleCompartmentAlgorithm(),
+    )
+    cost_url = f"{settings.ACCOUNTING_BASE_URL}/estimate/oneshot"
+    httpx_mock.add_response(url=cost_url, method="POST", json={"data": {"cost": 1000}})
+    monkeypatch.setitem(app.dependency_overrides, get_compute_cell, lambda: "cell_a")
+    with (
+        patch(
+            "app.services.accounting.load_circuit_simplification_single_config",
+            return_value=single_config,
+        ),
+        patch("app.services.task.estimate_task_resources", autospec=True) as patched_resources,
+        patch(
+            "app.services.accounting.make_task_reservation", autospec=True
+        ) as patched_reservation,
+        patch("app.services.task.submit_task_job", autospec=True) as patched_task_job,
+    ):
+        resp = client.post(
+            url=url,
+            json={"task_type": TaskType.circuit_simplification, "config_id": str(uuid4())},
+        )
+
+    assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert resp.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
+    assert "no simplified model for: dAD_ltb" in resp.json()["message"]
+    assert httpx_mock.get_requests(url=cost_url) == []
+    patched_resources.assert_not_called()
     patched_reservation.assert_not_called()
     patched_task_job.assert_not_called()
 

@@ -45,6 +45,17 @@ _RUNTIME_OPTIONAL_IMPORTS: dict[TaskType, frozenset[str]] = {
     TaskType.em_synapse_mapping: frozenset({"conntility"}),
 }
 
+# Packages that launch jobs only get if their compiled ``*.txt`` pins them, usually because another
+# dependency needs them. They can disappear when that dependency does.
+_TRANSITIVE_IMPORT_NAMES = frozenset({"httpx"})
+
+# Deps file of each launch script that runs outside the task system.
+_LAUNCH_SCRIPT_DEPS: dict[str, str] = {
+    "launch_circuit_asset_generation": "default",
+    "launch_circuit_validation": "bluecellulab",
+    "launch_mesh_lod_generation": "mesh_lod_generation",
+}
+
 _OBI_ONE_REQ = re.compile(
     r"^obi-one(?:\[(?P<extras>[^\]]*)\])?(?:==| @|@|$)",
     re.IGNORECASE,
@@ -74,6 +85,28 @@ def _parse_in_allowed_imports(in_path: Path) -> frozenset[str]:
             name = _norm_pkg(match.group(1))
             allowed.add(_DIST_IMPORT_NAMES.get(name, name))
     return frozenset(allowed)
+
+
+def _blocked_imports(in_path: Path) -> tuple[str, ...]:
+    """Return the packages, by import name, that the job of a launch ``*.in`` file doesn't have."""
+    pins = in_path.with_suffix(".txt").read_text(encoding="utf-8").splitlines()
+    pinned = {_norm_pkg(match.group(1)) for line in pins if (match := _REQ_NAME.match(line))}
+    return tuple(
+        sorted(
+            (_ALL_OPTIONAL_IMPORT_NAMES - _parse_in_allowed_imports(in_path))
+            | (_TRANSITIVE_IMPORT_NAMES - pinned)
+        )
+    )
+
+
+def _obi_one_imports(script: Path) -> list[tuple[str, str]]:
+    """Return ``(module, name)`` for everything a launch script imports from obi_one."""
+    return [
+        (node.module, alias.name)
+        for node in ast.walk(ast.parse(script.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "obi_one"
+        for alias in node.names
+    ]
 
 
 def _attr_name(node: ast.AST) -> str | None:
@@ -204,8 +237,12 @@ def test_task_imports_with_only_its_launch_optional_packages():
         if spec is None:
             continue
         refs = [ref for ref in (spec.task_ref, spec.single_config_ref, spec.scan_config_ref) if ref]
-        blocked = tuple(sorted(_ALL_OPTIONAL_IMPORT_NAMES - _parse_in_allowed_imports(in_path)))
-        groups.setdefault(blocked, []).append((task_type.name, refs))
+        groups.setdefault(_blocked_imports(in_path), []).append((task_type.name, refs))
+    for script_dir, deps_name in _LAUNCH_SCRIPT_DEPS.items():
+        in_path = _LAUNCH_SCRIPTS / script_dir / "dependencies" / f"{deps_name}.in"
+        refs = _obi_one_imports(_LAUNCH_SCRIPTS / script_dir / "main.py")
+        assert refs, script_dir
+        groups.setdefault(_blocked_imports(in_path), []).append((script_dir, refs))
     assert groups
 
     result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
@@ -214,7 +251,7 @@ def test_task_imports_with_only_its_launch_optional_packages():
             "-c",
             _IMPORT_CHECK_SCRIPT,
             json.dumps(list(groups.items())),
-            json.dumps(sorted(_ALL_OPTIONAL_IMPORT_NAMES)),
+            json.dumps(sorted(_ALL_OPTIONAL_IMPORT_NAMES | _TRANSITIVE_IMPORT_NAMES)),
         ],
         capture_output=True,
         text=True,

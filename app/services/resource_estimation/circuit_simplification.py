@@ -3,11 +3,12 @@
 Estimates cores, memory, and time limit based on the input circuit's
 biophysical node count and edge count, plus the selected algorithm type.
 
-``single_compartment`` performs expensive per-cell filter computation
-(Rossert kernels); ``neuron_reduce`` and ``neat_reduction`` reduce every
-cell's morphology in NEURON and re-measure its dynamics. Point-neuron
-algorithms (lif, adex, izhikevich, glif, gif) skip filter computation
-entirely and are much cheaper.
+``single_compartment``, ``rossert_detailed`` and ``rossert_gif`` perform
+expensive per-cell filter computation (Rössert kernels); ``rossert_gif``
+also fits a GIF model to each cell. ``neuron_reduce`` and ``neat_reduction``
+reduce every cell's morphology in NEURON and re-measure its dynamics.
+Point-neuron algorithms (lif, adex, izhikevich, glif, gif) skip filter
+computation entirely and are much cheaper.
 
 Constants below are conservative placeholders pending empirical
 calibration on a real circuit. TODO: calibrate WORK_UNITS_PER_CORE,
@@ -37,7 +38,7 @@ from obi_one.scientific.tasks.circuit_simplification.config import CircuitSimpli
 # --- Calibration constants (PLACEHOLDERS - TODO: calibrate empirically) ---
 
 # Filter-based work units per core: how many (n_bio x locations) units one
-# core can process in the timelimit. Only applies to single_compartment.
+# core can process in the timelimit. Only applies to FILTER_ALGORITHMS.
 FILTER_WORK_UNITS_PER_CORE = 50_000
 
 # Point-neuron work units per core: much cheaper (no filter computation).
@@ -66,7 +67,7 @@ REDUCTION_WORK_UNITS_PER_CORE_HOUR = 1_000
 DEFAULT_MAX_FILTER_LOCATIONS = 100
 
 # Algorithms that compute Rössert synaptic correction filters per cell.
-FILTER_ALGORITHMS = {"single_compartment"}
+FILTER_ALGORITHMS = {"single_compartment", "rossert_detailed", "rossert_gif"}
 
 # Algorithms that reduce the detailed morphology to a few compartments.
 REDUCTION_ALGORITHMS = {"neuron_reduce", "neat_reduction"}
@@ -164,7 +165,7 @@ def estimate_task_resources(
     base + cores x per_worker_gb.
 
     The algorithm block is read from the root ``algorithm`` field. It exposes its stable
-    compound algorithm name; only ``single_compartment`` triggers filter computation.
+    compound algorithm name; only the ``FILTER_ALGORITHMS`` trigger filter computation.
     """
     # Get simplification config
     config_type = models.TaskConfig

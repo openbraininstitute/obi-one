@@ -15,11 +15,12 @@ from http import HTTPStatus
 from pathlib import Path
 from uuid import UUID
 
-import httpx
 from bluecellulab.validation.base import TestResult
 from entitysdk import Client
+from entitysdk.exception import EntitySDKError
 from entitysdk.models import ValidationResult
 from entitysdk.types import AssetLabel, ContentType
+from entitysdk.utils.http import HTTPStatusError
 
 logger = logging.getLogger(__name__)
 
@@ -37,9 +38,19 @@ class ValidationResultPermissionError(PermissionError):
     """
 
 
-def _is_forbidden(exc: httpx.HTTPStatusError) -> bool:
-    """Return True if the HTTP error is a 403 Forbidden."""
-    return exc.response.status_code == HTTPStatus.FORBIDDEN
+def _write_refusal_status(exc: EntitySDKError) -> int | None:
+    """Return the HTTP status if the server refused a write the caller may not make, else None.
+
+    entitycore answers 404 when updating an entity of another project, and 403 when deleting
+    one of its assets. A 404 can also mean the entity or asset is really gone.
+    """
+    cause = exc.__cause__
+    if isinstance(cause, HTTPStatusError) and cause.response.status_code in {
+        HTTPStatus.FORBIDDEN,
+        HTTPStatus.NOT_FOUND,
+    }:
+        return cause.response.status_code
+    return None
 
 
 @dataclass
@@ -186,7 +197,7 @@ def _update_existing(
 
     Raises:
         ValidationResultPermissionError: If the existing result or its assets are
-            owned by another user and cannot be updated/replaced (HTTP 403).
+            owned by another user and cannot be updated/replaced (HTTP 403 or 404).
     """
     entity_id = _result_id(existing)
     # The details text is persisted separately as an asset via _upload_details below,
@@ -212,13 +223,13 @@ def _update_existing(
         _upload_figures(client, entity_id, test_result.figures)
         if out_dir:
             _upload_details(client, entity_id, test_result.name, test_result.details, out_dir)
-    except httpx.HTTPStatusError as exc:
-        if _is_forbidden(exc):
+    except EntitySDKError as exc:
+        if (status := _write_refusal_status(exc)) is not None:
             msg = (
                 f"Not authorized to overwrite ValidationResult '{test_result.name}' "
-                f"(id={entity_id}). It is likely owned by another user or a service "
-                f"account. Ask the owner to update it, or register the result under an "
-                f"entity you own."
+                f"(id={entity_id}), or it was not found (HTTP {status}). It is likely owned "
+                f"by another user or a service account, or was deleted in the meantime. "
+                f"Ask the owner to update it, or register the result under an entity you own."
             )
             raise ValidationResultPermissionError(msg) from exc
         raise

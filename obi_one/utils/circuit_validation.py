@@ -1,9 +1,12 @@
 """SONATA circuit validation utilities."""
 
 import logging
+from collections.abc import Collection
 from pathlib import Path
 
 import bluepysnap.circuit_validation as snap_circuit_validation
+from bluepysnap.config import Parser
+from bluepysnap.exceptions import BluepySnapValidationError
 
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.circuit_constants import (
@@ -11,6 +14,7 @@ from obi_one.scientific.library.circuit_constants import (
     SYNAPSE_PHYSIOLOGY_PROPERTIES,
 )
 from obi_one.utils.circuit import has_electrical_cell_models, has_synapse_physiology
+from obi_one.utils.io import load_json
 
 L = logging.getLogger(__name__)
 
@@ -26,28 +30,71 @@ IGNORE_EDGE_PROPERTIES: list[str] = [
 ]
 
 
-def _structural_ignore_properties(circuit_path: str | Path) -> tuple[list[str], list[str]]:
-    """Return (edge, node) property lists to ignore based on what the circuit lacks.
+def _structural_ignore_properties(
+    circuit_path: str | Path,
+) -> tuple[list[str], list[str], list[str]]:
+    """Return the edge and node properties to ignore, and the populations to check strictly.
 
     Synapse physiology properties are ignored when no edge population has them; electrical
-    cell model properties are ignored when no node population has an e-model. Falls back to
-    strict validation (ignore nothing) if the circuit cannot be opened, so that SNAP reports
-    the underlying problem instead of it being masked.
+    cell model properties are ignored when no node population has an e-model. NEST and Brian2
+    point populations (bluepysnap's ``POINT_NEURON_TYPES``) are left out of that rule: they
+    cannot run without a model template, so they are returned to be checked strictly, and
+    their templates don't make the other populations strict. Falls back to strict validation
+    (ignore nothing) if the circuit cannot be opened, so that SNAP reports the underlying
+    problem instead of it being masked.
     """
+    point_types = snap_circuit_validation.POINT_NEURON_TYPES
     try:
         c = Circuit(name="validation", path=str(circuit_path))
         ignore_edge = [] if has_synapse_physiology(c) else list(SYNAPSE_PHYSIOLOGY_PROPERTIES)
         ignore_node = (
-            [] if has_electrical_cell_models(c) else list(ELECTRICAL_MODEL_NODE_PROPERTIES)
+            []
+            if has_electrical_cell_models(c, skip_types=point_types)
+            else list(ELECTRICAL_MODEL_NODE_PROPERTIES)
         )
+        nodes = c.sonata_circuit.nodes
+        point_populations = [
+            name
+            for name in nodes.population_names
+            if nodes[name].type in point_types and nodes[name].size > 0
+        ]
     except Exception as e:  # ruff: ignore[blind-except]
         L.warning(
             "Could not open %s to check circuit properties (%s); validating strictly",
             circuit_path,
             e,
         )
-        return [], []
-    return ignore_edge, ignore_node
+        return [], [], []
+    return ignore_edge, ignore_node, point_populations
+
+
+def _strict_node_errors(
+    circuit_path: str | Path, populations: Collection[str]
+) -> set[BluepySnapValidationError]:
+    """Return SNAP's node checks of *populations*, with no property ignored.
+
+    ``bluepysnap.circuit_validation.validate`` applies one ``ignore_node_properties`` list to
+    every node population, so populations that must keep their model template are validated
+    again on their own, as ``validate`` does for each population of the config.
+    """
+    config = Parser.parse(load_json(circuit_path), str(Path(circuit_path).parent))
+    errors = set()
+    for nodes_dict in config["networks"].get("nodes", []):
+        selected = {
+            name: population
+            for name, population in nodes_dict.get("populations", {}).items()
+            if name in populations
+        }
+        if selected and "nodes_file" in nodes_dict:
+            errors.update(
+                snap_circuit_validation.validate_nodes_dict(
+                    {**nodes_dict, "populations": selected},
+                    config.get("components", {}),
+                    ignore_datatype_errors=False,
+                    ignore_node_properties=(),
+                )
+            )
+    return errors
 
 
 def run_validation(
@@ -61,8 +108,9 @@ def run_validation(
     ``IGNORE_EDGE_PROPERTIES``. For structural circuits, missing properties expected only on
     parameterized circuits are ignored: ``SYNAPSE_PHYSIOLOGY_PROPERTIES`` when there is no
     synapse physiology, and ``ELECTRICAL_MODEL_NODE_PROPERTIES`` when there are no electrical
-    cell models. Unlike calling SNAP directly with ``only_errors=True``, this collects both
-    FATAL errors and WARNINGs.
+    cell models. They are never ignored on NEST and Brian2 point populations, which cannot be
+    simulated without a model template. Unlike calling SNAP directly with
+    ``only_errors=True``, this collects both FATAL errors and WARNINGs.
 
     Args:
         circuit_path: Path to ``circuit_config.json``.
@@ -74,17 +122,23 @@ def run_validation(
         ``(fatal_errors, warnings)`` as lists of string messages. Empty lists
         when validation is clean.
     """
-    structural_edge_ignore, node_ignore = _structural_ignore_properties(circuit_path)
+    structural_edge_ignore, node_ignore, point_populations = _structural_ignore_properties(
+        circuit_path
+    )
     ignore_edge_properties = list(IGNORE_EDGE_PROPERTIES) + structural_edge_ignore
 
-    errors = snap_circuit_validation.validate(
-        str(circuit_path),
-        skip_slow=False,
-        only_errors=False,
-        print_errors=False,
-        ignore_edge_properties=ignore_edge_properties,
-        ignore_node_properties=node_ignore,
+    errors = set(
+        snap_circuit_validation.validate(
+            str(circuit_path),
+            skip_slow=False,
+            only_errors=False,
+            print_errors=False,
+            ignore_edge_properties=ignore_edge_properties,
+            ignore_node_properties=node_ignore,
+        )
     )
+    if node_ignore and point_populations:
+        errors |= _strict_node_errors(circuit_path, point_populations)
     fatal_errors = [str(e) for e in errors if e.level == "FATAL"]
     warnings = [str(e) for e in errors if e.level == "WARNING"]
 

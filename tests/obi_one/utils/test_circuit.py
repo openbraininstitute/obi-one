@@ -32,7 +32,7 @@ from obi_one.utils.circuit import (
 )
 
 from tests.obi_one.scientific.library.simulation.neuron._fakes import make_fake_resolution
-from tests.utils import CIRCUIT_DIR, MATRIX_DIR, SINGLE_NEURON_CIRCUIT_DIR
+from tests.utils import CIRCUIT_DIR, DATA_DIR, MATRIX_DIR, SINGLE_NEURON_CIRCUIT_DIR
 
 CIRCUIT_NAME = "N_10__top_nodes_dim6"
 EDGE_POPULATION = "S1nonbarrel_neurons__S1nonbarrel_neurons__chemical"
@@ -391,6 +391,14 @@ def test_has_electrical_cell_models_detects_model_template():
     assert has_electrical_cell_models(c) is True
 
 
+def test_has_electrical_cell_models_skips_types():
+    """Populations of the skipped types don't count: here the NEST export's only templates."""
+    export_dir = DATA_DIR / "simplified_circuits" / "N_10__top_nodes_dim6__lif_nest"
+    c = Circuit(name="test_nest", path=str(export_dir / "circuit_config.json"))
+    assert has_electrical_cell_models(c) is True
+    assert has_electrical_cell_models(c, skip_types={"nest_point"}) is False
+
+
 def test_get_circuit_properties_small_circuit():
     """Test properties for a small biophysical circuit with morphologies and e-models."""
     circuit_path = str(CIRCUIT_DIR / "N_10__top_nodes_dim6" / "circuit_config.json")
@@ -437,6 +445,63 @@ def test_get_circuit_properties_nest_point_circuit():
     assert has_morphologies is False
     assert has_point_neurons is True
     assert "nest_chemical" in TYPES_OF_CHEMICAL_SYNS
+
+
+def _circuit_with_morphology_names(tmp_path, population, components=None):
+    """A circuit of two nodes that name a morphology, in a population configured as given."""
+    with h5py.File(tmp_path / "nodes.h5", "w") as f:
+        group = f.create_group("nodes/neurons")
+        group.create_dataset("node_type_id", data=[0, 0], dtype="int64")
+        group.create_dataset(
+            "0/morphology", data=["dend-C1_axon-C2"] * 2, dtype=h5py.string_dtype()
+        )
+    nodes = {"nodes_file": str(tmp_path / "nodes.h5"), "populations": {"neurons": population}}
+    path = tmp_path / "circuit_config.json"
+    config = {"networks": {"nodes": [nodes], "edges": []}}
+    if components is not None:
+        config["components"] = components
+    path.write_text(json.dumps(config))
+    return Circuit(name="morphology_names", path=str(path))
+
+
+BIOPHYSICAL = {"type": "biophysical", "biophysical_neuron_models_dir": "emodels_hoc"}
+
+
+BRIAN2_POINT = {"type": "brian2_point", "point_neuron_models_dir": "models"}
+
+
+@pytest.mark.parametrize(
+    ("population", "components", "expected"),
+    [
+        # A Brian2 export may keep the morphology names of its source, but no morphology files
+        (BRIAN2_POINT, None, False),
+        # and its parent's `components`, where bluepysnap resolves "" to the config directory
+        (BRIAN2_POINT, {"morphologies_dir": ""}, False),
+        (BRIAN2_POINT, {"alternate_morphologies": {"h5v1": ""}}, False),
+        ({"type": "nest_point", "point_neuron_models_dir": "models"}, None, False),
+        ({"type": "virtual"}, None, False),
+        ({**BIOPHYSICAL, "morphologies_dir": "morphologies"}, None, True),
+        ({**BIOPHYSICAL, "alternate_morphologies": {"h5v1": "morphologies.h5"}}, None, True),
+    ],
+    ids=[
+        "brian2_point",
+        "brian2_point_empty_morphologies_dir",
+        "brian2_point_empty_alternate_morphologies",
+        "nest_point",
+        "virtual",
+        "morphologies_dir",
+        "alternate_morphologies",
+    ],
+)
+def test_get_circuit_properties_counts_no_morphology_names_of_point_populations(
+    tmp_path, population, components, expected
+):
+    """Morphology names count only in populations that can have morphologies."""
+    has_morphologies, *_ = get_circuit_properties(
+        _circuit_with_morphology_names(tmp_path, population, components)
+    )
+
+    assert has_morphologies is expected
 
 
 def test_get_circuit_properties_single_neuron_circuit():

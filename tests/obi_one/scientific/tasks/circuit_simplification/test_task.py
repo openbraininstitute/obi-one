@@ -9,10 +9,12 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
-from entitysdk.types import DerivationType, TargetSimulator
+from entitysdk.models import ScientificArtifactPublicationLink
+from entitysdk.types import DerivationType, PublicationType, TargetSimulator
 
 from obi_one.core.info import Info
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
@@ -30,6 +32,7 @@ from obi_one.scientific.tasks.circuit_simplification.config import (
 from obi_one.scientific.tasks.circuit_simplification.task import (
     CircuitSimplificationTask,
     exporter_kwargs,
+    simplification_recipe,
 )
 
 
@@ -105,10 +108,42 @@ class TestApiCompatibility:
     def test_recipe_accepts_nest_format(self):
         """Recipe.from_mode should accept the NEST output format the task requests."""
         recipe_mod = pytest.importorskip("sonata_simplify.recipe")
-        recipe = recipe_mod.Recipe.from_mode(
-            "lif", exporter="nest:iaf_psc_alpha", **exporter_kwargs("nest:iaf_psc_alpha")
-        )
+        _, exporter = ALGORITHM_EXPORT_MAP["lif_nest"]
+        recipe = recipe_mod.Recipe.from_mode("lif", exporter=exporter, **exporter_kwargs(exporter))
         assert recipe.targets[0].nest_format == "sonata-extension"
+
+    def test_export_map_exporters_are_registered(self):
+        """Every exporter in ALGORITHM_EXPORT_MAP exists in the installed sonata-simplify."""
+        exporters = pytest.importorskip("sonata_simplify.exporters")
+        registered = set(exporters.list_exporters())
+        for name, (_, exporter) in ALGORITHM_EXPORT_MAP.items():
+            if exporter is not None:
+                assert exporter in registered, f"{name} → {exporter}"
+
+    def test_recipe_carries_algorithm_params(self):
+        """A recipe with algorithm params passes the params model sonata-simplify checks."""
+        algorithms = pytest.importorskip("sonata_simplify.algorithms")
+        recipe = simplification_recipe("rossert_gif", None, {"failure_policy": "report_only"})
+        (target,) = recipe.targets
+        assert (target.name, target.cell_reducer, target.exporter) == (
+            "rossert_gif",
+            "rossert_gif",
+            None,
+        )
+        assert target.params == {"failure_policy": "report_only"}
+        algorithms.get_algorithm_spec("rossert_gif").validate_params(target.params)
+
+    def test_recipe_without_params_comes_from_the_mode(self):
+        """Without algorithm params the recipe is the one Recipe.from_mode builds."""
+        recipe_mod = pytest.importorskip("sonata_simplify.recipe")
+        assert simplification_recipe("rossert_detailed", None, {}) == (
+            recipe_mod.Recipe.from_mode("rossert_detailed")
+        )
+        assert simplification_recipe("lif", "nest:iaf_psc_alpha", {}) == (
+            recipe_mod.Recipe.from_mode(
+                "lif", exporter="nest:iaf_psc_alpha", nest_format="sonata-extension"
+            )
+        )
 
     def test_build_simulation_config_exists(self):
         """CircuitSimplificationTask should have _build_simulation_config."""
@@ -880,12 +915,50 @@ class TestTaskInternals:
                 db_client=MagicMock(),
                 circuit_path=circuit_path,
                 algorithm_name="lif_nest",
-                export_suffix="_nest_iaf_psc_alpha",
+                export_suffix="_nest_iaf_cond_alpha",
             )
 
         kwargs = register_circuit.call_args.kwargs
         assert kwargs["target_simulator"].name == target_simulator
         assert kwargs["skip_validation"] is skip_validation
+
+    def test_register_output_links_the_parent_publications(self, tmp_path: Path):
+        """The simplified circuit is linked to the parent's publications as component sources."""
+        task = self._make_task(tmp_path)
+        task.config.info = Info(campaign_name="test", campaign_description="test description")
+        task._circuit_entity = MagicMock(id="parent-id")
+
+        circuit_path = tmp_path / "circuit_config.json"
+        circuit_path.write_text(json.dumps({"target_simulator": "NEST"}))
+        publication = SimpleNamespace(id="publication-id", DOI="10.1234/parent")
+        db_client = MagicMock()
+        db_client.search_entity.return_value.all.return_value = [
+            SimpleNamespace(publication=publication, publication_type=PublicationType.entity_source)
+        ]
+
+        with (
+            patch(
+                "obi_one.scientific.tasks.circuit_simplification.task.circuit_registration.register_circuit",
+            ) as register_circuit,
+            patch(
+                "obi_one.scientific.tasks.circuit_simplification.task.simplification_package_versions",
+                return_value={"obi-one": "0.0.0", "sonata-simplify": "0.0.0"},
+            ),
+        ):
+            task._register_output(
+                db_client=db_client,
+                circuit_path=circuit_path,
+                algorithm_name="lif_nest",
+                export_suffix="_nest_iaf_psc_alpha",
+            )
+
+        assert register_circuit.call_args.kwargs["publications"] == {
+            "10.1234/parent": {"entity": publication, "type": PublicationType.component_source}
+        }
+        db_client.search_entity.assert_called_once_with(
+            entity_type=ScientificArtifactPublicationLink,
+            query={"scientific_artifact__id": "parent-id"},
+        )
 
 
 class TestExporterKwargs:
@@ -911,7 +984,7 @@ class TestExporterKwargs:
     @pytest.mark.parametrize(
         ("algorithm", "expected_kwargs"),
         [
-            ("lif_nest", {"exporter": "nest:iaf_psc_alpha", "nest_format": "sonata-extension"}),
+            ("lif_nest", {"exporter": "nest:iaf_cond_alpha", "nest_format": "sonata-extension"}),
             ("adex_brian2", {"exporter": "brian2:adex"}),
         ],
     )

@@ -14,7 +14,6 @@ from entitysdk.client import Client
 from entitysdk.exception import EntitySDKError
 from entitysdk.models.circuit import Circuit
 from entitysdk.types import FetchFileStrategy
-from httpx import HTTPStatusError
 from libsonata import (
     CircuitConfig,
     EdgePopulation,
@@ -88,7 +87,7 @@ class TemporaryAsset:
                 asset_path=Path(self._remote_path),
                 strategy=FetchFileStrategy.link_or_download,
             )
-        except HTTPStatusError:
+        except EntitySDKError:
             self.temp_dir.__exit__(None, None, None)
             raise
         return temp_file_path

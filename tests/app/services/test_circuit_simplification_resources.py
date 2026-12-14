@@ -15,6 +15,9 @@ from app.services.resource_estimation.circuit_simplification import (
 )
 from app.services.task import estimate_task_resources
 from app.types import TaskType
+from obi_one.scientific.tasks.circuit_simplification.algorithms.models import (
+    ALGORITHM_BLOCK_CLASSES,
+)
 
 
 class TestTaskDefinitionsEntry:
@@ -79,6 +82,23 @@ class TestAlgorithmAwareSizing:
         """FILTER_ALGORITHMS should contain single_compartment."""
 
         assert "single_compartment" in FILTER_ALGORITHMS
+
+    def test_filter_algorithms(self):
+        """Both Rössert algorithms compute correction filters like single_compartment."""
+        assert {"single_compartment", "rossert_detailed", "rossert_gif"} == FILTER_ALGORITHMS
+
+    @pytest.mark.parametrize("algorithm_name", list(ALGORITHM_BLOCK_CLASSES))
+    def test_filter_algorithms_are_the_blocks_with_filter_options(self, algorithm_name):
+        """Algorithms with filter options are sized for the filter computation, and only they."""
+        has_filter_options = "filter_method" in ALGORITHM_BLOCK_CLASSES[algorithm_name].model_fields
+        assert (algorithm_name in FILTER_ALGORITHMS) == has_filter_options
+
+    @pytest.mark.parametrize("algorithm_name", ["rossert_detailed", "rossert_gif"])
+    @pytest.mark.parametrize("nbio", [10_000, 200_000])
+    def test_rossert_algorithms_are_sized_like_single_compartment(self, algorithm_name, nbio):
+        assert estimate_resources_for_algorithm(
+            algorithm_name, nbio
+        ) == estimate_resources_for_algorithm("single_compartment", nbio)
 
     def test_point_neuron_constants_exist(self):
         """Point-neuron calibration constants should exist and be larger than filter ones."""
