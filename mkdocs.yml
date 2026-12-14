@@ -24,6 +24,8 @@ nav:
   - EM Cell Mesh Conversion: em-cell-mesh-conversion.md
   - Neuronal Manipulation Properties: neuronal-manipulation-properties.md
   - Grid and Coupled Scans: scan-types.md
+  - Circuit Simulation Resources: circuit-simulation-resources.md
+  - Circuit Simulation Memory Measurements: circuit-simulation-memory-measurements.md
 
 # Plugins
 plugins:
