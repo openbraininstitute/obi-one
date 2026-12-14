@@ -532,6 +532,51 @@ def test_linear_current_stim_past_the_end_of_the_run():
     assert res[1000] == pytest.approx(1.5)
 
 
+@pytest.mark.parametrize(
+    ("delay", "duration", "expected"),
+    [
+        # (0.1 + 0.2) / 0.1 == 3.0000000000000004, which a ceil would end a step late.
+        (0.1, 0.2, (1, 3, 3)),
+        (0.2, 0.4, (2, 6, 6)),
+        (0.3, 1.2, (3, 15, 15)),
+        (0.5, 1.0, (5, 15, 15)),
+        # Cut by the end of the run, which the ramp of `Linear` still needs.
+        (0.5, 2.0, (5, 21, 25)),
+    ],
+)
+def test_window_rounds_to_the_nearest_step(delay, duration, expected):
+    assert test_module._window(delay, duration, 0.1, 21) == expected
+
+
+def test_linear_current_stim_does_not_end_a_step_late():
+    """A clamp from 0.1 ms for 0.2 ms at dt 0.1 is on for two steps, not three."""
+    res = _linear_currents(1.0, 1.0, 0.1, 0.2, 1, 0.1)
+    npt.assert_array_equal(np.flatnonzero(res), [1, 2])
+
+
+def test_pulse_starts_do_not_drift():
+    """Pulses every 1/3 ms at dt 0.1 start at the steps nearest 0, 1/3, 2/3 and 1 ms."""
+    config = {
+        "run": {"tstop": 1.2, "dt": 0.1, "random_seed": 42},
+        "network": str(DATA / "circuit_config.json"),
+        "inputs": {
+            "pulse": {
+                "input_type": "current_clamp",
+                "module": "pulse",
+                "amp_start": 1.0,
+                "width": 0.1,
+                "frequency": 3000,
+                "delay": 0,
+                "duration": 1.2,
+                "node_set": "0",
+            }
+        },
+    }
+    sc = libsonata.SimulationConfig(json.dumps(config), ".")
+    res = test_module.Pulse(sc.input("pulse"))._get_currents(0.1, 1.2)
+    npt.assert_array_equal(np.flatnonzero(res), [0, 3, 7, 10])
+
+
 # `frequency` is in hertz while `dt`, `delay`, `width` and `duration` are in milliseconds, so a
 # pulse every 0.5 ms is 2000 Hz, not 2 Hz. See `test_pulse_frequency_is_in_hertz` for a case at a
 # rate a caller would actually ask for.
