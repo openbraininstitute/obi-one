@@ -166,7 +166,7 @@ def test_score_model_requires_one_model(monkeypatch):
         validation_scoring.score_model(MagicMock(), seed=1, settings=settings, cell_evaluator="e")
 
 
-def test_register_validation_results_registers_the_validation_protocols(monkeypatch):
+def test_register_validation_results_keeps_protocols_in_the_details(monkeypatch):
     calls = []
     monkeypatch.setattr(
         validation_scoring,
@@ -181,6 +181,8 @@ def test_register_validation_results_registers_the_validation_protocols(monkeypa
     ids = validation_scoring.register_validation_results(
         client=MagicMock(), summary=summary, validated_entity_id="e", authorized_public=False
     )
-    names = [c["spec"].name for c in calls]
-    assert names == ["E-feature score validation", "E-feature validation: A_1"]
-    assert ids == ["vr1", "vr2"]
+    (spec,) = (c["spec"] for c in calls)
+    assert spec.name == "E-feature score validation"
+    assert spec.passed is False
+    assert json.loads(spec.details_text)["protocols"] == summary["protocols"]
+    assert ids == ["vr1"]

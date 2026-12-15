@@ -19,7 +19,6 @@ from entitysdk.types import ID, AssetLabel, ContentType
 L = logging.getLogger(__name__)
 
 OVERALL_RESULT_NAME = "E-feature score validation"
-PROTOCOL_RESULT_PREFIX = "E-feature validation"
 
 
 @dataclass(frozen=True)
@@ -231,13 +230,14 @@ def validation_result_specs(
     figure_files: list[Path] | None = None,
     run_info: dict | None = None,
 ) -> list[ValidationResultSpec]:
-    """Describe the overall result and one result per validation protocol.
+    """Describe the e-feature score result of ``summary``.
 
-    ``run_info`` (e.g. the run's date, activity and campaign) is added to every
-    result's details under ``run``.
+    One result per run: its details hold the per-protocol scores and verdicts, so no
+    result is registered per protocol. ``run_info`` (e.g. the run's date, activity and
+    campaign) is added to the details under ``run``.
     """
     run = {"run": run_info} if run_info else {}
-    specs = [
+    return [
         ValidationResultSpec(
             name=OVERALL_RESULT_NAME,
             passed=bool(summary["passed"]),
@@ -245,19 +245,6 @@ def validation_result_specs(
             figure_files=figure_files or None,
         )
     ]
-    specs.extend(
-        ValidationResultSpec(
-            name=f"{PROTOCOL_RESULT_PREFIX}: {protocol}",
-            passed=bool(entry["passed"]),
-            details_text=json.dumps(
-                {**run, "protocol": protocol, "settings": summary["settings"], **entry},
-                indent=2,
-            ),
-        )
-        for protocol, entry in summary["protocols"].items()
-        if entry["validation"]
-    )
-    return specs
 
 
 def _figure_name(figure: Path) -> str:
@@ -367,7 +354,7 @@ def register_validation_results(
     validated_entity_id: ID,
     authorized_public: bool,
 ) -> list[str]:
-    """Register the overall and per-validation-protocol results of ``summary``."""
+    """Register the e-feature score result of ``summary``."""
     return write_validation_results(
         client=client,
         specs=validation_result_specs(summary),

@@ -331,7 +331,7 @@ def test_figure_asset_names_match_entitysdk_unless_they_clash():
     assert validation_scoring.figure_asset_names(clashing) == [p.name for p in clashing]
 
 
-def test_register_validation_results_registers_every_spec(monkeypatch):
+def test_register_validation_results_registers_only_the_score_result(monkeypatch):
     names = []
     monkeypatch.setattr(
         validation_scoring,
@@ -346,7 +346,7 @@ def test_register_validation_results_registers_every_spec(monkeypatch):
     ids = validation_scoring.register_validation_results(
         client=MagicMock(), summary=summary, validated_entity_id=uuid4(), authorized_public=False
     )
-    assert ids == names == ["E-feature score validation", "E-feature validation: A_1"]
+    assert ids == names == ["E-feature score validation"]
 
 
 def test_validation_result_specs_without_figures_have_none():

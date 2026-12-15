@@ -430,7 +430,7 @@ SUMMARY = {
         },
     },
 }
-RESULT_NAMES = ["E-feature score validation", "E-feature validation: IDrest_250"]
+RESULT_NAMES = ["E-feature score validation"]
 ACTIVITY_ID = str(uuid4())
 
 
@@ -496,9 +496,8 @@ def test_a_run_registers_new_results_under_the_standard_names(tmp_path, monkeypa
 
     specs = [r["spec"] for r in run.registered]
     assert [s.name for s in specs] == RESULT_NAMES
-    assert [s.passed for s in specs] == [False, False]
+    assert [s.passed for s in specs] == [False]
     assert specs[0].figure_files == [tmp_path / "figures" / "traces.pdf"]
-    assert specs[1].figure_files is None
     assert all(r["validated_entity_id"] == "emodel-id" for r in run.registered)
     assert client.register_entity.call_args.args[0].name == "EModel Validation Result — L5PC"
     assert run.outputs.generated_ids == [*(f"new {name}" for name in RESULT_NAMES), "tr-id"]
@@ -544,7 +543,7 @@ def test_names_do_not_depend_on_the_settings(tmp_path, monkeypatch):
 def test_details_say_where_the_result_comes_from(tmp_path, monkeypatch):
     run = run_registration(tmp_path, monkeypatch, validation_client())
 
-    overall, protocol = (json.loads(r["spec"].details_text) for r in run.registered)
+    (overall,) = (json.loads(r["spec"].details_text) for r in run.registered)
     expected_run = {
         "date": "2026-12-02T14:35:12+00:00",
         "execution_activity_id": ACTIVITY_ID,
@@ -553,9 +552,9 @@ def test_details_say_where_the_result_comes_from(tmp_path, monkeypatch):
         "campaign_name": None,
         "target_efeatures_task_result_id": OPTIMISATION_TARGETS,
     }
-    assert overall["run"] == protocol["run"] == expected_run
+    assert overall["run"] == expected_run
     assert overall["passed"] is False
-    assert protocol["protocol"] == "IDrest_250"
+    assert overall["protocols"]["IDrest_250"]["validation"] is True
     summary = json.loads((tmp_path / registration.SUMMARY_FILENAME).read_text())
     assert summary["run"] == expected_run
 
@@ -612,25 +611,21 @@ def test_without_an_activity_the_details_use_the_current_time(tmp_path, monkeypa
 
 
 def test_a_failed_result_write_leaves_no_task_result(tmp_path, monkeypatch):
-    """The activity records the results written before the failure; no TaskResult."""
-    calls = []
+    """Nothing is registered and the activity is left as it is."""
 
-    def register(**kwargs):
-        if calls:
-            msg = "second write failed"
-            raise RuntimeError(msg)
-        calls.append(kwargs["spec"].name)
-        return SimpleNamespace(id=f"new {kwargs['spec'].name}")
+    def register(**_):
+        msg = "result write failed"
+        raise RuntimeError(msg)
 
     client = validation_client()
     activity_update = Mock()
 
-    with pytest.raises(RuntimeError, match="second write failed"):
+    with pytest.raises(RuntimeError, match="result write failed"):
         run_registration(
             tmp_path, monkeypatch, client, register=register, activity_update=activity_update
         )
     client.register_entity.assert_not_called()
-    assert activity_update.call_args.kwargs["generated_ids"] == [f"new {RESULT_NAMES[0]}"]
+    activity_update.assert_not_called()
 
 
 def write_typed_features(path, protocol_type, pre_protocols=()):
