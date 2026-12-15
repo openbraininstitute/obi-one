@@ -7,7 +7,7 @@ from obi_one.scientific.blocks.distributions.normal import NormalDistribution
 _PREFIX = "Model default: "
 
 
-def _with_units(value: float, units: str | None) -> str:
+def _with_units(value: float | list[float], units: str | None) -> str:
     return f"{value!r} {units}" if units else f"{value!r}"
 
 
