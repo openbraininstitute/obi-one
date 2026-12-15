@@ -13,16 +13,15 @@ from obi_one.scientific.library.simulation.nest.simulate_nest import NestSonataN
 from tests.obi_one.scientific.library.simulation.nest._circuits import (
     write_nestml_circuit as _write_nestml_circuit,
 )
+from tests.obi_one.scientific.library.simulation.nest.prebuild_nestml import create_nestml_network
 
 
 @pytest.fixture
-def create_nestml(tmp_path, nestml_cache_dir, nestml_build_lock):
+def create_nestml(tmp_path, nestml_cache_dir):
     """Create the 1-neuron circuit of *model_name*, building the model into the shared cache."""
 
     def create(model_name: str) -> dict:
-        config_path = _write_nestml_circuit(tmp_path, model_name)
-        with nestml_build_lock(model_name):
-            return NestSonataNetwork(config_path, nestml_cache_dir=nestml_cache_dir).Create()
+        return create_nestml_network(tmp_path, model_name, nestml_cache_dir)
 
     return create
 
