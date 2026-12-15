@@ -18,11 +18,6 @@ One block may generate at most 50,000,000 spikes (`MAX_POISSON_SPIKE_LIMIT`), co
 A block over the limit fails when the simulations are generated; split the input into several blocks or shorten it to stay below.
 The limit applies to every simulator.
 
-A campaign generated from the platform also has a budget of 150,000,000 replay spikes (`MAX_CAMPAIGN_REPLAY_SPIKES`) over all its spike stimuli and simulations, since the simulations are generated and uploaded within one request that must finish in 300 s.
-Poisson stimuli count their expected spikes as above, and other spike stimuli the spikes they send.
-Poisson stimuli are counted before their spikes are drawn, other spike stimuli before their spikes are written, and a campaign over the budget fails with a config error, removing what it had registered.
-Generating simulations with obi-one outside the platform has no campaign budget.
-
 ## Random seed
 
 The same "Random seed" always gives the same spikes, for a given version of obi-one.

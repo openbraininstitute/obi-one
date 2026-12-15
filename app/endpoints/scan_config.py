@@ -13,8 +13,6 @@ from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.run_tasks import run_tasks_for_generated_scan
 from obi_one.core.scan_config import ScanConfig
 from obi_one.core.scan_generation import ScanGenerationTask
-from obi_one.scientific.library.constants import MAX_CAMPAIGN_REPLAY_SPIKES
-from obi_one.scientific.library.replay_spike_budget import replay_spike_budget
 from obi_one.scientific.tasks.build_synaptome.config import (
     MEModelSynapticModelPlacementScanConfig,
 )
@@ -129,12 +127,10 @@ def create_endpoint_for_scan_config(
             )
             L.info("generate_scan: %s", scan.scan_type)
             try:
-                # The whole campaign is generated within this request, so its spikes are bounded
-                with replay_spike_budget(MAX_CAMPAIGN_REPLAY_SPIKES):
-                    scan.execute(db_client=db_client)
-                    campaign = scan.form.campaign
-                    if execute_single_config_task:
-                        run_tasks_for_generated_scan(scan, db_client=db_client, entity_cache=True)
+                scan.execute(db_client=db_client)
+                campaign = scan.form.campaign
+                if execute_single_config_task:
+                    run_tasks_for_generated_scan(scan, db_client=db_client, entity_cache=True)
 
             except ConfigValidationError as e:
                 L.info("Rejected unrunnable config: %s", e)

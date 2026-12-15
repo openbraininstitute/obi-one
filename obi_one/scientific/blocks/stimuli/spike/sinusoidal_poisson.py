@@ -143,16 +143,14 @@ class SinusoidalPoissonSpikeStimulus(ChunkedSpikeStimulus):
 
         return np.maximum(0.0, lam)
 
-    def expected_number_of_spikes(self, n_sources: int) -> float:
-        # Upper bound: the spikes drawn at the maximum rate, before thinning
-        return (
+    def spike_chunks(self, n_sources: int) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        # Upper-bound on expected spikes to guard against pathological params
+        total_expected = (
             (self.duration * len(self._offset_timestamps()) / 1000.0)  # ty:ignore[unsupported-operator]
             * self.maximum_rate
             * n_sources
         )
-
-    def spike_chunks(self, n_sources: int) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-        if self.expected_number_of_spikes(n_sources) > MAX_POISSON_SPIKE_LIMIT:
+        if total_expected > MAX_POISSON_SPIKE_LIMIT:
             msg = (
                 f"Sinusoidal Poisson input exceeds maximum allowed number of spikes "
                 f"({MAX_POISSON_SPIKE_LIMIT})!"

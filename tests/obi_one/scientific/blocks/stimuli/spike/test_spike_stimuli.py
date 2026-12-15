@@ -25,7 +25,6 @@ from obi_one.scientific.blocks.timestamps.regular import RegularTimestamps
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
 from obi_one.scientific.library import spike_trains
 from obi_one.scientific.library.circuit import Circuit
-from obi_one.scientific.library.replay_spike_budget import replay_spike_budget
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
     CircuitSimulationScanConfig,
 )
@@ -86,15 +85,6 @@ class TestFullySynchronousSpikeStimulus:
         expected = [50.0, 1050.0]
         for gid in gids:
             assert result[gid] == expected
-
-    def test_write_spikes_charges_the_spikes_it_generated(self, tmp_path):
-        ts_ref = _make_timestamps_ref(
-            RegularTimestamps(start_time=0.0, number_of_repetitions=2, interval=100.0)
-        )
-        stim = FullySynchronousSpikeStimulus(timestamps=ts_ref)
-        with replay_spike_budget(6) as budget:
-            stim.write_spikes({"A": [0, 1, 2]}, tmp_path / "spikes.h5")
-        assert budget.spikes == 6
 
     def test_single_gid_single_timestamp(self):
         ts_ref = _make_timestamps_ref(SingleTimestamp(start_time=500.0))
@@ -183,20 +173,6 @@ class TestPoissonSpikeStimulus:
         stim.spike_chunks(1_000_000)
         with pytest.raises(OBIONEError, match="maximum allowed"):
             stim.spike_chunks(1_000_001)
-
-    def test_write_spikes_charges_the_budget_before_drawing(self, tmp_path):
-        stim = PoissonSpikeStimulus(duration=1000.0, frequency=50.0)  # 50 expected per source
-        spike_file = tmp_path / "spikes.h5"
-        with (
-            replay_spike_budget(99),
-            pytest.raises(ConfigValidationError, match="replay spikes of this campaign"),
-        ):
-            stim.write_spikes({"A": [0, 1]}, spike_file)
-        assert not spike_file.exists()
-
-        with replay_spike_budget(100) as budget:
-            stim.write_spikes({"A": [0, 1]}, spike_file)
-        assert budget.spikes == 100
 
     def test_spike_trains_are_sorted_with_expected_rate(self):
         gids = list(range(1000))
@@ -320,7 +296,7 @@ class TestSinusoidalPoissonSpikeStimulus:
             random_seed=0,
             timestamps=ts_ref,
         )
-        with pytest.raises(ValueError, match="maximum allowed"):
+        with pytest.raises(ConfigValidationError, match="maximum allowed"):
             stim.generate_spikes_by_gid(list(range(10_000)))
 
     def test_limit_allows_exactly_max_spikes(self):
@@ -328,7 +304,6 @@ class TestSinusoidalPoissonSpikeStimulus:
         # 50M-spike limit. Checked before any drawing.
         stim = SinusoidalPoissonSpikeStimulus(duration=1000.0, minimum_rate=1.0, maximum_rate=50.0)
         stim.spike_chunks(1_000_000)
-        # A config error, which the generate endpoint returns as a 422 rather than a 500
         with pytest.raises(ConfigValidationError, match="maximum allowed"):
             stim.spike_chunks(1_000_001)
 
@@ -508,37 +483,6 @@ def _check_spike_file_ids_and_bounds(sim_dir, stim_name, pop, expected_source_id
     assert np.all(ts >= 0.0)
     assert np.all(ts <= t_max)
     return ids, ts
-
-
-class TestCampaignReplaySpikeBudget:
-    # Per simulation: Poisson 5 sources x 10 Hz x 0.5 s x 2 windows = 50, synchronous 5 x 2 = 10,
-    # sinusoidal 5 x 10 Hz (maximum) x 0.5 s x 2 = 50
-    SPIKES_PER_SIMULATION = 110
-
-    def _scan(self, tmp_path, random_seeds):
-        sim_conf = _build_sim_config_with_all_neuron_sets()
-        sim_conf.stimuli["PoissonStim"].random_seed = random_seeds
-        scan = GridScanGenerationTask(
-            form=sim_conf.validated_config(),
-            output_root=tmp_path / "budget_scan",
-            coordinate_directory_option="ZERO_INDEX",
-        )
-        scan.execute()
-        return scan
-
-    def test_all_simulations_are_charged(self, tmp_path):
-        scan = self._scan(tmp_path, [0, 1])
-        with replay_spike_budget(2 * self.SPIKES_PER_SIMULATION) as budget:
-            run_tasks_for_generated_scan(scan)
-        assert budget.spikes == pytest.approx(2 * self.SPIKES_PER_SIMULATION)
-
-    def test_a_campaign_over_budget_fails_in_its_last_simulation(self, tmp_path):
-        scan = self._scan(tmp_path, [0, 1])
-        with (
-            replay_spike_budget(2 * self.SPIKES_PER_SIMULATION - 1),
-            pytest.raises(ConfigValidationError, match="SinusoidalStim"),
-        ):
-            run_tasks_for_generated_scan(scan)
 
 
 class TestSimulationCampaignWithAllSpikeTypes:

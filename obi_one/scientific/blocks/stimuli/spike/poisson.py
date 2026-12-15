@@ -63,17 +63,15 @@ class PoissonSpikeStimulus(ChunkedSpikeStimulus):
         },
     )
 
-    def expected_number_of_spikes(self, n_sources: int) -> float:
-        return (
+    def spike_chunks(self, n_sources: int) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        if (
             self.duration
             * 1e-3  # ty:ignore[unsupported-operator]
             * n_sources
             * self.frequency
             * len(self._offset_timestamps())
-        )
-
-    def spike_chunks(self, n_sources: int) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-        if self.expected_number_of_spikes(n_sources) > MAX_POISSON_SPIKE_LIMIT:
+            > MAX_POISSON_SPIKE_LIMIT
+        ):
             msg = (
                 f"Poisson input exceeds maximum allowed number of spikes "
                 f"({MAX_POISSON_SPIKE_LIMIT})!"
