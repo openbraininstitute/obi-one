@@ -7,14 +7,12 @@ from pathlib import Path
 L = logging.getLogger(__name__)
 
 
-def available_cpus() -> int:
-    """CPUs to run on: those the launch system allocated (JOB_CPUS), else those this process sees.
+def visible_cpus() -> int:
+    """CPUs this process may run on.
 
     The affinity mask is preferred over ``os.cpu_count()`` because containers and schedulers can
     restrict a process to fewer CPUs than the host has; it is unavailable on macOS.
     """
-    if job_cpus := os.environ.get("JOB_CPUS"):
-        return int(job_cpus)
     if hasattr(os, "sched_getaffinity"):
         return len(os.sched_getaffinity(0))
     return os.cpu_count() or 1

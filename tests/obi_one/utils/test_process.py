@@ -93,30 +93,16 @@ def test_run_failure_no_output_logs(caplog):
     assert "stderr:" not in caplog.text
 
 
-@pytest.mark.parametrize("job_cpus", ["16", "1"])
-def test_available_cpus_from_job_cpus(monkeypatch, job_cpus):
-    monkeypatch.setenv("JOB_CPUS", job_cpus)
-    monkeypatch.setattr(test_module.os, "sched_getaffinity", lambda _pid: {0, 1}, raising=False)
-
-    assert test_module.available_cpus() == int(job_cpus)
-
-
-@pytest.mark.parametrize("job_cpus", [None, ""])
-def test_available_cpus_from_affinity(monkeypatch, job_cpus):
-    if job_cpus is None:
-        monkeypatch.delenv("JOB_CPUS", raising=False)
-    else:
-        monkeypatch.setenv("JOB_CPUS", job_cpus)
+def test_visible_cpus_from_affinity(monkeypatch):
     monkeypatch.setattr(test_module.os, "sched_getaffinity", lambda _pid: {0, 1, 2}, raising=False)
     monkeypatch.setattr(test_module.os, "cpu_count", lambda: 64)
 
-    assert test_module.available_cpus() == 3
+    assert test_module.visible_cpus() == 3
 
 
 @pytest.mark.parametrize(("cpu_count", "expected"), [(8, 8), (None, 1)])
-def test_available_cpus_without_affinity(monkeypatch, cpu_count, expected):
-    monkeypatch.delenv("JOB_CPUS", raising=False)
+def test_visible_cpus_without_affinity(monkeypatch, cpu_count, expected):
     monkeypatch.delattr(test_module.os, "sched_getaffinity", raising=False)
     monkeypatch.setattr(test_module.os, "cpu_count", lambda: cpu_count)
 
-    assert test_module.available_cpus() == expected
+    assert test_module.visible_cpus() == expected
