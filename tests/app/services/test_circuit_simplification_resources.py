@@ -68,11 +68,17 @@ class TestCpuMemoryCombo:
         assert ncpu == 2
         assert mem == 4
 
+    def test_returns_32_cores_beyond_16(self):
+        """More memory than 16 cores have, or more than 16 cores, needs 32 cores."""
+
+        assert _get_required_cpu_memory_combo(min_cores=16, mem_gb_required=121.0) == (32, 244)
+        assert _get_required_cpu_memory_combo(min_cores=32, mem_gb_required=50.0) == (32, 60)
+
     def test_raises_when_no_preset_satisfies(self):
         """Should raise when no preset can satisfy the requirements."""
 
         with pytest.raises(ValueError, match="No CPU/memory combination"):
-            _get_required_cpu_memory_combo(min_cores=32, mem_gb_required=200.0)
+            _get_required_cpu_memory_combo(min_cores=32, mem_gb_required=300.0)
 
 
 class TestAlgorithmAwareSizing:

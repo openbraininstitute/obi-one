@@ -6,16 +6,19 @@ Both are offered wherever spike stimuli are: NEURON circuit, Brian2 and NEST sim
 
 ## How the spikes are drawn
 
-For each window, every source neuron's spike count is drawn from a Poisson distribution with mean rate × duration, and that many spikes are placed uniformly at random in `[start, start + duration)`.
-This is the same process as summing exponential inter-spike intervals, drawn for all neurons at once.
+Time is cut into slices of at most about `MAX_SPIKES_PER_CHUNK` (500,000, in `obi_one/scientific/library/spike_trains.py`) expected spikes, counting every window open at once.
+In each slice, every source neuron's spike count is drawn once from a Poisson distribution with mean rate × the total time of the windows open in the slice, and that many spikes are placed uniformly at random over those windows.
+This is the same process as drawing each window separately, and as summing exponential inter-spike intervals, drawn for all neurons at once.
 The sinusoidal stimulus draws spikes at its maximum rate and keeps each one with probability λ(t) / maximum rate, where λ(t) is the sinusoidal rate and t is measured from the start of the spike's window, so the phase restarts in every window.
+Each slice is sorted by time and written to the spike file before the next slice is drawn, so memory use does not grow with the number of spikes.
 
 ## Random seed
 
-The same "Random seed" always gives the same spikes.
-The spikes it gives changed when generation was vectorised: re-running a campaign saved before that change, with the same seed, gives different spike trains with the same statistics.
+The same "Random seed" always gives the same spikes, for a given version of obi-one.
+The spikes it gives changed when generation was vectorised, and again when it was split into slices written to the file one at a time: re-running a campaign saved before these changes, with the same seed, gives different spike trains with the same statistics.
+The slice boundaries set the order of the random draws, so changing `MAX_SPIKES_PER_CHUNK` also changes the spikes a seed gives.
 
 ## Order of spikes
 
 The spike file is always sorted by time.
-Each neuron's spike list is sorted when the windows do not overlap; when they do, it holds the spikes of each window in turn.
+Each neuron's spike list is sorted too, also when windows overlap.

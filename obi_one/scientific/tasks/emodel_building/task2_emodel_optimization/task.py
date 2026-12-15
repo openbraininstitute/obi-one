@@ -19,7 +19,12 @@ compute, no database access).
 
 import json
 import logging
+import os
 import re
+from collections.abc import Callable, Generator, Iterable
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
@@ -255,6 +260,46 @@ def validation_status_from_results(validation_dict: dict) -> ValidationStatus:
     return ValidationStatus.created
 
 
+def available_cpu_count() -> int:
+    """Return the number of CPUs this process may run on.
+
+    Uses the CPU affinity mask where available, so a Slurm/cpuset CPU binding is
+    respected; ``os.cpu_count()`` would report every core of the node. A CPU quota
+    (cgroup ``cpu.max``, Docker ``--cpus``, a Kubernetes CPU limit) does not change the
+    mask and is not taken into account.
+    """
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
+@contextmanager
+def candidate_mapper(
+    n_processes: int,
+) -> Generator[Callable[[Callable, Iterable], list]]:
+    """Yield a ``map`` that evaluates optimisation candidates in ``n_processes`` processes.
+
+    Uses ``ProcessPoolExecutor`` rather than a ``multiprocessing.Pool``: if a worker dies
+    (OOM kill, a segfault in a C extension), the executor raises ``BrokenProcessPool``
+    and stops the other workers, where ``Pool.map`` would wait forever. Its workers are
+    not daemonic, so they can start the child process BluePyOpt runs each protocol in.
+    ``fork`` matches BluePyOpt's protocol children and keeps the loaded mechanisms.
+
+    If the optimisation fails, queued candidates are cancelled and the ones already
+    running finish before the processes exit. If a worker dies, the protocol child
+    processes BluePyOpt has already started keep running until their protocol ends;
+    on the cluster, Slurm stops them when the job ends.
+    """
+    executor = ProcessPoolExecutor(max_workers=n_processes, mp_context=get_context("fork"))
+    try:
+        yield lambda func, iterable: list(executor.map(func, iterable))
+    except BaseException:
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise
+    else:
+        executor.shutdown()
+
+
 def run_optimization_pipeline(
     *,
     config: EModelOptimizationSingleConfig,
@@ -306,16 +351,23 @@ def run_optimization_pipeline(
     with chdir(coord_root):
         access_point = create_entitycore_access_point(**access_point_kwargs)
 
-        mapper = map
         seeds = [config.optimization_settings.seed]
-        for seed in seeds:
-            setup_and_run_optimisation(
-                access_point,
-                seed=seed,
-                mapper=mapper,
-                terminator=None,
-            )
-            store_best_model(access_point=access_point, seed=seed)
+        # Evaluate each generation's candidates in parallel (see candidate_mapper).
+        n_processes = emodel_building_utils.determine_core_count(
+            offspring_size=cast("int", config.optimization_settings.offspring_size),
+            max_ngen=cast("int", config.optimization_settings.max_ngen),
+            max_cpus=available_cpu_count(),
+        )
+        L.info("Evaluating optimisation candidates with %d processes", n_processes)
+        with candidate_mapper(n_processes) as mapper:
+            for seed in seeds:
+                setup_and_run_optimisation(
+                    access_point,
+                    seed=seed,
+                    mapper=mapper,
+                    terminator=None,
+                )
+                store_best_model(access_point=access_point, seed=seed)
 
         # Convert pkl checkpoints to HDF5 for storage and registration.
         # BluePyOpt always writes .pkl; we convert after each seed so that
@@ -337,9 +389,10 @@ def run_optimization_pipeline(
             seed=cast("int", seeds[0]),
         )
 
+        # Plotting and export handle the few final models only, so they stay serial.
         emodel_building_utils.run_plot_models(
             access_point=access_point,
-            mapper=mapper,
+            mapper=map,
             seeds=seeds,  # ty:ignore[invalid-argument-type]
             figures_dir=Path("./figures") / emodel,
             only_validated=False,
@@ -351,7 +404,7 @@ def run_optimization_pipeline(
             access_point=access_point,
             only_best=False,
             seeds=seeds,
-            map_function=mapper,
+            map_function=map,
         )
 
     # --- MEModel calibration + bluecellulab validation (subprocesses, local files) ---

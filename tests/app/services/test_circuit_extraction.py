@@ -65,6 +65,8 @@ def test_get_required_cpu_memory_combo_with_min_cpus(mem_required, min_cpus, exp
         (5, 4, (4, 8)),
         # 4 CPUs: 29.2 + 2 = 31.2 GB is over their 30 GB, and 8 CPUs need 29.2 + 4 = 33.2 GB
         (29.2, 4, (8, 48)),
+        # 16 CPUs: 112 + 8 = 120 GB is not over their 120 GB, and 32 CPUs need 112 + 16 = 128 GB
+        (112, 16, (32, 244)),
     ],
 )
 def test_get_required_cpu_memory_combo_with_memory_per_cpu(mem_required, min_cpus, expected):
@@ -78,7 +80,7 @@ def test_get_required_cpu_memory_combo_with_memory_per_cpu(mem_required, min_cpu
 
 def test_get_required_cpu_memory_combo_too_large():
     with pytest.raises(ValueError, match="No CPU/memory combination found"):
-        test_module.get_required_cpu_memory_combo(200)
+        test_module.get_required_cpu_memory_combo(244)
 
 
 def test_get_required_extra_storage_space_default():
@@ -340,15 +342,15 @@ def test_estimate_task_resources_disk_space_limit(db_client, sbio, svirt, do_vir
 
 
 def test_estimate_task_resources_memory_limit(db_client):
-    """Registering 2.5G output synapses needs 1.2 * (2 + 0.044e-6 * 2.5e9) = 134 GB > 120 GB."""
-    metrics = _make_circuit_metrics(1000, 0, 2_500_000_000, 0)
+    """Registering 5G output synapses needs 1.2 * (2 + 0.044e-6 * 5e9) = 266 GB > 244 GB."""
+    metrics = _make_circuit_metrics(1000, 0, 5_000_000_000, 0)
     with pytest.raises(ApiError) as exc_info:
         _run_estimate_task_resources(db_client, metrics, do_virtual=False, create_external=False)
     assert exc_info.value.error_code == ApiErrorCode.RESOURCE_ESTIMATION_ERROR
     assert exc_info.value.http_status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert exc_info.value.message == (
-        "Extracting 1,000 neurons needs about 134 GB of memory, more than the largest"
-        " machine has (120 GB). Extract fewer neurons."
+        "Extracting 1,000 neurons needs about 266 GB of memory, more than the largest"
+        " machine has (244 GB). Extract fewer neurons."
     )
 
 
@@ -535,9 +537,9 @@ def test_estimate_registration_resources():
 
 def test_estimate_task_resources_limit_messages_report_extracted_neurons(db_client):
     """The message names the extracted neurons, not the size of the parent circuit."""
-    # 300k of 1M neurons from a 10G-synapse parent: 3G output synapses need
-    # 1.2 * (2 + 0.044e-6 * 3e9) = 161 GB to register, more than the largest machine
-    metrics = _make_circuit_metrics(1_000_000, 500_000, 10_000_000_000, 0)
+    # 300k of 1M neurons from a 20G-synapse parent: 6G output synapses need
+    # 1.2 * (2 + 0.044e-6 * 6e9) = 319 GB to register, more than the largest machine
+    metrics = _make_circuit_metrics(1_000_000, 500_000, 20_000_000_000, 0)
     accounting_params = AccountingParameters(
         count=300_000, service_subtype=ServiceSubtype.CIRCUIT_EXTRACTION
     )
@@ -545,7 +547,7 @@ def test_estimate_task_resources_limit_messages_report_extracted_neurons(db_clie
         _run_estimate_task_resources(
             db_client, metrics, do_virtual=True, accounting_parameters=accounting_params
         )
-    assert exc_info.value.message.startswith("Extracting 300,000 neurons needs about 161 GB")
+    assert exc_info.value.message.startswith("Extracting 300,000 neurons needs about 319 GB")
 
 
 @pytest.mark.parametrize(
