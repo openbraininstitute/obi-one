@@ -15,13 +15,28 @@ from tests.obi_one.scientific.library.simulation.nest._circuits import (
 )
 
 
-def _create(config_path: Path) -> dict:
-    return NestSonataNetwork(config_path).Create()
+@pytest.fixture
+def create_nestml(tmp_path, nestml_cache_dir, nestml_build_lock):
+    """Create the 1-neuron circuit of *model_name*, building the model into the shared cache."""
+
+    def create(model_name: str) -> dict:
+        config_path = _write_nestml_circuit(tmp_path, model_name)
+        with nestml_build_lock(model_name):
+            return NestSonataNetwork(config_path, nestml_cache_dir=nestml_cache_dir).Create()
+
+    return create
 
 
-def _generated_sources(cache_dir: Path) -> str:
-    files = [p for p in cache_dir.rglob("*") if p.suffix in {".h", ".cpp"}]
-    assert files, f"no generated C++ sources under {cache_dir}"
+def _build_dir(cache_dir: Path, model_name: str) -> Path:
+    """The cache entry NESTML generated *model_name* into."""
+    (model_source,) = cache_dir.glob(f"*/target/{model_name}.cpp")
+    return model_source.parent.parent
+
+
+def _generated_sources(cache_dir: Path, model_name: str) -> str:
+    build_dir = _build_dir(cache_dir, model_name)
+    files = [p for p in build_dir.rglob("*") if p.suffix in {".h", ".cpp"}]
+    assert files, f"no generated C++ sources under {build_dir}"
     return "\n".join(p.read_text() for p in files)
 
 
@@ -36,44 +51,43 @@ def test_nestml_source_resolution_and_cache_key(tmp_path):
     assert source.name == "iaf_toy_neuron.nestml"
 
 
-def test_nestml_generate_install_and_cache(tmp_path):
+def test_nestml_generate_install_and_cache(create_nestml, nestml_cache_dir):
     """Compile, install and create a NESTML neuron; a second network reuses the module."""
-    config_path = _write_nestml_circuit(tmp_path, "iaf_toy_neuron")
-    toy = _create(config_path)["toy"]
+    toy = create_nestml("iaf_toy_neuron")["toy"]
     assert len(toy) == 1
     assert toy.get("model") == "iaf_toy_neuron"
     assert "iaf_toy_neuron" in nest.node_models
 
-    built = list((tmp_path / ".nestml_cache").glob("*/nestml_*module.so"))
+    built = list(_build_dir(nestml_cache_dir, "iaf_toy_neuron").glob("nestml_*module.so"))
     assert len(built) == 1
     mtime = built[0].stat().st_mtime
 
-    again = _create(config_path)["toy"]
+    again = create_nestml("iaf_toy_neuron")["toy"]
     assert len(again) == 1
     assert built[0].stat().st_mtime == mtime
 
 
-def test_nestml_model_without_ode_generates_no_gsl(tmp_path):
+def test_nestml_model_without_ode_generates_no_gsl(create_nestml, nestml_cache_dir):
     """A model without equations builds without GSL, so its generated code never includes GSL."""
-    _create(_write_nestml_circuit(tmp_path, "threshold_toy_neuron"))
-    assert "<gsl/" not in _generated_sources(tmp_path / ".nestml_cache")
+    create_nestml("threshold_toy_neuron")
+    assert "<gsl/" not in _generated_sources(nestml_cache_dir, "threshold_toy_neuron")
 
 
-def test_nestml_analytic_ode_model_generates_no_gsl(tmp_path):
+def test_nestml_analytic_ode_model_generates_no_gsl(create_nestml, nestml_cache_dir):
     """A linear ODE is solved analytically by NESTML, so it needs no GSL either."""
-    _create(_write_nestml_circuit(tmp_path, "iaf_toy_neuron"))
-    assert "<gsl/" not in _generated_sources(tmp_path / ".nestml_cache")
+    create_nestml("iaf_toy_neuron")
+    assert "<gsl/" not in _generated_sources(nestml_cache_dir, "iaf_toy_neuron")
 
 
-def test_nestml_numeric_ode_model_generates_gsl(tmp_path):
+def test_nestml_numeric_ode_model_generates_gsl(create_nestml, nestml_cache_dir):
     """ODEs without an analytic solution are integrated with GSL, so the model needs its headers."""
-    _create(_write_nestml_circuit(tmp_path, "adex_toy_neuron"))
-    assert "<gsl/gsl_odeiv.h>" in _generated_sources(tmp_path / ".nestml_cache")
+    create_nestml("adex_toy_neuron")
+    assert "<gsl/gsl_odeiv.h>" in _generated_sources(nestml_cache_dir, "adex_toy_neuron")
 
 
-def test_nestml_threshold_and_reset(tmp_path):
+def test_nestml_threshold_and_reset(create_nestml):
     """The compiled linear model spikes and resets when started above threshold."""
-    toy = _create(_write_nestml_circuit(tmp_path, "iaf_toy_neuron"))["toy"]
+    toy = create_nestml("iaf_toy_neuron")["toy"]
     toy.set({"V_m": -50.0, "V_th": -55.0})
     recorder = nest.Create("spike_recorder")
     nest.Connect(toy, recorder)
@@ -82,12 +96,12 @@ def test_nestml_threshold_and_reset(tmp_path):
     assert toy.get("V_m") == pytest.approx(-70.0)
 
 
-def test_nestml_gsl_model_matches_reference(tmp_path):
+def test_nestml_gsl_model_matches_reference(create_nestml):
     """A GSL-integrated AdEx model compiles and spikes once, at 14.2 ms.
 
     14.2 ms is the spike time of the same model compiled by NESTML against a source-built NEST 3.10.
     """
-    adex = _create(_write_nestml_circuit(tmp_path, "adex_toy_neuron"))["toy"]
+    adex = create_nestml("adex_toy_neuron")["toy"]
     recorder = nest.Create("spike_recorder")
     nest.Connect(adex, recorder)
     nest.Simulate(500.0)
