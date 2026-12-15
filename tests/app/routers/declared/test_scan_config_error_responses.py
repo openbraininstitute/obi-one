@@ -27,6 +27,7 @@ from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit 
 )
 from obi_one.types import ScanType
 
+from tests.ui_schema.validators.shared import openapi_schema
 from tests.utils import CIRCUIT_DIR, make_efeature_extraction_config
 
 COUNT_ENDPOINT = "/declared/scan_config/grid-scan-coordinate-count"
@@ -288,8 +289,10 @@ COORDINATES = {ScanType.grid: 9, ScanType.coupled: 3}
 
 
 class TestScanType:
-    def test_every_generate_endpoint_takes_a_hidden_nullable_scan_type(self, client):
-        openapi = client.app.openapi()
+    def test_every_generate_endpoint_takes_a_hidden_nullable_scan_type(self):
+        # The app's OpenAPI schema, already built for the UI schema tests; building it again
+        # with ``app.openapi()`` took seconds.
+        openapi = openapi_schema
         schemas = openapi["components"]["schemas"]
         bodies = [
             operation["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
