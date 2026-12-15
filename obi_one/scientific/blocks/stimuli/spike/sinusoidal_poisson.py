@@ -9,6 +9,7 @@ from pydantic import (
     model_validator,
 )
 
+from obi_one.core.exception import ConfigValidationError
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.units import Units
 from obi_one.scientific.blocks.stimuli.spike.base import ChunkedSpikeStimulus
@@ -142,19 +143,21 @@ class SinusoidalPoissonSpikeStimulus(ChunkedSpikeStimulus):
 
         return np.maximum(0.0, lam)
 
-    def spike_chunks(self, n_sources: int) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-        # Upper-bound on expected spikes to guard against pathological params
-        total_expected = (
+    def expected_number_of_spikes(self, n_sources: int) -> float:
+        # Upper bound: the spikes drawn at the maximum rate, before thinning
+        return (
             (self.duration * len(self._offset_timestamps()) / 1000.0)  # ty:ignore[unsupported-operator]
             * self.maximum_rate
             * n_sources
         )
-        if total_expected > MAX_POISSON_SPIKE_LIMIT:
+
+    def spike_chunks(self, n_sources: int) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        if self.expected_number_of_spikes(n_sources) > MAX_POISSON_SPIKE_LIMIT:
             msg = (
                 f"Sinusoidal Poisson input exceeds maximum allowed number of spikes "
                 f"({MAX_POISSON_SPIKE_LIMIT})!"
             )
-            raise ValueError(msg)
+            raise ConfigValidationError(msg)
 
         phase_rad = np.deg2rad(self.phase_degrees)
 

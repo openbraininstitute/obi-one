@@ -14,8 +14,13 @@ from obi_one.core.scan_generation import SCAN_GENERATION_TASKS, GridScanGenerati
 from obi_one.scientific.blocks.neuron_sets.predefined import (
     BiophysicalPopulationPredefinedNeuronSet,
 )
+from obi_one.scientific.blocks.stimuli.spike.poisson import PoissonSpikeStimulus
+from obi_one.scientific.blocks.stimuli.spike.sinusoidal_poisson import (
+    SinusoidalPoissonSpikeStimulus,
+)
 from obi_one.scientific.blocks.stimuli.stimulus import ConstantCurrentClampSomaticStimulus
 from obi_one.scientific.library.circuit import Circuit
+from obi_one.scientific.library.replay_spike_budget import charge_replay_spikes
 from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocols_and_features.protocols import (  # ruff: ignore[line-too-long]
     IVProtocol,
 )
@@ -258,6 +263,50 @@ def test_a_successful_generation_deletes_nothing(client, monkeypatch, payload):
     assert response.status_code == 200, response.text
     assert response.json() == "campaign"
     assert db_client.deleted == []
+
+
+def _generate_replay_spikes(monkeypatch, spikes):
+    def _charge(*_args, **_kwargs):
+        charge_replay_spikes(spikes, PoissonSpikeStimulus())
+
+    monkeypatch.setattr(scan_config, "run_tasks_for_generated_scan", _charge)
+
+
+def test_a_campaign_over_the_replay_spike_budget_is_rejected_and_cleaned_up(
+    client, monkeypatch, payload
+):
+    db_client = RecordingDbClient()
+    _use_db_client(client, monkeypatch, db_client)
+    monkeypatch.setattr(scan_config, "MAX_CAMPAIGN_REPLAY_SPIKES", 10)
+    _generate_replay_spikes(monkeypatch, 11)
+
+    response = client.post(GENERATE_ENDPOINT, json=payload)
+
+    assert_error_envelope(response, status=422, reason="replay spikes of this campaign")
+    assert db_client.deleted == REGISTERED_IN_DELETION_ORDER
+
+
+def test_a_campaign_within_the_replay_spike_budget_is_generated(client, monkeypatch, payload):
+    _use_db_client(client, monkeypatch, RecordingDbClient())
+    monkeypatch.setattr(scan_config, "MAX_CAMPAIGN_REPLAY_SPIKES", 10)
+    _generate_replay_spikes(monkeypatch, 10)
+
+    response = client.post(GENERATE_ENDPOINT, json=payload)
+
+    assert response.status_code == 200, response.text
+
+
+def test_a_sinusoidal_block_over_its_spike_limit_is_a_client_error(client, monkeypatch, payload):
+    _use_db_client(client, monkeypatch, RecordingDbClient())
+    stim = SinusoidalPoissonSpikeStimulus(duration=1000.0, minimum_rate=1.0, maximum_rate=50.0)
+    # 1,000,001 sources x 50 Hz x 1 s: one above the per-block limit
+    monkeypatch.setattr(
+        scan_config, "run_tasks_for_generated_scan", lambda *_a, **_k: stim.spike_chunks(1_000_001)
+    )
+
+    response = client.post(GENERATE_ENDPOINT, json=payload)
+
+    assert_error_envelope(response, status=422, reason="maximum allowed number of spikes")
 
 
 # The scan type travels in the config: absent (forms saved before it existed), unset, or named.

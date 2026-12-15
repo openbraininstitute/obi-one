@@ -17,6 +17,7 @@ from obi_one.scientific.blocks.stimuli.stimulus import (
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.constants import SONATA
+from obi_one.scientific.library.replay_spike_budget import charge_replay_spikes
 from obi_one.scientific.library.spike_trains import add_spike_trains
 from obi_one.scientific.unions_and_references.combined_neuron_sets import (
     ALL_NEURON_SETS_REFERENCE_TYPES,
@@ -166,6 +167,12 @@ class SpikeStimulus(StimulusWithTimestamps):
             spikes_by_population = {population: self.generate_spikes_by_gid(source_gids=gids)}
         else:
             spikes_by_population = self._generate_spikes_by_population(gids_by_population)
+        charge_replay_spikes(
+            sum(
+                len(times) for spikes in spikes_by_population.values() for times in spikes.values()
+            ),
+            self,
+        )
         self.write_spike_file(spikes_by_population, spike_file)
 
     def _generate_spikes_by_population(
@@ -251,6 +258,10 @@ class ChunkedSpikeStimulus(SpikeStimulus):
     """
 
     @abstractmethod
+    def expected_number_of_spikes(self, n_sources: int) -> float:
+        """Expected (or, with thinning, the most) spikes of ``n_sources`` sources."""
+
+    @abstractmethod
     def spike_chunks(self, n_sources: int) -> Iterator[tuple[np.ndarray, np.ndarray]]:
         """Spike times and source indices (``0..n_sources - 1``), sorted by time across chunks."""
 
@@ -263,4 +274,7 @@ class ChunkedSpikeStimulus(SpikeStimulus):
 
     def write_spikes(self, gids_by_population: dict[str, list[int]], spike_file: Path) -> None:
         n_sources = sum(len(gids) for gids in gids_by_population.values())
-        write_spike_chunks(gids_by_population, self.spike_chunks(n_sources), spike_file)
+        chunks = self.spike_chunks(n_sources)  # Checks the block's own limit, draws nothing yet
+        # Charged before drawing, so a campaign over budget fails before generating these spikes
+        charge_replay_spikes(self.expected_number_of_spikes(n_sources), self)
+        write_spike_chunks(gids_by_population, chunks, spike_file)
