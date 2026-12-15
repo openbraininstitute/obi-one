@@ -60,11 +60,13 @@ def _neurodamus_mechanism_build(tmp_path):
 
 
 def test_get_number_of_mpi_processes():
-    assert test_module._get_number_of_mpi_processes(0) == 1
-    assert test_module._get_number_of_mpi_processes(1) == 1
-    assert test_module._get_number_of_mpi_processes(2) == 1
-    assert test_module._get_number_of_mpi_processes(5) == 2
-    assert test_module._get_number_of_mpi_processes(10) == 4  # clamped at 4
+    assert test_module._get_number_of_mpi_processes(0, 4) == 1
+    assert test_module._get_number_of_mpi_processes(1, 4) == 1
+    assert test_module._get_number_of_mpi_processes(2, 4) == 1
+    assert test_module._get_number_of_mpi_processes(5, 4) == 2
+    assert test_module._get_number_of_mpi_processes(10, 4) == 4
+    assert test_module._get_number_of_mpi_processes(10, 1) == 1
+    assert test_module._get_number_of_mpi_processes(100, 16) == 16
 
 
 def test_collect_simulation_outputs(tmp_path):
@@ -124,11 +126,12 @@ def test_run_simulation_bluecellulab(mock_collect, mock_run, tmp_path):
     )
     mock_collect.return_value = expected_results
 
-    results = test_module.run_simulation(parameters, tmp_path, backend)
+    results = test_module.run_simulation(parameters, tmp_path, backend, cpus=3)
 
     mock_run.assert_called_once_with(
         parameters=parameters,
         simulation_entrypoint_path=test_module.ENTRYPOINT_PATH,
+        cpus=3,
     )
     mock_collect.assert_called_once_with(results_dir=tmp_path, config_file=tmp_path / "config.json")
     assert results == expected_results
@@ -150,9 +153,9 @@ def test_run_simulation_neurodamus(mock_collect, mock_run, tmp_path):
     )
     mock_collect.return_value = expected_results
 
-    results = test_module.run_simulation(parameters, tmp_path, backend)
+    results = test_module.run_simulation(parameters, tmp_path, backend, cpus=3)
 
-    mock_run.assert_called_once_with(parameters=parameters)
+    mock_run.assert_called_once_with(parameters=parameters, cpus=3)
     mock_collect.assert_called_once_with(results_dir=tmp_path, config_file=tmp_path / "config.json")
     assert results == expected_results
 
@@ -169,13 +172,14 @@ def test_run_bluecellulab_simulation(mock_run_and_log, tmp_path):
     test_module._run_bluecellulab_simulation(
         parameters,
         tmp_path / "entry.py",
+        cpus=1,
     )
     mock_run_and_log.assert_called_once()
     call_cmd = mock_run_and_log.call_args[0][0]
     assert call_cmd == [
         "mpiexec",
         "-n",
-        "2",
+        "1",
         "python",
         str(tmp_path / "entry.py"),
         "--config",
@@ -199,7 +203,7 @@ def test_run_neurodamus_simulation(mock_run_and_log, monkeypatch, tmp_path):
         mechanism_build=mechanism_build,
     )
 
-    test_module._run_neurodamus_simulation(parameters)
+    test_module._run_neurodamus_simulation(parameters, cpus=1)
 
     mock_run_and_log.assert_called_once()
     call_cmd = mock_run_and_log.call_args[0][0]
@@ -207,7 +211,7 @@ def test_run_neurodamus_simulation(mock_run_and_log, monkeypatch, tmp_path):
         "mpirun",
         "--use-hwthread-cpus",
         "-np",
-        "2",
+        "1",
         str(mechanism_build.special_binary_path),
         "-mpi",
         "-python",

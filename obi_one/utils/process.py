@@ -7,6 +7,17 @@ from pathlib import Path
 L = logging.getLogger(__name__)
 
 
+def visible_cpus() -> int:
+    """CPUs this process may run on.
+
+    The affinity mask is preferred over ``os.cpu_count()`` because containers and schedulers can
+    restrict a process to fewer CPUs than the host has; it is unavailable on macOS.
+    """
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
 def run_and_log(
     command: list[str], cwd: Path | None = None, env: dict | None = None
 ) -> subprocess.CompletedProcess:
