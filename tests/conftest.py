@@ -1,3 +1,4 @@
+import gc
 from collections.abc import Generator
 
 import pytest
@@ -25,3 +26,12 @@ def _disable_task_benchmarking(monkeypatch: pytest.MonkeyPatch) -> None:
 def httpx_mock() -> Generator[HTTPXMock, None, None]:
     with mock_httpx() as mock:
         yield mock
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:  # ruff: ignore[unused-function-argument]
+    """Exclude the modules and test items loaded so far from garbage collection.
+
+    Every full collection otherwise walks this large, long-lived heap, which is slow; Brian2 alone
+    collects before each run, and tests trigger automatic collections throughout the session.
+    """
+    gc.freeze()
