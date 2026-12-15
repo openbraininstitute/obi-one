@@ -166,6 +166,14 @@ class TestPoissonSpikeStimulus:
         with pytest.raises(OBIONEError, match="maximum allowed"):
             stim.generate_spikes_by_gid(list(range(100)))
 
+    def test_limit_allows_exactly_max_spikes(self):
+        # 1 s at 50 Hz: 50 expected spikes per source, so 1M sources give exactly the
+        # 50M-spike limit. Checked before any drawing.
+        stim = PoissonSpikeStimulus(duration=1000.0, frequency=50.0)
+        stim.spike_chunks(1_000_000)
+        with pytest.raises(OBIONEError, match="maximum allowed"):
+            stim.spike_chunks(1_000_001)
+
     def test_spike_trains_are_sorted_with_expected_rate(self):
         gids = list(range(1000))
         stim = PoissonSpikeStimulus(duration=1000.0, frequency=20.0, random_seed=3)
@@ -289,7 +297,15 @@ class TestSinusoidalPoissonSpikeStimulus:
             timestamps=ts_ref,
         )
         with pytest.raises(ValueError, match="maximum allowed"):
-            stim.generate_spikes_by_gid(list(range(1000)))
+            stim.generate_spikes_by_gid(list(range(10_000)))
+
+    def test_limit_allows_exactly_max_spikes(self):
+        # 1 s at a 50 Hz maximum rate: 50 expected spikes per source, so 1M sources give exactly the
+        # 50M-spike limit. Checked before any drawing.
+        stim = SinusoidalPoissonSpikeStimulus(duration=1000.0, minimum_rate=1.0, maximum_rate=50.0)
+        stim.spike_chunks(1_000_000)
+        with pytest.raises(ValueError, match="maximum allowed"):
+            stim.spike_chunks(1_000_001)
 
     def test_spike_trains_are_sorted_and_follow_the_sinusoid(self):
         gids = list(range(1000))

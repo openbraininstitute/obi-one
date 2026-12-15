@@ -9,7 +9,11 @@ MIN_TIMESTEP_MILLISECONDS = 0.025
 DEFAULT_SIMULATION_LENGTH_MILLISECONDS = 1000.0
 DEFAULT_STIMULUS_LENGTH_MILLISECONDS = 200.0
 DEFAULT_PULSE_STIMULUS_LENGTH_MILLISECONDS = 50.0
-MAX_POISSON_SPIKE_LIMIT = 5000000
+# Most spikes one Poisson or sinusoidal Poisson block may generate. They are streamed to the spike
+# file in bounded memory, so this limits simulation size rather than generation memory.
+MAX_POISSON_SPIKE_LIMIT = 50_000_000
+# Repeated synchronous spikes are still held in memory before being written, so stay lower.
+MAX_REPEATING_SYNCHRONOUS_SPIKE_LIMIT = 5_000_000
 
 SIMULATION_TIMESTEP_MILLISECONDS = 0.025
 

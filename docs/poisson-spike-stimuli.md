@@ -12,6 +12,12 @@ This is the same process as drawing each window separately, and as summing expon
 The sinusoidal stimulus draws spikes at its maximum rate and keeps each one with probability λ(t) / maximum rate, where λ(t) is the sinusoidal rate and t is measured from the start of the spike's window, so the phase restarts in every window.
 Each slice is sorted by time and written to the spike file before the next slice is drawn, so memory use does not grow with the number of spikes.
 
+## Spike limit
+
+One block may generate at most 50,000,000 spikes (`MAX_POISSON_SPIKE_LIMIT`), counted as rate × duration × number of windows × number of source neurons, with the maximum rate for the sinusoidal stimulus.
+A block over the limit fails when the simulations are generated; split the input into several blocks or shorten it to stay below.
+The limit applies to every simulator.
+
 ## Random seed
 
 The same "Random seed" always gives the same spikes, for a given version of obi-one.
