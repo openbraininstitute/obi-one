@@ -13,7 +13,7 @@ from typing import Any
 
 import entitysdk
 from entitysdk.models import ValidationResult
-from entitysdk.registration.validation_result import FIGURE_EXT_TO_CONTENT_TYPE
+from entitysdk.registration.validation_result import FIGURE_EXT_TO_CONTENT_TYPE, SUFFIX_TO_NAME
 from entitysdk.types import ID, AssetLabel, ContentType
 
 L = logging.getLogger(__name__)
@@ -260,15 +260,29 @@ def validation_result_specs(
     return specs
 
 
+def _figure_name(figure: Path) -> str:
+    """Asset name entitysdk gives a BluePyEModel figure, e.g. ``scores.pdf``.
+
+    Same rule as entitysdk's figure registration (used for Task 2's analysis figures): the
+    kind after the last ``__`` (``currentscape.<protocol>.<location>`` counts as
+    ``currentscape``), mapped through ``SUFFIX_TO_NAME``; other figures keep their file name.
+    """
+    kind = figure.stem.split("__")[-1]
+    for suffix, name in SUFFIX_TO_NAME.items():
+        if kind == suffix or kind.startswith(f"{suffix}."):
+            return f"{name}{figure.suffix}"
+    return figure.name
+
+
 def figure_asset_names(figures: list[Path]) -> list[str]:
-    """Asset names for validation figures: BluePyEModel's figure kind, e.g. ``scores.pdf``.
+    """Asset names for validation figures, as Task 2's (e.g. ``scores.pdf``).
 
     BluePyEModel names figures ``emodel=...__seed=1__scores.pdf``; the web app captions and
-    documents a figure by its asset name, as for Task 2's ``scores.pdf``. If two figures
-    would share a short name, the full file names are kept so assets stay unique.
+    documents a figure by its asset name. If two figures would share a name, the full file
+    names are kept so assets stay unique.
     """
-    short = [f"{figure.stem.rsplit('__', maxsplit=1)[-1]}{figure.suffix}" for figure in figures]
-    return short if len(set(short)) == len(short) else [figure.name for figure in figures]
+    names = [_figure_name(figure) for figure in figures]
+    return names if len(set(names)) == len(names) else [figure.name for figure in figures]
 
 
 def register_new_validation_result(

@@ -13,6 +13,7 @@ from bluepyemodel.emodel_pipeline import plotting
 from bluepyemodel.evaluation import evaluation
 from bluepyemodel.preprocessing import OptimizationArtifacts
 from entitysdk.exception import IteratorResultError
+from entitysdk.registration import validation_result as entitysdk_validation_result
 from entitysdk.types import AssetLabel, EntityType, TaskResultType
 
 from obi_one.scientific.tasks.emodel_building import (
@@ -303,14 +304,28 @@ def test_register_new_validation_result_registers_even_if_the_name_exists(tmp_pa
     assert uploads[1]["asset_label"] == AssetLabel.validation_result_details
 
 
-def test_figure_asset_names_short_unless_they_clash():
+def test_figure_asset_names_match_entitysdk_unless_they_clash():
     stem = "emodel=L5PC__etype=cADpyr__seed=1"
-    figures = [Path(f"{stem}__scores.pdf"), Path(f"{stem}__traces.pdf"), Path("plain.png")]
-    assert validation_scoring.figure_asset_names(figures) == [
+    figures = [
+        Path(f"{stem}__scores.pdf"),
+        Path(f"{stem}__traces.pdf"),
+        Path(f"{stem}__parameters_distribution.pdf"),
+        Path(f"{stem}__currentscape.APWaveform_280.soma.pdf"),
+        Path(f"{stem}__unknown_kind.png"),
+    ]
+    names = validation_scoring.figure_asset_names(figures)
+
+    assert names == [
         "scores.pdf",
         "traces.pdf",
-        "plain.png",
+        "parameter_distribution.pdf",
+        "currentscape.pdf",
+        f"{stem}__unknown_kind.png",
     ]
+    # Same names entitysdk gives Task 2's analysis figures.
+    for figure, name in zip(figures, names, strict=True):
+        detected = entitysdk_validation_result._detect_validation_name(figure.stem)
+        assert name == (f"{detected}{figure.suffix}" if detected else figure.name)
 
     clashing = [Path(f"a__{stem}__scores.pdf"), Path(f"b__{stem}__scores.pdf")]
     assert validation_scoring.figure_asset_names(clashing) == [p.name for p in clashing]
