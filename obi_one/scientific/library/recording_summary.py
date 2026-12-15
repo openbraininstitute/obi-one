@@ -14,14 +14,16 @@ so the mapping is not frozen at write time.
 Amplitude and timing keys follow the names bluepyefe writes to
 ``extracted_features.json`` and reads from its files metadata: ``amp`` is always the
 amplitude extraction targets are matched on, ``long_amp`` the long step of the sAHP
-family and ``amp2`` the second step of HyperDePol/DeHyperPol; ``ton``, ``tmid``,
-``tmid2`` and ``toff`` are the stimulus times. SpikeRec is the exception: bluepyefe
-matches its targets on ``delta``, the gap (ms) between its current pulses, so its
-``amp`` is only the pulse height.
+family and ``amp2`` the second step of HyperDePol/DeHyperPol; ``ton``, ``t1`` to ``t4``
+(Cheops), ``tmid``, ``tmid2`` and ``toff`` are the stimulus times. SpikeRec is the
+exception: bluepyefe matches its targets on ``delta``, the gap (ms) between its current
+pulses, so its ``amp`` is only the pulse height.
 """
 
+import importlib.metadata
 import logging
 import math
+import os
 from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -63,6 +65,10 @@ _AMPLITUDE_CHECK_TOLERANCE = 0.01
 _AMPLITUDE_DECIMALS = 3
 # SpikeRec pulse gaps are rounded to 0.01 ms.
 _DELTA_DECIMALS = 2
+
+
+# Every stimulus time a protocol can store, in stimulus order.
+_TIMING_FIELDS = ("ton", "t1", "t2", "t3", "t4", "tmid", "tmid2", "toff")
 
 
 def _exclude_none(value: object) -> bool:
@@ -111,6 +117,10 @@ class ProtocolSummary(BaseModel):
     """sAHP family only: the long step around the short one."""
 
     ton: list[float] | None = _times_field("Stimulus onset.")
+    t1: list[float] | None = _times_field("End of the first triangle (Cheops).")
+    t2: list[float] | None = _times_field("Start of the second triangle (Cheops).")
+    t3: list[float] | None = _times_field("End of the second triangle (Cheops).")
+    t4: list[float] | None = _times_field("Start of the third triangle (Cheops).")
     tmid: list[float] | None = _times_field("Start of the second step (two-step eCodes).")
     tmid2: list[float] | None = _times_field("End of the short middle step (sAHP family).")
     toff: list[float] | None = _times_field("Stimulus end (not stored for ramps).")
@@ -142,11 +152,7 @@ class ProtocolSummary(BaseModel):
 
     def timing(self) -> dict[str, list[float]]:
         """The stored timing keys with their values."""
-        return {
-            key: values
-            for key in ("ton", "tmid", "tmid2", "toff")
-            if (values := getattr(self, key)) is not None
-        }
+        return {key: values for key in _TIMING_FIELDS if (values := getattr(self, key)) is not None}
 
     def single_timing(self) -> dict[str, float] | None:
         """Timing to give bluepyefe for this protocol, one value per key.
@@ -161,10 +167,38 @@ class ProtocolSummary(BaseModel):
         return {key: values[0] for key, values in timing.items()}
 
 
+class GeneratedBy(BaseModel):
+    """The software that computed a :class:`RecordingSummary`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = "obi-one"
+    version: str
+    """See :func:`obi_one_version`."""
+
+
+def obi_one_version() -> str:
+    """The version of the obi-one computing a summary.
+
+    In the deployed service, its ``APP_VERSION`` (``git describe`` of the build): the
+    release tag (``2026.12.12``), or the tag, the commits since it and the commit
+    (``2026.12.12-16-g7566f659c``). Elsewhere, the installed package's version: a
+    release, or a ``.dev`` version for unreleased code.
+    """
+    if app_version := os.environ.get("APP_VERSION"):
+        return app_version
+    try:
+        return importlib.metadata.version("obi-one")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
 class RecordingSummary(BaseModel):
     """Versioned summary of one recording's current-clamp stimuli.
 
     Attributes:
+        generated_by: the software that computed it (optional: a summary written by
+            hand has none). Not used when reading.
         protocols: raw file protocol name -> :class:`ProtocolSummary`, with the
             rheobase of each step protocol.
         rheobase_efel_settings: the eFEL settings the rheobases were computed with
@@ -175,6 +209,7 @@ class RecordingSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: Literal[1] = 1
+    generated_by: GeneratedBy | None = Field(default=None, exclude_if=_exclude_none)
     units: Units = Field(default_factory=Units)
     rheobase_efel_settings: dict[str, float | bool] = Field(
         default_factory=lambda: dict(RHEOBASE_EFEL_SETTINGS)
@@ -450,4 +485,8 @@ def compute_recording_summary(
         recordings = _read_with_bluepyefe(nwb_path, name, {}, settings)
         if recordings and (spikerec := _spikerec_summary(recordings)) is not None:
             protocols[name] = spikerec
-    return RecordingSummary(protocols=protocols, rheobase_efel_settings=dict(settings))
+    return RecordingSummary(
+        generated_by=GeneratedBy(version=obi_one_version()),
+        protocols=protocols,
+        rheobase_efel_settings=dict(settings),
+    )

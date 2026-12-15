@@ -83,7 +83,7 @@ calls the endpoint again when it changes.
 | `Protocols` | sorted union of the matching `Protocol` **class names** across the recordings (e.g. `"IDRestProtocol"`), matching each protocol's `type` discriminator |
 | `ProtocolsByRecording` | `{recording_id: [protocol class name, …]}` |
 | `AmplitudesByProtocol` | `{protocol class name: [amplitude (nA), …]}` — the amplitude each eCode matches targets on (the short middle step for the sAHP family, the first step for HyperDePol/DeHyperPol, the peak for ramps and cheops), unioned over the recordings |
-| `TimingByProtocol` | `{protocol class name: {"ton" \| "tmid" \| "tmid2" \| "toff": [ms, …]}}` — the stimulus times detected in the recordings, unioned; several values mean recordings (or sweeps) differ. For display: extraction uses each recording's own timing |
+| `TimingByProtocol` | `{protocol class name: {"ton" \| "t1" … "t4" \| "tmid" \| "tmid2" \| "toff": [ms, …]}}` — the stimulus times detected in the recordings, unioned; several values mean recordings (or sweeps) differ. For display: extraction uses each recording's own timing |
 | `RheobaseProtocols` | protocol class names with a positive rheobase in at least one recording: the options of `rheobase_protocols` |
 | `RelativeAmplitudesByProtocol` | `{protocol class name: [% of rheobase, …]}` — each recording's amplitudes divided by its own rheobase from `rheobase_protocols`, unioned; recordings without one do not contribute |
 | `RheobaseByRecording` | `{recording_id: rheobase (nA) \| null}` — each recording's rheobase from `rheobase_protocols` (the smallest of theirs, bluepyefe `absolute` strategy); `null` when none fires or one fires at 0 nA or below, so the recording cannot be used in relative mode |

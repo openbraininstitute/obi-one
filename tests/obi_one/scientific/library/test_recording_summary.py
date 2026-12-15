@@ -1,5 +1,6 @@
 """Tests for the recording summary: format, amplitudes, timing and rheobases."""
 
+import importlib.metadata
 import json
 import logging
 from pathlib import Path
@@ -14,10 +15,12 @@ from pydantic import ValidationError
 from obi_one.scientific.library import recording_summary as summary_module
 from obi_one.scientific.library.recording_summary import (
     RHEOBASE_EFEL_SETTINGS,
+    GeneratedBy,
     ProtocolSummary,
     RecordingSummary,
     compute_recording_summary,
     gives_rheobase,
+    obi_one_version,
     relative_amplitudes_by_class,
     rheobase_protocol_classes,
     step_protocols,
@@ -164,6 +167,33 @@ class TestRecordingSummary:
             "rheobase": 0.2,
         }
         assert data["protocols"]["HyperDePol"] == {"amp": [-0.16], "amp2": [0.3]}
+
+    def test_generated_by_is_kept_and_optional(self):
+        summary = RecordingSummary(generated_by=GeneratedBy(version="2026.12.12-16-g7566f659c"))
+        data = json.loads(summary.model_dump_json())
+        jsonschema.validate(data, _SCHEMA)
+        assert data["generated_by"] == {"name": "obi-one", "version": "2026.12.12-16-g7566f659c"}
+        assert list(data)[:2] == ["version", "generated_by"]
+        assert RecordingSummary.model_validate(data) == summary
+        assert "generated_by" not in json.loads(RecordingSummary().model_dump_json())
+
+    def test_cheops_stores_its_six_corners(self):
+        corners = {
+            "ton": [250.0],
+            "t1": [1690.0],
+            "t2": [2690.0],
+            "t3": [3410.0],
+            "t4": [4410.0],
+            "toff": [4890.0],
+        }
+        summary = RecordingSummary(protocols={"PosCheops": ProtocolSummary(amp=[0.25], **corners)})
+        data = json.loads(summary.model_dump_json())
+        jsonschema.validate(data, _SCHEMA)
+        assert data["protocols"]["PosCheops"] == {"amp": [0.25], **corners}
+        assert summary.protocols["PosCheops"].timing() == corners
+        assert summary.protocols["PosCheops"].single_timing() == {
+            key: values[0] for key, values in corners.items()
+        }
 
     def test_spikerec_stores_its_pulse_gaps(self):
         summary = RecordingSummary(
@@ -344,6 +374,47 @@ class TestComputeRecordingSummary:
         assert data["protocols"] == {"Step": {"amp": [-0.4, 0.4], "rheobase": None}}
         assert data["rheobase_efel_settings"] == RHEOBASE_EFEL_SETTINGS
         jsonschema.validate(data, _SCHEMA)
+
+    def test_records_the_obi_one_version(self, tmp_path, monkeypatch):
+        """In the service, the build's ``git describe``; elsewhere, the package version."""
+        path = tmp_path / "cell.nwb"
+        _write_bbp_nwb(path, [_step_trace(400.0)])
+        monkeypatch.setenv("APP_VERSION", "2026.12.12-16-g7566f659c")
+        assert compute_recording_summary(path).generated_by == GeneratedBy(
+            version="2026.12.12-16-g7566f659c"
+        )
+        monkeypatch.delenv("APP_VERSION")
+        assert obi_one_version() == importlib.metadata.version("obi-one")
+
+    def test_cheops_and_sinespec_timing(self, tmp_path):
+        """bluepyefe takes default Cheops and SineSpec times; the stored ones are the sweep's."""
+        t = np.arange(0.0, 5140.0, 0.1)
+        cheops = np.zeros_like(t)
+        for start, end in ((250.0, 1690.0), (2690.0, 3410.0), (4410.0, 4890.0)):
+            mid = (start + end) / 2
+            inside = (t >= start) & (t < end)
+            cheops[inside] = 250.0 * (1 - np.abs(t[inside] - mid) / (mid - start))
+        chirp = np.where(
+            (t >= 100.0) & (t < 5100.0),
+            60.0 * np.sin(2 * np.pi * (1.0 + 0.004 * (t - 100.0)) * (t - 100.0) / 1000),
+            0.0,
+        )
+        cheops_path = tmp_path / "cheops.nwb"
+        sinespec_path = tmp_path / "sinespec.nwb"
+        _write_bbp_nwb(cheops_path, [cheops], ecode="PosCheops", rate=_RATE_HZ)
+        _write_bbp_nwb(sinespec_path, [chirp], ecode="SineSpec", rate=_RATE_HZ)
+
+        cheops_summary = compute_recording_summary(cheops_path)
+        sinespec_summary = compute_recording_summary(sinespec_path)
+
+        assert cheops_summary.protocols["PosCheops"].single_timing() == pytest.approx(
+            {"ton": 250.0, "t1": 1690.0, "t2": 2690.0, "t3": 3410.0, "t4": 4410.0, "toff": 4890.0},
+            abs=1.0,
+        )
+        assert sinespec_summary.protocols["SineSpec"].single_timing() == pytest.approx(
+            {"ton": 100.0, "toff": 5100.0}, abs=1.0
+        )
+        jsonschema.validate(json.loads(cheops_summary.model_dump_json()), _SCHEMA)
 
     def test_stores_the_efel_settings_of_the_rheobases(self, tmp_path):
         path = tmp_path / "cell.nwb"

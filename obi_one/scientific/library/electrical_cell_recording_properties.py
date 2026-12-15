@@ -598,8 +598,8 @@ def read_amplitudes_from_nwb(
 # ---------------------------------------------------------------------------
 
 # Timing keys bluepyefe reads from a files-metadata entry, per eCode whose timing is
-# detected here. The other eCodes (cheops, sineSpec, pinkNoise, capCheck, SpikeRec)
-# are left to bluepyefe's own handling.
+# detected here. The other eCodes (pinkNoise, capCheck, SpikeRec) are left to
+# bluepyefe's own handling.
 TIMING_KEYS: dict[str, tuple[str, ...]] = {
     "Step": ("ton", "toff"),
     "SAHP": ("ton", "tmid", "tmid2", "toff"),
@@ -607,7 +607,24 @@ TIMING_KEYS: dict[str, tuple[str, ...]] = {
     "DeHyperPol": ("ton", "tmid", "toff"),
     # bluepyefe needs the onset of a ramp and takes its end at the current maximum.
     "Ramp": ("ton",),
+    # Three triangles: ton to t1, t2 to t3 and t4 to toff. bluepyefe replaces all six
+    # with its defaults when any is missing.
+    "PosCheops": ("ton", "t1", "t2", "t3", "t4", "toff"),
+    "NegCheops": ("ton", "t1", "t2", "t3", "t4", "toff"),
+    # The chirp's start and end; bluepyefe otherwise takes 150 and 5100 ms.
+    "SineSpec": ("ton", "toff"),
 }
+
+# Direction of the triangles of each Cheops eCode, from the rest.
+_CHEOPS_DIRECTIONS = {"PosCheops": 1.0, "NegCheops": -1.0}
+_CHEOPS_TRIANGLES = 3
+# A Cheops sample is part of a triangle when it is this fraction of the peak from the rest;
+# a stretch shorter than _MIN_TRIANGLE_MS is noise, not a triangle.
+_TRIANGLE_FRACTION = 0.05
+_MIN_TRIANGLE_MS = 20.0
+# Cheops sides are straight, so their corners are fitted on most of each side: fitting
+# only its start, like a ramp's, misplaces them by tens of ms on shallow, quantised sides.
+_TRIANGLE_FIT_END = 0.9
 
 # Width (ms) of the means compared on either side of a sample to find a step edge.
 _EDGE_WINDOW_MS = 5.0
@@ -746,6 +763,91 @@ def _ramp_onset_ms(current: np.ndarray, dt_ms: float) -> float | None:
     return corner * width * dt_ms
 
 
+def _corner_leaving_rest(values: np.ndarray, dt_ms: float, fit_end: float) -> int | None:
+    """Index where ``values`` leave their rest to rise: the corner of a fitted hinge.
+
+    ``values`` start at their rest and rise from it, like the start of a ramp. The hinge
+    (rest, then a line) is fitted to them up to where they first reach ``fit_end`` of
+    their maximum, and a few bins on, so that a sudden start (a jump) is in the fit,
+    averaged into ``_RAMP_FIT_BIN_MS`` bins. Returns ``None`` when that stretch is too
+    short to fit.
+    """
+    smooth = median_filter(values, size=_ONSET_SMOOTH_WIDTH)
+    peak = float(smooth.max())
+    width = max(1, round(_RAMP_FIT_BIN_MS / dt_ms))
+    end = min(int(np.argmax(smooth > fit_end * peak)) + _MIN_RAMP_FIT_SAMPLES * width, len(values))
+    bins = end // width
+    if bins <= _MIN_RAMP_FIT_SAMPLES:
+        return None
+    binned = values[: bins * width].reshape(bins, width).mean(axis=1)
+    return _hinge_corner(binned) * width
+
+
+def _cheops_timing(current: np.ndarray, dt_ms: float, direction: float) -> dict[str, float] | None:
+    """The six corners (ms) of a Cheops sweep's three triangles, keyed as bluepyefe reads them.
+
+    The triangles are the stretches of the sweep away from its rest (the start of the
+    sweep) in ``direction``; each triangle's start is the corner of a hinge fitted to
+    its rise, and its end that of a hinge fitted to its fall, read backwards, each up
+    to ``_TRIANGLE_FIT_END`` of the triangle's height. Returns
+    ``None`` unless the sweep has exactly three triangles clear of the noise.
+    """
+    n = len(current)
+    half = max(2, round(_EDGE_WINDOW_MS / dt_ms))
+    if n < 4 * half:
+        return None
+    values = direction * (current - float(np.median(current[:half])))
+    smooth = median_filter(values, size=_ONSET_SMOOTH_WIDTH)
+    peak = float(smooth.max())
+    if peak <= _EDGE_SNR * _noise_std(current):
+        return None
+    above = np.flatnonzero(smooth > _TRIANGLE_FRACTION * peak)
+    runs = [
+        (int(run[0]), int(run[-1]) + 1)
+        for run in np.split(above, np.flatnonzero(np.diff(above) > 1) + 1)
+        if run.size * dt_ms >= _MIN_TRIANGLE_MS
+    ]
+    if len(runs) != _CHEOPS_TRIANGLES:
+        return None
+    corners: list[int] = []
+    for i, (start, end) in enumerate(runs):
+        top = start + int(np.argmax(smooth[start:end]))
+        before = runs[i - 1][1] if i else 0
+        after = runs[i + 1][0] if i + 1 < len(runs) else n
+        onset = _corner_leaving_rest(values[before:top], dt_ms, _TRIANGLE_FIT_END)
+        offset = _corner_leaving_rest(values[top:after][::-1], dt_ms, _TRIANGLE_FIT_END)
+        if onset is None or offset is None:
+            return None
+        corners += [before + onset, after - 1 - offset]
+    return {
+        key: index * dt_ms for key, index in zip(TIMING_KEYS["PosCheops"], corners, strict=True)
+    }
+
+
+def _sinespec_timing(current: np.ndarray, dt_ms: float) -> dict[str, float] | None:
+    """Start and end (ms) of a SineSpec sweep's chirp, keyed as bluepyefe reads them.
+
+    The chirp starts slowly (about 1 Hz): ``ton`` is the corner of a hinge fitted to its
+    distance from the rest before it (the start of the sweep). It ends fast, often with
+    a jump back to the rest: ``toff`` follows the last sample more than ``_EDGE_SNR``
+    noise standard deviations from the rest after it (the end of the sweep). Returns
+    ``None`` for a sweep without a chirp clear of the noise, or without rest after it.
+    """
+    n = len(current)
+    half = max(2, round(_EDGE_WINDOW_MS / dt_ms))
+    if n < 4 * half:
+        return None
+    threshold = max(_EDGE_SNR * _noise_std(current), _ONSET_THRESHOLD_FLOOR_NA)
+    from_start = np.abs(current - float(np.median(current[:half])))
+    if float(median_filter(from_start, size=_ONSET_SMOOTH_WIDTH).max()) <= threshold:
+        return None
+    away = np.flatnonzero(np.abs(current - float(np.median(current[-half:]))) > threshold)
+    onset = _corner_leaving_rest(from_start, dt_ms, _RAMP_FIT_END)
+    if onset is None or not away.size or away[-1] >= n - half:
+        return None
+    return {"ton": onset * dt_ms, "toff": (int(away[-1]) + 1) * dt_ms}
+
+
 def detect_stimulus_timing(
     current: np.ndarray, dt_ms: float, ecode_class: str | None
 ) -> dict[str, float] | None:
@@ -754,8 +856,11 @@ def detect_stimulus_timing(
     Returns the :data:`TIMING_KEYS` of ``ecode_class``, or ``None`` when that eCode's
     timing is not detected here, or the sweep does not have the expected shape: one
     plateau for ``Step``; three contiguous ones for ``SAHP`` (long, short, long); two
-    contiguous ones for ``HyperDePol``/``DeHyperPol``. A sweep with no step (e.g. at
-    0 nA) has no timing. ``ton`` of a ``Ramp`` is the corner of a hinge fitted to its start.
+    contiguous ones for ``HyperDePol``/``DeHyperPol``; three triangles for
+    ``PosCheops``/``NegCheops``. A sweep with no stimulus (e.g. at 0 nA) has no timing.
+    ``ton`` of a ``Ramp`` is the corner of a hinge fitted to its start; the Cheops
+    corners and the ``SineSpec`` start and end are found the same way (see
+    :func:`_cheops_timing`, :func:`_sinespec_timing`).
     """
     keys = TIMING_KEYS.get(ecode_class or "")
     if keys is None or dt_ms <= 0:
@@ -764,6 +869,10 @@ def detect_stimulus_timing(
     if ecode_class == "Ramp":
         onset = _ramp_onset_ms(current, dt_ms)
         return None if onset is None else {"ton": onset}
+    if ecode_class in _CHEOPS_DIRECTIONS:
+        return _cheops_timing(current, dt_ms, _CHEOPS_DIRECTIONS[ecode_class])
+    if ecode_class == "SineSpec":
+        return _sinespec_timing(current, dt_ms)
 
     plateaus, _ = _plateaus(current, dt_ms)
     if len(plateaus) != len(keys) - 1 or any(

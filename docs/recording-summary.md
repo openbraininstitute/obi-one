@@ -13,6 +13,7 @@ defined by [`recording-summary.schema.json`](recording-summary.schema.json) and 
 ```json
 {
   "version": 1,
+  "generated_by": { "name": "obi-one", "version": "2026.12.12-16-g7566f659c" },
   "units": { "current": "nA", "time": "ms" },
   "rheobase_efel_settings": { "Threshold": -20.0, "strict_stiminterval": true, "interp_step": 0.025 },
   "protocols": {
@@ -21,6 +22,8 @@ defined by [`recording-summary.schema.json`](recording-summary.schema.json) and 
     "IV":          { "amp": [-0.14, -0.066, 0.0], "ton": [20.25], "toff": [1020.25], "rheobase": null },
     "sAHP":        { "amp": [0.106, 0.144], "long_amp": [0.053], "ton": [20.5], "tmid": [520.5], "tmid2": [720.5], "toff": [2720.5] },
     "APThreshold": { "amp": [0.3], "ton": [20.8] },
+    "PosCheops":   { "amp": [0.088, 0.176], "ton": [250.0], "t1": [1689.95], "t2": [2690.15], "t3": [3410.25], "t4": [4410.0], "toff": [4890.3] },
+    "SineSpec":    { "amp": [0.021, 0.042], "ton": [100.0], "toff": [5100.9] },
     "SpikeRec":    { "amp": [0.881], "delta": [9.9, 19.9, 29.9] }
   }
 }
@@ -28,6 +31,14 @@ defined by [`recording-summary.schema.json`](recording-summary.schema.json) and 
 
 ## Fields
 
+- **`generated_by`** (optional): the software that computed the summary, as
+  `{"name": "obi-one", "version": ...}` (the shape of BIDS's `GeneratedBy`). In the deployed
+  obi-one service the version is its `APP_VERSION`, `git describe` of the build: a release
+  tag (`2026.12.12`), or the tag, the commits since it and the commit
+  (`2026.12.12-16-g7566f659c`). Elsewhere it is the installed package's version: a
+  release, or a `.dev` version for unreleased code, whose summaries should be recomputed.
+  It records provenance only; readers do not use it, and a summary written by hand may
+  leave it out.
 - **`protocols`**: keyed by protocol name as written in the NWB file. Only current-clamp
   stimuli are included: a stimulus series typed `CurrentClampStimulusSeries`, or, when the
   file does not type it, one whose unit is a current unit.
@@ -53,14 +64,17 @@ defined by [`recording-summary.schema.json`](recording-summary.schema.json) and 
   distinct values rounded to 0.01 ms. A SpikeRec protocol without such a sweep is not
   stored. `AmplitudesByProtocol` and `RelativeAmplitudesByProtocol` offer these gaps for
   SpikeRec, and extraction matches them within 1 ms.
-- **Timing** (`ton`, `tmid`, `tmid2`, `toff`): the stimulus times, in ms from the start of
+- **Timing** (`ton`, `t1`–`t4`, `tmid`, `tmid2`, `toff`): the stimulus times, in ms from the start of
   the sweep, with the names bluepyefe reads from its files metadata. They are detected on
   each sweep and stored as distinct values (rounded to 0.01 ms; values within 2 ms count
   once). Several values mean the protocol's sweeps differ, e.g. `IDRest` above.
   bluepyefe takes one timing per protocol and file: when a file's sweeps differ,
   extraction leaves the timing to bluepyefe's own detection (with a warning), except for
   HyperDePol, DeHyperPol and Ramp, whose times bluepyefe cannot detect: extraction then
-  fails unless the protocol's timing is set in the config.
+  fails unless the protocol's timing is set in the config. For posCheops, negCheops and
+  sineSpec bluepyefe does not detect the times either but takes fixed defaults (sineSpec
+  150 and 5100 ms; Cheops a 19 s layout), which are wrong for recordings with another
+  layout.
 
   | eCode | keys |
   |---|---|
@@ -68,7 +82,9 @@ defined by [`recording-summary.schema.json`](recording-summary.schema.json) and 
   | sAHP family | `ton`, `tmid` (start of the short step), `tmid2` (its end), `toff` |
   | HyperDePol, DeHyperPol | `ton`, `tmid` (start of the second step), `toff` |
   | Ramp | `ton` (bluepyefe takes the end at the current maximum) |
-  | others | not stored: left to bluepyefe |
+  | posCheops, negCheops | `ton`, `t1` (end of the first triangle), `t2`, `t3` (start and end of the second), `t4`, `toff` (start and end of the third) |
+  | sineSpec | `ton`, `toff` (start and end of the chirp) |
+  | pinkNoise, capCheck, SpikeRec | not stored: left to bluepyefe |
 
   A step edge is where the mean current over the next 5 ms differs from the mean over the
   previous 5 ms by more than 8 noise standard deviations; the noise comes from the
@@ -80,7 +96,14 @@ defined by [`recording-summary.schema.json`](recording-summary.schema.json) and 
   corner of a hinge (the rest current, then a line) fitted by least squares to the trace
   up to 30 % of the rise. A line fitted to the rise and extrapolated back to the rest
   current put identical shallow ramps (BBP's APThreshold, ~0.2 pA/ms with ~3.5 pA noise)
-  10-20 ms late, differently in each sweep.
+  10-20 ms late, differently in each sweep. Each Cheops triangle is a stretch of the
+  sweep more than 5 % of the peak away from the rest; its corners are hinges fitted the
+  same way to its rise and, read backwards, to its fall, up to 90 % of its height (the
+  sides are straight; on shallow, quantised sides a fit on 30 % misplaced them by tens
+  of ms). A sweep without three such triangles (e.g. no stimulus) gives no timing. The
+  sineSpec start, slow (about 1 Hz), is a hinge fitted to the distance from the rest
+  before the chirp; its end, fast and often a jump, follows the last sample more than 8
+  noise standard deviations from the rest after it.
 - **`rheobase`** (in each step protocol: Step eCode, except spontaneous and hold
   protocols; absent from any other protocol): the smallest amplitude whose sweep fires
   at least one spike, from that protocol's sweeps alone. It is computed by bluepyefe

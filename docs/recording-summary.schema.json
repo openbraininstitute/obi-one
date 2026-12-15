@@ -6,13 +6,23 @@
   "additionalProperties": false,
   "properties": {
     "version": { "const": 1 },
+    "generated_by": {
+      "type": "object",
+      "description": "Optional provenance, not used by readers: the software that computed the summary. version is the obi-one service's APP_VERSION (git describe: a release tag, or tag-commits-gHASH) or the installed package's version.",
+      "required": ["name", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      }
+    },
     "units": {
       "type": "object",
       "required": ["current", "time"],
       "additionalProperties": false,
       "properties": {
         "current": { "const": "nA", "description": "Unit of every amp, amp2, long_amp and rheobase value." },
-        "time": { "const": "ms", "description": "Unit of every ton, tmid, tmid2 and toff value." }
+        "time": { "const": "ms", "description": "Unit of every ton, t1-t4, tmid, tmid2, toff and delta value." }
       }
     },
     "rheobase_efel_settings": {
@@ -49,6 +59,10 @@
         "amp2": { "$ref": "#/$defs/Amplitudes" },
         "long_amp": { "$ref": "#/$defs/Amplitudes" },
         "ton": { "$ref": "#/$defs/Times" },
+        "t1": { "$ref": "#/$defs/Times", "description": "Cheops: end of the first triangle." },
+        "t2": { "$ref": "#/$defs/Times", "description": "Cheops: start of the second triangle." },
+        "t3": { "$ref": "#/$defs/Times", "description": "Cheops: end of the second triangle." },
+        "t4": { "$ref": "#/$defs/Times", "description": "Cheops: start of the third triangle." },
         "tmid": { "$ref": "#/$defs/Times" },
         "tmid2": { "$ref": "#/$defs/Times" },
         "toff": { "$ref": "#/$defs/Times" },

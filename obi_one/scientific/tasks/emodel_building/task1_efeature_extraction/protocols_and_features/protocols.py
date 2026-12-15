@@ -75,6 +75,10 @@ class Protocol(OBIBaseModel, abc.ABC):
     protocol_name: ClassVar[str] = ""
     """Name of the BluePyEfe protocol name class implementing this stimulus shape."""
 
+    name_aliases: ClassVar[tuple[str, ...]] = ()
+    """Other stimulus names bluepyefe reads as this protocol's eCode (see ``eCodes`` in
+    ``bluepyefe.ecode``), matched like ``protocol_name``."""
+
     ecode_class: ClassVar[str] = ""
     """BluePyEfe eCode class of the stimulus shape, fixed by the shape intermediate."""
 
@@ -388,6 +392,7 @@ class IDThreshProtocol(StepShapeProtocol):
     """IDthresh — near-rheobase step, normally the rheobase-search protocol."""
 
     protocol_name: ClassVar[str] = "IDthresh"
+    name_aliases: ClassVar[tuple[str, ...]] = ("IDthres",)
     features: tuple[efeatures.IDThreshFeatureUnion, ...] = _features_field(
         efeatures.IDTHRESH_FEATURES
     )
@@ -420,6 +425,12 @@ class SpontaneousProtocol(StepShapeProtocol):
     """Spontaneous — no injected current; spiking features on the resting trace."""
 
     protocol_name: ClassVar[str] = "Spontaneous"
+    name_aliases: ClassVar[tuple[str, ...]] = (
+        "SponNoHold30",
+        "SponHold30",
+        "SpontNoHold30",
+        "SpontHold30",
+    )
     features: tuple[efeatures.IDRestFeatureUnion, ...] = _features_field(efeatures.IDREST_FEATURES)
 
 
@@ -427,6 +438,7 @@ class SpontAPsProtocol(StepShapeProtocol):
     """SpontAPs — spontaneous action potentials."""
 
     protocol_name: ClassVar[str] = "SpontAPs"
+    name_aliases: ClassVar[tuple[str, ...]] = ("SponAPs",)
     features: tuple[efeatures.IDRestFeatureUnion, ...] = _features_field(efeatures.IDREST_FEATURES)
 
 
@@ -516,6 +528,7 @@ class APThresholdProtocol(RampShapeProtocol):
     """APThreshold — ramp to the first spike."""
 
     protocol_name: ClassVar[str] = "APThreshold"
+    name_aliases: ClassVar[tuple[str, ...]] = ("APThresh", "AP_thresh")
     features: tuple[efeatures.APWaveformFeatureUnion, ...] = _features_field(
         efeatures.APWAVEFORM_FEATURES
     )
@@ -619,8 +632,7 @@ ProtocolUnion = Annotated[
 ]
 
 
-# Concrete protocol classes, longest ``protocol_name`` first — used to map a
-# recording's stimulus name to the matching protocol class.
+# Concrete protocol classes, longest ``protocol_name`` first.
 _PROTOCOL_CLASSES: tuple[type[Protocol], ...] = tuple(
     sorted(
         get_args(get_args(ProtocolUnion)[0]),
@@ -629,20 +641,32 @@ _PROTOCOL_CLASSES: tuple[type[Protocol], ...] = tuple(
     )
 )
 
+# ``(lowercase name, protocol class)`` for every protocol name and alias, longest name
+# first — used to map a recording's stimulus name to the matching protocol class.
+_PROTOCOL_NAMES: tuple[tuple[str, type[Protocol]], ...] = tuple(
+    sorted(
+        (
+            (name.lower(), cls)
+            for cls in _PROTOCOL_CLASSES
+            for name in (cls.protocol_name, *cls.name_aliases)
+        ),
+        key=lambda pair: len(pair[0]),
+        reverse=True,
+    )
+)
+
 
 def protocol_class_for(stimulus_name: str) -> type[Protocol] | None:
     """Return the ``Protocol`` subclass matching a recording's stimulus name.
 
-    Mirrors BluePyEfe's lookup: the protocol whose ``protocol_name`` is a
-    case-insensitive substring of the stimulus name wins, longest name first (so
-    ``"IDthresh_250"`` resolves to ``IDThreshProtocol``, not ``IDRestProtocol``).
-    Returns ``None`` when no protocol matches.
+    Mirrors BluePyEfe's lookup: the protocol whose ``protocol_name`` or one of whose
+    ``name_aliases`` is a case-insensitive substring of the stimulus name wins, longest
+    name first (so ``"IDthresh_250"`` resolves to ``IDThreshProtocol``, not
+    ``IDRestProtocol``, and ``"SponAPs"`` to ``SpontAPsProtocol``). Returns ``None``
+    when no protocol matches.
     """
     lowered = stimulus_name.lower()
-    for cls in _PROTOCOL_CLASSES:
-        if cls.protocol_name.lower() in lowered:
-            return cls
-    return None
+    return next((cls for name, cls in _PROTOCOL_NAMES if name in lowered), None)
 
 
 def protocol_class_name_for(stimulus_name: str) -> str | None:
