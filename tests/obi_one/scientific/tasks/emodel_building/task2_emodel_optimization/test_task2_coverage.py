@@ -1,4 +1,9 @@
+import contextlib
 import json
+import os
+import threading
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -23,6 +28,7 @@ from obi_one.scientific.library import memodel_calibration_validation as calibra
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization import (
     registration,
     staging,
+    task as task_module,
     utils,
 )
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.blocks import (
@@ -891,6 +897,134 @@ def test_morphology_preflight_ignores_unknown_section_types():
     assert morphology_preflight._available_physical_sections(morphology, AxonModifier.none) == ()
 
 
+def _run_pipeline_with_fake_mapper(tmp_path, monkeypatch, *, offspring_size, cpus):
+    """Run ``run_optimization_pipeline`` until just past the optimisation."""
+    used = []
+
+    @contextmanager
+    def fake_candidate_mapper(n_processes):
+        used.append(n_processes)
+        yield map
+
+    monkeypatch.setattr(task_module, "candidate_mapper", fake_candidate_mapper)
+    setup_and_run = Mock()
+    monkeypatch.setattr("bluepyemodel.optimisation.setup_and_run_optimisation", setup_and_run)
+    monkeypatch.setattr("bluepyemodel.optimisation.store_best_model", Mock())
+    # The first step after the optimisation: stop there.
+    monkeypatch.setattr(
+        task_module, "run_inline_validation", Mock(side_effect=RuntimeError("stop"))
+    )
+    monkeypatch.setattr(task_module, "create_entitycore_access_point", Mock())
+    monkeypatch.setattr(task_module, "available_cpu_count", Mock(return_value=cpus))
+
+    with pytest.raises(RuntimeError, match="stop"):
+        task_module.run_optimization_pipeline(
+            config=SimpleNamespace(
+                initialize=SimpleNamespace(emodel="test"),
+                optimization_settings=SimpleNamespace(
+                    seed=0, offspring_size=offspring_size, max_ngen=5
+                ),
+            ),
+            coord_root=tmp_path,
+            normalized_models={},
+            mtype=None,
+            etype="cADpyr",
+            species="Mus musculus",
+            brain_region="SSCx",
+            morphology_path=tmp_path / "morphology.swc",
+        )
+    return used, setup_and_run
+
+
+@pytest.mark.parametrize(
+    ("offspring_size", "cpus", "expected_processes"),
+    [(20, 192, 20), (20, 8, 8)],
+)
+def test_run_optimization_pipeline_evaluates_candidates_with_the_candidate_mapper(
+    tmp_path, monkeypatch, offspring_size, cpus, expected_processes
+):
+    used, setup_and_run = _run_pipeline_with_fake_mapper(
+        tmp_path, monkeypatch, offspring_size=offspring_size, cpus=cpus
+    )
+
+    assert used == [expected_processes]
+    assert setup_and_run.call_args.kwargs["mapper"] is map
+
+
+class _OptimisationFailedError(Exception):
+    pass
+
+
+class _FakeExecutor:
+    def __init__(self, max_workers, mp_context):
+        self.max_workers = max_workers
+        self.start_method = mp_context.get_start_method()
+        self.shutdown_calls = []
+
+    def map(self, func, iterable):
+        return map(func, iterable)
+
+    def shutdown(self, **kwargs):
+        self.shutdown_calls.append(kwargs)
+
+
+@pytest.mark.parametrize(
+    ("fails", "expected_shutdown"),
+    [(False, {}), (True, {"wait": False, "cancel_futures": True})],
+)
+def test_candidate_mapper_shuts_the_executor_down(monkeypatch, fails, expected_shutdown):
+    executors = []
+    monkeypatch.setattr(
+        task_module,
+        "ProcessPoolExecutor",
+        lambda **kwargs: executors.append(_FakeExecutor(**kwargs)) or executors[-1],
+    )
+
+    with contextlib.suppress(_OptimisationFailedError), task_module.candidate_mapper(3) as mapper:
+        assert mapper(abs, [-1, 2]) == [1, 2]
+        if fails:
+            raise _OptimisationFailedError
+
+    assert [(e.max_workers, e.start_method, e.shutdown_calls) for e in executors] == [
+        (3, "fork", [expected_shutdown])
+    ]
+
+
+def _exit_worker(_):
+    os._exit(1)
+
+
+def test_candidate_mapper_raises_when_a_worker_dies():
+    # Run in a thread with a bound: a regression to a pool that waits forever on a
+    # dead worker must fail this test, not stall the CI job.
+    raised = []
+
+    def run():
+        try:
+            with task_module.candidate_mapper(2) as mapper:
+                mapper(_exit_worker, range(4))
+        except BrokenProcessPool as error:
+            raised.append(error)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout=30)
+
+    assert not thread.is_alive(), "candidate_mapper hung after a worker died"
+    assert len(raised) == 1
+
+
+def test_available_cpu_count_uses_affinity_mask(monkeypatch):
+    monkeypatch.setattr(task_module.os, "sched_getaffinity", lambda _pid: {0, 1, 2}, raising=False)
+    assert task_module.available_cpu_count() == 3
+
+
+def test_available_cpu_count_falls_back_to_cpu_count(monkeypatch):
+    monkeypatch.delattr(task_module.os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(task_module.os, "cpu_count", lambda: None)
+    assert task_module.available_cpu_count() == 1
+
+
 def test_execute_covers_local_access_point_hooks_and_registration_path(tmp_path, monkeypatch):
     access_points = []
 
@@ -978,7 +1112,7 @@ def test_execute_covers_local_access_point_hooks_and_registration_path(tmp_path,
         morphology=SimpleNamespace(cell_morphology=morphology),
         morphology_settings=SimpleNamespace(axon_modifier="none"),
         parameters_selection=SimpleNamespace(ion_channel_model_references=()),
-        optimization_settings=SimpleNamespace(seed=7),
+        optimization_settings=SimpleNamespace(seed=7, offspring_size=20, max_ngen=2),
     )
     task = EModelOptimizationTask.model_construct(config=config)
     db_client = object()

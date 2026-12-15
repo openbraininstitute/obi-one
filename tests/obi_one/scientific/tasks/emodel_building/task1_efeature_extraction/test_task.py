@@ -446,7 +446,7 @@ class TestBuildTargetsConfiguration:
         modules, _ = _fake_targets_configuration_module()
         with (
             patch.dict(sys.modules, modules),
-            pytest.raises(ValueError, match="extraction_amplitudes"),
+            pytest.raises(ValueError, match="no amplitudes are selected for any protocol"),
         ):
             task._build_targets_configuration(_relative_recordings())
 

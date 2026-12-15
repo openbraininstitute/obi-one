@@ -336,6 +336,16 @@ class ScanConfig(OBIBaseModel, extra="forbid"):
     def input_entities(self, db_client: Client) -> list[Entity]:  # ruff: ignore[no-self-use, unused-method-argument]
         return []
 
+    def check_runnable(self) -> None:
+        """Refuse a config its task could not run, before the scan is counted or generated.
+
+        Override for checks that only apply at launch, not to every parsed config (a default
+        config may be incomplete while it is being edited).
+
+        Raises:
+            ConfigValidationError: saying what to change.
+        """
+
     @property
     def campaign_name(self) -> str:
         msg = "You must define a campaign_name property for your ScanConfig subclass."

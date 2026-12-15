@@ -169,9 +169,10 @@ def score_model_isolated(
 ) -> dict:
     """Run :func:`score_model` in a freshly spawned process.
 
-    Cells left in NEURON by earlier evaluators (e.g. the optimisation) change the
-    variable-step integration of later simulations, so scores of the same parameters
-    depend on what ran before in the process. A spawned process starts from a clean
+    Cells left in NEURON by earlier work in the same process change the variable-step
+    integration of later simulations, so scores of the same parameters could depend on
+    what ran before. (The optimisation itself leaves none: BluePyOpt runs every protocol
+    in its own child process.) A spawned process starts from a clean
     NEURON state. ``access_point_factory`` must be a picklable top-level function.
     """
     # NEURON loads the compiled mechanisms from the cwd once, when it is first imported.
