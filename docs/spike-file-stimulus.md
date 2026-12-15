@@ -12,3 +12,5 @@ At generation, the block downloads the file and writes the replayed spikes to th
 - more than 5 million replayed spikes, as for the other spike stimuli; when the window keeps the whole file, the count stored on the `SpikeReportFile` is checked before the download.
 
 It is offered wherever spike stimuli are: NEURON circuit and synaptome, Brian2 and NEST simulations.
+
+To register a spike file, `read_spike_report_metadata` (`obi_one/scientific/library/spike_files.py`) reads the metadata entitysdk's `register_spike_report_file` takes, in one pass over the file: the spikes and spiking nodes of each population, and the first and last spike. The example `examples/obi_one/scientific/tasks/generate_simulations/NEURON/circuit/entitysdk_spike_file_simulation.ipynb` writes a spike file, registers it and generates a simulation that replays it.

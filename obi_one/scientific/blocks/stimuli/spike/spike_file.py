@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import ClassVar
 
 import entitysdk
-import h5py
 import numpy as np
 from entitysdk.models import SpikeReportFile
 from entitysdk.types import AssetLabel, AssetStatus, EntityType
@@ -26,6 +25,12 @@ from obi_one.scientific.blocks.stimuli.stimulus import (
 from obi_one.scientific.from_id.spike_report_file_from_id import SpikeReportFileFromID
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.constants import MAX_POISSON_SPIKE_LIMIT
+from obi_one.scientific.library.spike_files import (
+    CHUNK_SIZE,
+    check_finite_times,
+    open_spike_file,
+    spike_populations,
+)
 from obi_one.scientific.unions_and_references.combined_neuron_sets import (
     ALL_NEURON_SETS_REFERENCE_UNION,
     NON_VIRTUAL_NEURON_SETS_REFERENCE_TYPES,
@@ -33,8 +38,6 @@ from obi_one.scientific.unions_and_references.combined_neuron_sets import (
     resolve_neuron_set_ref_to_neuron_set,
 )
 from obi_one.scientific.unions_and_references.timestamps import TimestampsReference
-
-CHUNK_SIZE = 1_000_000
 
 SpikeArrays = dict[str, tuple[np.ndarray, np.ndarray]]
 
@@ -190,21 +193,12 @@ class SpikeFileStimulus(StimulusWithTimestamps):
     def _read_spikes_in_window(path: Path, start: float, end: float) -> SpikeArrays:
         spikes: SpikeArrays = {}
         number_kept = 0
-        try:
-            spike_file = h5py.File(path, "r")
-        except OSError as error:
-            msg = "The spike file is not an HDF5 file."
-            raise ConfigValidationError(msg) from error
-        with spike_file as f:
-            group = _member(f, "spikes", h5py.Group, "The spike file has no 'spikes' group")
-            for population in group:
-                node_ids, timestamps = _spike_datasets(group, population)
+        with open_spike_file(path) as f:
+            for population, node_ids, timestamps in spike_populations(f):
                 kept_ids, kept_times = [], []
                 for chunk in range(0, len(timestamps), CHUNK_SIZE):
                     times = timestamps[chunk : chunk + CHUNK_SIZE]
-                    if not np.isfinite(times).all():
-                        msg = f"Spike file population '{population}' has non-finite spike times."
-                        raise ConfigValidationError(msg)
+                    check_finite_times(population, times)
                     in_window = (times >= start) & (times < end)
                     kept_ids.append(node_ids[chunk : chunk + CHUNK_SIZE][in_window])
                     kept_times.append(times[in_window] - start)
@@ -283,45 +277,3 @@ def _repeat_at_offsets(
         )
         for population, (node_ids, times) in sorted_spikes.items()
     }
-
-
-def _member[T: (h5py.Group, h5py.Dataset)](
-    parent: h5py.Group, name: str, kind: type[T], error: str
-) -> T:
-    """Returns a group or dataset stored in the file itself, as an uploaded file is untrusted.
-
-    External links, virtual datasets and external raw storage could make h5py read other files
-    of the host, so they are refused.
-    """
-    member = parent.get(name)
-    if (
-        not isinstance(parent.get(name, getlink=True), h5py.HardLink)
-        or not isinstance(member, kind)
-        or (isinstance(member, h5py.Dataset) and (member.is_virtual or member.external))
-    ):
-        msg = f"{error}: it is not a SONATA spike file."
-        raise ConfigValidationError(msg)
-    return member
-
-
-def _spike_datasets(group: h5py.Group, population: str) -> tuple[h5py.Dataset, h5py.Dataset]:
-    error = f"Spike file population '{population}' must have 'node_ids' and 'timestamps' datasets"
-    population_group = _member(group, population, h5py.Group, error)
-    node_ids = _member(population_group, "node_ids", h5py.Dataset, error)
-    timestamps = _member(population_group, "timestamps", h5py.Dataset, error)
-    units = timestamps.attrs.get("units", "ms")
-    if isinstance(units, bytes):
-        units = units.decode()
-    if (
-        node_ids.ndim != 1
-        or timestamps.ndim != 1
-        or len(node_ids) != len(timestamps)
-        or not np.issubdtype(node_ids.dtype, np.integer)
-        or not np.issubdtype(timestamps.dtype, np.floating)
-    ):
-        msg = f"{error} of integer node ids and float times, of the same length."
-        raise ConfigValidationError(msg)
-    if units != "ms":
-        msg = f"Spike file population '{population}' has times in '{units}', not in 'ms'."
-        raise ConfigValidationError(msg)
-    return node_ids, timestamps
