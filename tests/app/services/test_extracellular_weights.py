@@ -162,22 +162,23 @@ def test_timelimit_is_split_between_processes(json_model, task_definition, monke
 @pytest.mark.parametrize(
     ("n_cells", "electrodes", "expected"),
     [
-        # 500000 * 2.5e-4 + 16 * 1.0 = 141 GB, and still 141 GB without electrodes
+        # 1000000 * 2.5e-4 + 32 * 1.0 = 282 GB on 32 CPUs, and still 282 GB without electrodes
         (
-            500_000,
+            1_000_000,
             (16,),
             (
-                "(500,000 cells, 16 electrodes) needs about 141 GB of memory, more than the"
-                " largest machine has (120 GB). Use a smaller circuit."
+                "(1,000,000 cells, 16 electrodes) needs about 282 GB of memory on 32 CPUs, more"
+                " than a machine with them has (244 GB). Use a smaller circuit."
             ),
         ),
-        # 0.25 + 16 * 8.04 = 129 GB, but 16 GB without electrodes
+        # 0.25 + 16 * 8.04 = 129 GB on 16 CPUs (257 GB on 32), but 16 GB without electrodes
         (
             1_000,
             (220_000,),
             (
-                "(1,000 cells, 220,000 electrodes) needs about 129 GB of memory, more than the"
-                " largest machine has (120 GB). Use fewer electrodes or a smaller circuit."
+                "(1,000 cells, 220,000 electrodes) needs about 129 GB of memory on 16 CPUs, more"
+                " than a machine with them has (120 GB). Use fewer electrodes or a smaller"
+                " circuit."
             ),
         ),
         # 10000 * 2400 * 8e-6 = 192 GB, and 15 GB more for the job
