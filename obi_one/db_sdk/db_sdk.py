@@ -261,7 +261,7 @@ def create_generic_activity(
     generated: list[Entity] | None = None,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
-) -> Activity:
+) -> TaskActivity:
     """Creates and registers a generic task activity."""
     activity = TaskActivity(
         task_activity_type=activity_type,

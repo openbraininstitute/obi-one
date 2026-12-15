@@ -477,6 +477,12 @@ TASK_SPECS: dict[TaskType, TaskSpec] = {
             "MEModelValidationSingleConfig",
         ),
         asset_label=None,
+        campaign_task_config_type=TaskConfigType.memodel_validation__campaign,
+        campaign_generation_task_activity_type=(
+            TaskActivityType.memodel_validation__config_generation
+        ),
+        single_task_config_type=TaskConfigType.memodel_validation__config,
+        single_task_activity_type=TaskActivityType.memodel_validation__execution,
         requires_package="bluecellulab",
     ),
 }
