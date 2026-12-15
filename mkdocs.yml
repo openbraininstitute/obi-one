@@ -26,6 +26,7 @@ nav:
   - Grid and Coupled Scans: scan-types.md
   - Circuit Simulation Resources: circuit-simulation-resources.md
   - Circuit Simulation Memory Measurements: circuit-simulation-memory-measurements.md
+  - E-model Optimisation Resources: emodel-optimisation-resources.md
 
 # Plugins
 plugins:
