@@ -286,7 +286,9 @@ def candidate_mapper(
     ``fork`` matches BluePyOpt's protocol children and keeps the loaded mechanisms.
 
     If the optimisation fails, queued candidates are cancelled and the ones already
-    running finish before the processes exit.
+    running finish before the processes exit. If a worker dies, the protocol child
+    processes BluePyOpt has already started keep running until their protocol ends;
+    on the cluster, Slurm stops them when the job ends.
     """
     executor = ProcessPoolExecutor(max_workers=n_processes, mp_context=get_context("fork"))
     try:

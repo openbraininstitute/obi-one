@@ -1,6 +1,7 @@
 import contextlib
 import json
 import os
+import threading
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from pathlib import Path
@@ -994,11 +995,23 @@ def _exit_worker(_):
 
 
 def test_candidate_mapper_raises_when_a_worker_dies():
-    with (
-        pytest.raises(BrokenProcessPool),
-        task_module.candidate_mapper(2) as mapper,
-    ):
-        mapper(_exit_worker, range(4))
+    # Run in a thread with a bound: a regression to a pool that waits forever on a
+    # dead worker must fail this test, not stall the CI job.
+    raised = []
+
+    def run():
+        try:
+            with task_module.candidate_mapper(2) as mapper:
+                mapper(_exit_worker, range(4))
+        except BrokenProcessPool as error:
+            raised.append(error)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout=30)
+
+    assert not thread.is_alive(), "candidate_mapper hung after a worker died"
+    assert len(raised) == 1
 
 
 def test_available_cpu_count_uses_affinity_mask(monkeypatch):
