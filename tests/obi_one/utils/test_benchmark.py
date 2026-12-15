@@ -175,3 +175,61 @@ def test_memory_skips_processes_that_have_ended(monkeypatch):
     monkeypatch.setattr(BenchmarkTracker, "_process", process)
 
     assert BenchmarkTracker._rss_mb() == 1
+
+
+def test_nested_section_is_recorded_under_its_path():
+    with BenchmarkTracker.section("outer"), BenchmarkTracker.section("inner"):
+        pass
+
+    assert set(BenchmarkTracker._benchmarks) == {"outer", "outer/inner"}
+    assert "parent" not in BenchmarkTracker._benchmarks["outer"]
+    assert BenchmarkTracker._benchmarks["outer/inner"]["parent"] == "outer"
+
+
+def test_sections_after_a_nested_one_are_top_level_again():
+    with BenchmarkTracker.section("outer"), BenchmarkTracker.section("inner"):
+        pass
+    with BenchmarkTracker.section("inner"):
+        pass
+
+    assert "inner" in BenchmarkTracker._benchmarks
+    assert "parent" not in BenchmarkTracker._benchmarks["inner"]
+
+
+def test_summary_does_not_count_nested_time_twice(caplog):
+    caplog.set_level("INFO")
+    BenchmarkTracker._benchmarks = {
+        "outer": {"duration_s": 3.0},
+        "outer/inner": {"duration_s": 2.0, "parent": "outer"},
+        "other": {"duration_s": 1.0},
+    }
+
+    BenchmarkTracker.print_summary()
+
+    summary = json.loads(caplog.text.split("[BENCHMARK SUMMARY] ", 1)[1].splitlines()[0])
+    assert summary["benchmarked_time_s"] == pytest.approx(4.0)
+
+
+def _fail_in_section(name: str) -> None:
+    with BenchmarkTracker.section(name):
+        msg = "boom"
+        raise ValueError(msg)
+
+
+def test_failing_nested_section_closes_its_parent_level():
+    with BenchmarkTracker.section("outer"):
+        with pytest.raises(ValueError, match="boom"):
+            _fail_in_section("inner")
+        with BenchmarkTracker.section("after"):
+            pass
+
+    assert BenchmarkTracker._benchmarks["outer/after"]["parent"] == "outer"
+    assert BenchmarkTracker._open_sections == []
+
+
+def test_reset_clears_open_sections():
+    BenchmarkTracker._open_sections = ["stale"]
+
+    BenchmarkTracker.reset()
+
+    assert BenchmarkTracker._open_sections == []
