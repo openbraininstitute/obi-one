@@ -6,6 +6,7 @@ to produce a complete circuit directory ready for validation or simulation.
 
 import json
 import logging
+import os
 import shutil
 from pathlib import Path
 
@@ -373,42 +374,52 @@ def _remove_stale_network_files(
 ) -> None:
     """Unlink parent network files no longer referenced by the override circuit_config.
 
-    Staging fetches the parent with a link-or-download strategy, so its files are
-    symlinks into mounted storage on the cluster but plain copies elsewhere — both
-    are removed here. Uploads are never at risk: they are only ever written to paths
-    the override config references, and those names are by definition not stale.
+    Files are compared by their full path, since SONATA circuits usually name every file
+    ``nodes.h5`` or ``edges.h5`` in a per-population folder. Staging fetches the parent with a
+    link-or-download strategy, so its files are symlinks into mounted storage on the platform
+    but plain copies elsewhere. Only the staged entry is removed, never a symlink target.
+    Folders left empty are removed too. Uploads are never at risk: they are only ever written
+    to paths the override config references, and those are by definition not stale.
     """
-    try:
-        override_config = _load_circuit_config(circuit_config_path)
-    except libsonata.SonataError:
-        L.warning("Could not parse final circuit_config for stale file cleanup", exc_info=True)
-        return
-
-    parent_names = _network_file_names(parent_config)
-    override_names = _network_file_names(override_config)
-    stale_names = parent_names - override_names
-
-    for stale_name in stale_names:
-        for candidate in circuit_dir.rglob(stale_name):
-            if candidate.is_symlink() or candidate.is_file():
-                candidate.unlink()
-                L.info("Removed stale network file: %s", candidate)
+    override_config = _load_circuit_config(circuit_config_path)
+    staged_root = Path(os.path.normpath(circuit_dir.absolute()))
+    stale_paths = _network_file_paths(parent_config) - _network_file_paths(override_config)
+    for stale_path in sorted(stale_paths):
+        # A file outside the staged folder is not part of the customized circuit
+        if not stale_path.is_relative_to(staged_root):
+            continue
+        if stale_path.is_symlink() or stale_path.is_file():
+            stale_path.unlink()
+            L.info("Removed stale network file: %s", stale_path)
+            _remove_empty_folders(stale_path.parent, staged_root)
 
 
-def _network_file_names(config: libsonata.CircuitConfig) -> set[str]:
-    """Collect the bare filenames of all nodes, edges, and nodeset files in a config."""
-    names: set[str] = set()
-    for pop_name in config.node_populations:
-        elements_path = config.node_population_properties(pop_name).elements_path
-        if elements_path:
-            names.add(Path(elements_path).name)
-    for pop_name in config.edge_populations:
-        elements_path = config.edge_population_properties(pop_name).elements_path
-        if elements_path:
-            names.add(Path(elements_path).name)
-    if config.node_sets_path:
-        names.add(Path(config.node_sets_path).name)
-    return names
+def _remove_empty_folders(folder: Path, staged_root: Path) -> None:
+    """Remove ``folder`` and its parents up to ``staged_root`` while they are empty."""
+    while folder != staged_root and folder.is_relative_to(staged_root):
+        if folder.is_symlink() or any(folder.iterdir()):
+            return
+        folder.rmdir()
+        L.info("Removed empty folder: %s", folder)
+        folder = folder.parent
+
+
+def _network_file_paths(config: libsonata.CircuitConfig) -> set[Path]:
+    """Collect the paths of all nodes, edges, and nodeset files in a config.
+
+    libsonata returns them absolute and normalized but does not resolve symlinks, so the
+    paths stay inside the staged folder and compare equal across configs.
+    """
+    paths = [
+        config.node_population_properties(pop_name).elements_path
+        for pop_name in config.node_populations
+    ]
+    paths += [
+        config.edge_population_properties(pop_name).elements_path
+        for pop_name in config.edge_populations
+    ]
+    paths.append(config.node_sets_path)
+    return {Path(os.path.normpath(path)) for path in paths if path}
 
 
 def _component_dir(

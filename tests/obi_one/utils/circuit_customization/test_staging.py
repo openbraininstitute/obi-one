@@ -16,7 +16,7 @@ from obi_one.utils.circuit_customization.staging import (
     _apply_file_overrides,
     _apply_node_sets_override,
     _copy_into,
-    _network_file_names,
+    _network_file_paths,
     _remove_stale_network_files,
     _replace_file,
     _resolve_mod_dir,
@@ -155,55 +155,52 @@ class TestReplaceFile:
 
 
 # ---------------------------------------------------------------------------
-# _network_file_names
+# _network_file_paths
 # ---------------------------------------------------------------------------
 
 
-class TestNetworkFileNames:
+class TestNetworkFilePaths:
     def test_collects_all_types(self, tmp_path):
         circuit_dir = tmp_path / "circuit"
         cfg = {
             "networks": {
                 "nodes": [
                     {
-                        "nodes_file": "/path/to/nodes.h5",
+                        "nodes_file": "pop_a/nodes.h5",
                         "populations": {"pop_a": {"type": "virtual"}},
                     }
                 ],
                 "edges": [
                     {
-                        "edges_file": "/path/to/edges.h5",
+                        "edges_file": "pop_a__pop_a/edges.h5",
                         "populations": {"pop_a__pop_a__chemical": {"type": "chemical"}},
                     }
                 ],
             },
-            "node_sets_file": "/path/to/node_sets.json",
+            "node_sets_file": "node_sets.json",
         }
-        result = _network_file_names(_circuit_config(cfg, circuit_dir))
-        assert result == {"nodes.h5", "edges.h5", "node_sets.json"}
+        result = _network_file_paths(_circuit_config(cfg, circuit_dir))
+        assert result == {
+            circuit_dir / "pop_a" / "nodes.h5",
+            circuit_dir / "pop_a__pop_a" / "edges.h5",
+            circuit_dir / "node_sets.json",
+        }
 
     def test_empty_config(self, tmp_path):
-        assert _network_file_names(_circuit_config({}, tmp_path / "circuit")) == set()
+        assert _network_file_paths(_circuit_config({}, tmp_path / "circuit")) == set()
 
-    def test_multiple_files(self, tmp_path):
+    def test_same_file_names_in_different_folders_are_distinct(self, tmp_path):
         circuit_dir = tmp_path / "circuit"
         cfg = {
             "networks": {
                 "nodes": [
-                    {
-                        "nodes_file": "a.h5",
-                        "populations": {"pop_a": {"type": "virtual"}},
-                    },
-                    {
-                        "nodes_file": "b.h5",
-                        "populations": {"pop_b": {"type": "virtual"}},
-                    },
+                    {"nodes_file": f"{pop}/nodes.h5", "populations": {pop: {"type": "virtual"}}}
+                    for pop in ("pop_a", "pop_b")
                 ],
-                "edges": [],
             },
         }
-        result = _network_file_names(_circuit_config(cfg, circuit_dir))
-        assert result == {"a.h5", "b.h5"}
+        result = _network_file_paths(_circuit_config(cfg, circuit_dir))
+        assert result == {circuit_dir / "pop_a" / "nodes.h5", circuit_dir / "pop_b" / "nodes.h5"}
 
 
 # ---------------------------------------------------------------------------
@@ -421,7 +418,9 @@ class TestRemoveStaleNetworkFiles:
         )
 
         _remove_stale_network_files(circuit_dir, config_path, parent_config)
-        assert not stale_link.exists()
+        assert not stale_link.is_symlink()
+        # Only the staged link is removed, never the file it points to
+        assert original.exists()
 
     def test_removes_stale_plain_files(self, tmp_path):
         """Staging downloads real files when storage is not mounted — those go too."""
@@ -495,6 +494,115 @@ class TestRemoveStaleNetworkFiles:
 
         _remove_stale_network_files(circuit_dir, config_path, parent_config)
         assert kept.exists()
+
+    @staticmethod
+    def _nodes_config(pops: list[str]) -> dict:
+        return {
+            "networks": {
+                "nodes": [
+                    {"nodes_file": f"{pop}/nodes.h5", "populations": {pop: {"type": "virtual"}}}
+                    for pop in pops
+                ],
+                "edges": [],
+            }
+        }
+
+    def test_removes_stale_file_sharing_a_name_with_a_referenced_one(self, tmp_path):
+        """Every population folder holds a nodes.h5; only the dropped one goes."""
+        circuit_dir = tmp_path / "circuit"
+        for pop in ("neurons", "external"):
+            (circuit_dir / pop).mkdir(parents=True)
+            (circuit_dir / pop / "nodes.h5").write_bytes(b"data")
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text(json.dumps(self._nodes_config(["neurons"])))
+        parent_config = _circuit_config(self._nodes_config(["neurons", "external"]), circuit_dir)
+
+        _remove_stale_network_files(circuit_dir, config_path, parent_config)
+
+        assert (circuit_dir / "neurons" / "nodes.h5").exists()
+        assert not (circuit_dir / "external" / "nodes.h5").exists()
+        # The folder left empty is removed as well
+        assert not (circuit_dir / "external").exists()
+
+    def test_keeps_unreferenced_file_with_a_stale_name(self, tmp_path):
+        """A file that only shares its name with a stale one is not part of the cleanup."""
+        circuit_dir = tmp_path / "circuit"
+        (circuit_dir / "external").mkdir(parents=True)
+        (circuit_dir / "external" / "nodes.h5").write_bytes(b"data")
+        unrelated = circuit_dir / "extra" / "nodes.h5"
+        unrelated.parent.mkdir()
+        unrelated.write_bytes(b"other")
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text(json.dumps(self._nodes_config([])))
+        parent_config = _circuit_config(self._nodes_config(["external"]), circuit_dir)
+
+        _remove_stale_network_files(circuit_dir, config_path, parent_config)
+
+        assert not (circuit_dir / "external" / "nodes.h5").exists()
+        assert unrelated.exists()
+
+    def test_keeps_folder_that_is_not_empty(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        (circuit_dir / "external").mkdir(parents=True)
+        (circuit_dir / "external" / "nodes.h5").write_bytes(b"data")
+        (circuit_dir / "external" / "README").write_text("keep")
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text(json.dumps(self._nodes_config([])))
+        parent_config = _circuit_config(self._nodes_config(["external"]), circuit_dir)
+
+        _remove_stale_network_files(circuit_dir, config_path, parent_config)
+
+        assert not (circuit_dir / "external" / "nodes.h5").exists()
+        assert (circuit_dir / "external" / "README").exists()
+
+    def test_ignores_stale_file_outside_staged_folder(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        circuit_dir.mkdir()
+        outside = tmp_path / "elsewhere" / "nodes.h5"
+        outside.parent.mkdir()
+        outside.write_bytes(b"data")
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text(json.dumps(self._nodes_config([])))
+        parent_config = _circuit_config(
+            {
+                "networks": {
+                    "nodes": [
+                        {
+                            "nodes_file": str(outside),
+                            "populations": {"pop_a": {"type": "virtual"}},
+                        }
+                    ],
+                    "edges": [],
+                }
+            },
+            circuit_dir,
+        )
+
+        _remove_stale_network_files(circuit_dir, config_path, parent_config)
+
+        assert outside.exists()
+
+    def test_stale_file_that_is_not_staged_is_skipped(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        (circuit_dir / "neurons").mkdir(parents=True)
+        (circuit_dir / "neurons" / "nodes.h5").write_bytes(b"data")
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text(json.dumps(self._nodes_config(["neurons"])))
+        parent_config = _circuit_config(self._nodes_config(["neurons", "external"]), circuit_dir)
+
+        _remove_stale_network_files(circuit_dir, config_path, parent_config)
+
+        assert (circuit_dir / "neurons" / "nodes.h5").exists()
+
+    def test_unreadable_override_config_raises(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        circuit_dir.mkdir()
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text("not json")
+        parent_config = _circuit_config(self._nodes_config([]), circuit_dir)
+
+        with pytest.raises(RuntimeError, match="parse error"):
+            _remove_stale_network_files(circuit_dir, config_path, parent_config)
 
 
 # ---------------------------------------------------------------------------
