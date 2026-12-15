@@ -14,6 +14,7 @@ from obi_one.db_sdk.registration.circuit.assets import (
     add_connectivity_matrix_asset,
     add_image_assets,
 )
+from obi_one.utils.benchmark import BenchmarkTracker
 
 L = logging.getLogger(__name__)
 
@@ -323,13 +324,14 @@ def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-m
         )
     elif edge_population is not None:
         try:
-            _, matrix_config, edge_population = generate_connectivity_matrix_asset(
-                circuit_path=circuit_path,
-                output_dir=matrix_dir,
-                edge_population=edge_population,
-                client=client,
-                circuit_entity=circuit_entity,
-            )
+            with BenchmarkTracker.section("connectivity_matrix"):
+                _, matrix_config, edge_population = generate_connectivity_matrix_asset(
+                    circuit_path=circuit_path,
+                    output_dir=matrix_dir,
+                    edge_population=edge_population,
+                    client=client,
+                    circuit_entity=circuit_entity,
+                )
         except Exception as e:  # ruff: ignore[blind-except]
             L.warning(f"Connectivity matrix asset generation/registration failed: {e}")
             matrix_config = None
@@ -339,13 +341,14 @@ def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-m
     # skipped as already present (matrix_config is None), the plots are left in place too.
     if matrix_config is not None and edge_population is not None:
         try:
-            generate_connectivity_plot_assets(
-                matrix_config=matrix_config,
-                edge_population=edge_population,
-                output_dir=plot_dir,
-                client=client,
-                circuit_entity=circuit_entity,
-            )
+            with BenchmarkTracker.section("connectivity_plots"):
+                generate_connectivity_plot_assets(
+                    matrix_config=matrix_config,
+                    edge_population=edge_population,
+                    output_dir=plot_dir,
+                    client=client,
+                    circuit_entity=circuit_entity,
+                )
         except Exception as e:  # ruff: ignore[blind-except]
             L.warning(f"Connectivity plot assets generation/registration failed: {e}")
 
@@ -353,15 +356,16 @@ def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-m
     # skipped when already present (e.g. a user-uploaded image attached at registration time),
     # so the async job never overwrites an image the user supplied.
     if include_overview_images:
-        _generate_overview_images(
-            plot_dir=plot_dir,
-            viz_dir=viz_dir,
-            overview_image_path=overview_image_path,
-            sim_designer_image_path=sim_designer_image_path,
-            client=client,
-            circuit_entity=circuit_entity,
-            force=force,
-        )
+        with BenchmarkTracker.section("overview_images"):
+            _generate_overview_images(
+                plot_dir=plot_dir,
+                viz_dir=viz_dir,
+                overview_image_path=overview_image_path,
+                sim_designer_image_path=sim_designer_image_path,
+                client=client,
+                circuit_entity=circuit_entity,
+                force=force,
+            )
 
     if not include_compressed:
         L.info(
@@ -375,11 +379,12 @@ def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-m
         )
     else:
         try:
-            generate_compressed_circuit_asset(
-                circuit_path=circuit_path_compressed or circuit_path,
-                output_dir=compressed_dir,
-                client=client,
-                circuit_entity=circuit_entity,
-            )
+            with BenchmarkTracker.section("compressed_circuit"):
+                generate_compressed_circuit_asset(
+                    circuit_path=circuit_path_compressed or circuit_path,
+                    output_dir=compressed_dir,
+                    client=client,
+                    circuit_entity=circuit_entity,
+                )
         except Exception as e:  # ruff: ignore[blind-except]
             L.warning(f"Compressed circuit asset generation/registration failed: {e}")

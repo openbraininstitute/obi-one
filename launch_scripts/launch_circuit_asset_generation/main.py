@@ -29,6 +29,7 @@ from obi_auth.typedef import AuthMode, DeploymentEnvironment
 
 from obi_one.db_sdk.registration.circuit.generate import generate_additional_circuit_assets
 from obi_one.scientific.library.circuit import Circuit as OBICircuit
+from obi_one.utils.benchmark import BenchmarkTracker
 
 L = logging.getLogger(__name__)
 
@@ -48,6 +49,11 @@ def main() -> int:
         default=False,
         help="Regenerate compressed archive even if it already exists",
     )
+
+    # Time and peak memory per asset, for sizing the job (task modules may switch tracking off
+    # on import). Each asset is a section of its own in generate_additional_circuit_assets.
+    BenchmarkTracker.enable()
+    BenchmarkTracker.start_tracking()
 
     try:  # ruff: ignore[too-many-statements-in-try-clause]
         args = parser.parse_args()
@@ -78,7 +84,8 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as tmp_dir:
             staged_dir = Path(tmp_dir) / "circuit"
             staged_dir.mkdir()
-            circuit_config_path = stage_circuit(db_client, model=circuit, output_dir=staged_dir)
+            with BenchmarkTracker.section("stage_circuit"):
+                circuit_config_path = stage_circuit(db_client, model=circuit, output_dir=staged_dir)
 
             # Determine edge population for matrix extraction
             c = OBICircuit(name=str(circuit.name), path=str(circuit_config_path))
@@ -100,6 +107,8 @@ def main() -> int:
     except Exception as e:  # ruff: ignore[blind-except]
         L.exception("Asset generation failed: %s", e)
         return 1
+    finally:
+        BenchmarkTracker.print_summary()
 
     return 0
 

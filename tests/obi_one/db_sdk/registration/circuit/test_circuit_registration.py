@@ -2239,6 +2239,50 @@ def test_generate_additional_skips_an_image_already_present(tmp_path):
     mock_sim.assert_not_called()
 
 
+def test_generate_additional_records_a_benchmark_section_per_asset(tmp_path):
+    """Each asset is timed on its own, so a job killed mid-way still logs the finished ones."""
+    from obi_one.utils.benchmark import BenchmarkTracker  # ruff: ignore[import-outside-top-level]
+
+    circuit_dir = tmp_path / "my_circuit"
+    circuit_dir.mkdir()
+    config = circuit_dir / "circuit_config.json"
+    config.write_text("{}")
+    circuit_entity = MagicMock()
+    circuit_entity.id = "circuit-1"
+    circuit_entity.assets = []
+    circuit_entity.name = "my_circuit"
+    was_enabled = BenchmarkTracker.is_enabled()
+    BenchmarkTracker.reset()
+    BenchmarkTracker.enable()
+    try:
+        with (
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_compressed_circuit_asset"),
+            patch(
+                "obi_one.db_sdk.registration.circuit.generate.generate_connectivity_matrix_asset",
+                return_value=(MagicMock(), MagicMock(), "edges"),
+            ),
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_connectivity_plot_assets"),
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_overview_image_asset"),
+        ):
+            generate_additional_circuit_assets(
+                circuit_path=config,
+                edge_population="edges",
+                circuit_entity=circuit_entity,
+                force=True,
+                include_overview_images=True,
+            )
+        assert set(BenchmarkTracker._benchmarks) == {
+            "connectivity_matrix",
+            "connectivity_plots",
+            "overview_images",
+            "compressed_circuit",
+        }
+    finally:
+        BenchmarkTracker.reset()
+        if not was_enabled:
+            BenchmarkTracker.disable()
+
+
 def test_generate_additional_image_failures_do_not_abort(tmp_path):
     """Overview and sim-designer image failures are logged as warnings without aborting."""
     circuit_dir = tmp_path / "my_circuit"

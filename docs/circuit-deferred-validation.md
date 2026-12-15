@@ -88,7 +88,7 @@ Not verified: that the activity is finalized before the job's success event fire
 Open points:
 
 - The registration model is only measured up to about 730M synapses. Root circuits like nbS1 or rCA1 (about 10G) are extrapolated and capped.
-- A benchmark of the asset-generation job alone would allow a smaller estimate. The jobs do not record memory yet. A first data point: compressing an rCA1 slice (11.75 GB edge file) took more than the previous 1 h limit.
+- A benchmark of the asset-generation job alone would allow a smaller estimate. Both jobs now log the time and peak memory of their steps with `BenchmarkTracker` (`[BENCHMARK]` lines and a `[BENCHMARK SUMMARY]` at the end): validation as a whole, and asset generation per step (staging, connectivity matrix, plots, overview images, compression). Each step is logged when it finishes, so a job killed at its time limit still shows the finished ones. The circuit's synapse count and the allocated resources are logged by the service when it submits the asset job. A first data point: compressing an rCA1 slice (11.75 GB edge file) took more than the previous 1 h limit.
 - The compression is single-threaded gzip at the highest level (`folder_compression/task.py`), so more cores do not speed it up. A lower compression level or parallel compression would.
 - The task-side callback (use case 2) would reuse the same estimate.
 - Task resources themselves are still estimated at submit time from the task config; moving validation and assets out of the task should simplify that estimate.
