@@ -3,6 +3,10 @@
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+from app.services.resource_estimation.circuit_extraction import (
+    CPU_MEMORY_COMBINATIONS,
+    MAX_MEMORY_GB,
+)
 from app.services.resource_estimation.circuit_registration_jobs import (
     count_circuit_synapses,
     estimate_circuit_job_resources,
@@ -57,7 +61,10 @@ class TestEstimateCircuitJobResources:
         )
 
         assert resources == JobResources(
-            cores=16, memory_gb=120, timelimit="24:00", extra_storage_gb=200
+            cores=max(CPU_MEMORY_COMBINATIONS),
+            memory_gb=MAX_MEMORY_GB,
+            timelimit="24:00",
+            extra_storage_gb=200,
         )
         assert "largest machine" in caplog.text
         assert "limit of 24 h" in caplog.text

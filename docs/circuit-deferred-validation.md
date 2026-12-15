@@ -82,7 +82,7 @@ Not verified: that the activity is finalized before the job's success event fire
 - Memory, time and extra disk come from the registration part of the circuit extraction model (`estimate_registration_resources`, `estimate_registration_storage_gb`, see `projects/benchmarks/resource_estimation_updates.md`). It was benchmarked with validation, upload and asset generation as one step, so it is on the safe side for the asset job alone.
 - The previous fixed allocation (2 cores, 16 GB) is the minimum, and the time limit is at least 2 h.
 - The validation job keeps its fixed allocation (1 core, 8 GB, 30 minutes), which manual tests showed to be sufficient for most circuits.
-- Circuits beyond the largest machine (120 GB), 24 h or 200 GB of extra disk get those limits and a logged warning instead of an error, since a callback has no user waiting for one.
+- Circuits beyond the largest machine (currently 32 cores and 244 GB), 24 h or 200 GB of extra disk get those limits and a logged warning instead of an error, since a callback has no user waiting for one.
 - `submit_circuit_validation_job` and `submit_circuit_asset_generation_job` take a `JobResources` argument whose defaults are the fixed values, since `obi_one/db_sdk` must not import `app`.
 
 Open points:
