@@ -126,12 +126,12 @@ def test_run_simulation_bluecellulab(mock_collect, mock_run, tmp_path):
     )
     mock_collect.return_value = expected_results
 
-    results = test_module.run_simulation(parameters, tmp_path, backend, max_mpi_processes=3)
+    results = test_module.run_simulation(parameters, tmp_path, backend, cpus=3)
 
     mock_run.assert_called_once_with(
         parameters=parameters,
         simulation_entrypoint_path=test_module.ENTRYPOINT_PATH,
-        max_mpi_processes=3,
+        cpus=3,
     )
     mock_collect.assert_called_once_with(results_dir=tmp_path, config_file=tmp_path / "config.json")
     assert results == expected_results
@@ -153,9 +153,9 @@ def test_run_simulation_neurodamus(mock_collect, mock_run, tmp_path):
     )
     mock_collect.return_value = expected_results
 
-    results = test_module.run_simulation(parameters, tmp_path, backend, max_mpi_processes=3)
+    results = test_module.run_simulation(parameters, tmp_path, backend, cpus=3)
 
-    mock_run.assert_called_once_with(parameters=parameters, max_mpi_processes=3)
+    mock_run.assert_called_once_with(parameters=parameters, cpus=3)
     mock_collect.assert_called_once_with(results_dir=tmp_path, config_file=tmp_path / "config.json")
     assert results == expected_results
 
@@ -172,14 +172,14 @@ def test_run_bluecellulab_simulation(mock_run_and_log, tmp_path):
     test_module._run_bluecellulab_simulation(
         parameters,
         tmp_path / "entry.py",
-        max_mpi_processes=4,
+        cpus=1,
     )
     mock_run_and_log.assert_called_once()
     call_cmd = mock_run_and_log.call_args[0][0]
     assert call_cmd == [
         "mpiexec",
         "-n",
-        "2",
+        "1",
         "python",
         str(tmp_path / "entry.py"),
         "--config",
@@ -203,7 +203,7 @@ def test_run_neurodamus_simulation(mock_run_and_log, monkeypatch, tmp_path):
         mechanism_build=mechanism_build,
     )
 
-    test_module._run_neurodamus_simulation(parameters, max_mpi_processes=4)
+    test_module._run_neurodamus_simulation(parameters, cpus=1)
 
     mock_run_and_log.assert_called_once()
     call_cmd = mock_run_and_log.call_args[0][0]
@@ -211,7 +211,7 @@ def test_run_neurodamus_simulation(mock_run_and_log, monkeypatch, tmp_path):
         "mpirun",
         "--use-hwthread-cpus",
         "-np",
-        "2",
+        "1",
         str(mechanism_build.special_binary_path),
         "-mpi",
         "-python",

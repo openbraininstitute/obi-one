@@ -33,21 +33,21 @@ def run_simulation(
     parameters: SimulationParameters,
     results_dir: Path,
     simulation_backend: SimulationBackend,
-    max_mpi_processes: int,
+    cpus: int,
 ) -> SimulationResults:
-    """Run simulation and collect outputs, on at most ``max_mpi_processes`` MPI processes."""
+    """Run simulation on the given CPUs and collect outputs."""
     L.info("Running executable process...")
     match simulation_backend:
         case SimulationBackend.bluecellulab:
             _run_bluecellulab_simulation(
                 parameters=cast("BluecellulabSimulationParameters", parameters),
                 simulation_entrypoint_path=ENTRYPOINT_PATH,
-                max_mpi_processes=max_mpi_processes,
+                cpus=cpus,
             )
         case SimulationBackend.neurodamus:
             _run_neurodamus_simulation(
                 parameters=cast("NeurodamusSimulationParameters", parameters),
-                max_mpi_processes=max_mpi_processes,
+                cpus=cpus,
             )
     return _collect_simulation_outputs(results_dir=results_dir, config_file=parameters.config_file)
 
@@ -55,11 +55,9 @@ def run_simulation(
 def _run_bluecellulab_simulation(
     parameters: BluecellulabSimulationParameters,
     simulation_entrypoint_path: Path,
-    max_mpi_processes: int,
+    cpus: int,
 ) -> None:
-    number_of_mpi_processes = _get_number_of_mpi_processes(
-        parameters.number_of_cells, max_mpi_processes
-    )
+    number_of_mpi_processes = _get_number_of_mpi_processes(parameters.number_of_cells, cpus)
 
     run_and_log(
         [
@@ -81,11 +79,9 @@ def _run_bluecellulab_simulation(
 
 def _run_neurodamus_simulation(
     parameters: NeurodamusSimulationParameters,
-    max_mpi_processes: int,
+    cpus: int,
 ) -> None:
-    number_of_mpi_processes = _get_number_of_mpi_processes(
-        parameters.number_of_cells, max_mpi_processes
-    )
+    number_of_mpi_processes = _get_number_of_mpi_processes(parameters.number_of_cells, cpus)
 
     neurodamus_python = os.environ["NEURODAMUS_PYTHON"]
 
@@ -109,8 +105,8 @@ def _run_neurodamus_simulation(
     )
 
 
-def _get_number_of_mpi_processes(num_cells: int, max_mpi_processes: int) -> int:
-    return min(max(math.floor(num_cells / 2), 1), max_mpi_processes)
+def _get_number_of_mpi_processes(number_of_cells: int, cpus: int) -> int:
+    return min(max(math.floor(number_of_cells / 2), 1), cpus)
 
 
 def _lfp_report_file_names(config_file: Path) -> set[str]:
