@@ -259,6 +259,17 @@ def validation_result_specs(
     return specs
 
 
+def figure_asset_names(figures: list[Path]) -> list[str]:
+    """Asset names for validation figures: BluePyEModel's figure kind, e.g. ``scores.pdf``.
+
+    BluePyEModel names figures ``emodel=...__seed=1__scores.pdf``; the web app captions and
+    documents a figure by its asset name, as for Task 2's ``scores.pdf``. If two figures
+    would share a short name, the full file names are kept so assets stay unique.
+    """
+    short = [f"{figure.stem.rsplit('__', maxsplit=1)[-1]}{figure.suffix}" for figure in figures]
+    return short if len(set(short)) == len(short) else [figure.name for figure in figures]
+
+
 def register_new_validation_result(
     *,
     client: entitysdk.Client,
@@ -271,8 +282,8 @@ def register_new_validation_result(
     Results are append-only: every run registers its own under the standard names, and
     the run is told apart by the activity that generated it. entitysdk's
     ``register_validation_result`` skips a name that already exists, so it is not used.
-    Assets are uploaded as it does (figures under their file names, details as
-    ``<name without spaces>_validation_details.txt``).
+    Assets are uploaded as it does (figures under their short names, see
+    ``figure_asset_names``; details as ``<name without spaces>_validation_details.txt``).
     """
     result = client.register_entity(
         ValidationResult(
@@ -283,12 +294,14 @@ def register_new_validation_result(
             authorized_public=authorized_public,
         )
     )
-    for figure in spec.figure_files or []:
+    figures = spec.figure_files or []
+    for figure, file_name in zip(figures, figure_asset_names(figures), strict=True):
         client.upload_file(
             entity_id=result.id,
             entity_type=ValidationResult,
             file_path=figure,
             file_content_type=FIGURE_EXT_TO_CONTENT_TYPE[figure.suffix],
+            file_name=file_name,
             asset_label=AssetLabel.validation_result_figure,
         )
     with tempfile.TemporaryDirectory() as tmpdir:

@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import MagicMock
@@ -276,7 +277,7 @@ def test_register_new_validation_result_registers_even_if_the_name_exists(tmp_pa
     """No lookup by name: each run adds its own result, with figures and details."""
     client = MagicMock()
     client.register_entity.return_value = SimpleNamespace(id="vr-id")
-    figure = tmp_path / "scores.pdf"
+    figure = tmp_path / "emodel=L5PC__etype=cADpyr__seed=1__scores.pdf"
     figure.write_bytes(b"%PDF")
     spec = validation_scoring.ValidationResultSpec(
         name="E-feature score validation", passed=False, details_text="{}", figure_files=[figure]
@@ -296,9 +297,23 @@ def test_register_new_validation_result_registers_even_if_the_name_exists(tmp_pa
     )
     uploads = [c.kwargs for c in client.upload_file.call_args_list]
     assert uploads[0]["file_path"] == figure
+    assert uploads[0]["file_name"] == "scores.pdf"
     assert uploads[0]["asset_label"] == AssetLabel.validation_result_figure
     assert uploads[1]["file_path"].name == "E-featurescorevalidation_validation_details.txt"
     assert uploads[1]["asset_label"] == AssetLabel.validation_result_details
+
+
+def test_figure_asset_names_short_unless_they_clash():
+    stem = "emodel=L5PC__etype=cADpyr__seed=1"
+    figures = [Path(f"{stem}__scores.pdf"), Path(f"{stem}__traces.pdf"), Path("plain.png")]
+    assert validation_scoring.figure_asset_names(figures) == [
+        "scores.pdf",
+        "traces.pdf",
+        "plain.png",
+    ]
+
+    clashing = [Path(f"a__{stem}__scores.pdf"), Path(f"b__{stem}__scores.pdf")]
+    assert validation_scoring.figure_asset_names(clashing) == [p.name for p in clashing]
 
 
 def test_register_validation_results_registers_every_spec(monkeypatch):
