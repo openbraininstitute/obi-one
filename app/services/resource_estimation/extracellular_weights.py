@@ -10,8 +10,8 @@ from app.errors import ApiError, ApiErrorCode
 from app.schemas.accounting import AccountingParameters
 from app.schemas.task import LaunchableTaskDefinition, Resources, TaskLaunchSubmit
 from app.services.resource_estimation.circuit_extraction import (
+    CPU_MEMORY_COMBINATIONS,
     EXTRA_DISK_SPACE_LIMIT_GB,
-    MAX_MEMORY_GB,
     get_required_cpu_memory_combo,
     get_required_extra_storage_space,
 )
@@ -103,20 +103,30 @@ def _cpus_and_memory(
             memory_gb_for_segments, min_cpus=min_cpus, mem_gb_per_cpu=memory_gb_per_process
         )
     except ValueError as e:
-        memory_gb_required = memory_gb_for_segments + min_cpus * memory_gb_per_process
-        memory_gb_for_electrodes = min_cpus * n_electrodes * MEMORY_GB_PER_PROCESS_AND_ELECTRODE
+        # Each CPU runs a process, so more CPUs need more memory: report the machine that
+        # falls the least short.
+        cpus, memory_gb = max(
+            (
+                (ncpu, max(mems))
+                for ncpu, mems in CPU_MEMORY_COMBINATIONS.items()
+                if ncpu >= min_cpus
+            ),
+            key=lambda c: c[1] - c[0] * memory_gb_per_process,
+        )
+        memory_gb_required = memory_gb_for_segments + cpus * memory_gb_per_process
+        memory_gb_for_electrodes = cpus * n_electrodes * MEMORY_GB_PER_PROCESS_AND_ELECTRODE
         raise _too_large_error(
             circuit,
             n_cells,
             n_electrodes,
             needs=(
-                f"needs about {memory_gb_required:.0f} GB of memory, more than the largest"
-                f" machine has ({MAX_MEMORY_GB} GB)"
+                f"needs about {memory_gb_required:.0f} GB of memory on {cpus} CPUs, more than"
+                f" a machine with them has ({memory_gb} GB)"
             ),
             # Fewer electrodes only helps if the cells alone would fit.
             hint=(
                 "Use fewer electrodes or a smaller circuit."
-                if memory_gb_required - memory_gb_for_electrodes < MAX_MEMORY_GB
+                if memory_gb_required - memory_gb_for_electrodes < memory_gb
                 else "Use a smaller circuit."
             ),
         ) from e

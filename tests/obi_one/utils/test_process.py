@@ -91,3 +91,18 @@ def test_run_failure_no_output_logs(caplog):
     assert "Return code: 2" in caplog.text
     assert "stdout:" not in caplog.text
     assert "stderr:" not in caplog.text
+
+
+def test_visible_cpus_from_affinity(monkeypatch):
+    monkeypatch.setattr(test_module.os, "sched_getaffinity", lambda _pid: {0, 1, 2}, raising=False)
+    monkeypatch.setattr(test_module.os, "cpu_count", lambda: 64)
+
+    assert test_module.visible_cpus() == 3
+
+
+@pytest.mark.parametrize(("cpu_count", "expected"), [(8, 8), (None, 1)])
+def test_visible_cpus_without_affinity(monkeypatch, cpu_count, expected):
+    monkeypatch.delattr(test_module.os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(test_module.os, "cpu_count", lambda: cpu_count)
+
+    assert test_module.visible_cpus() == expected

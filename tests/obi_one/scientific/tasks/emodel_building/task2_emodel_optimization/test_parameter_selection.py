@@ -1645,10 +1645,15 @@ def test_execute_uses_morphology_metadata_for_local_access_point(tmp_path, monke
         "bluepyemodel.optimisation.setup_and_run_optimisation",
         Mock(),
     )
-    monkeypatch.setattr(
-        "bluepyemodel.optimisation.store_best_model",
-        Mock(),
-    )
+
+    def store_best_model(**_kwargs):
+        # store_best_model writes final.json, which registration then reads
+        (tmp_path / "final.json").write_text(
+            json.dumps({"test__7": {"emodel": "test", "seed": 7, "score": 1.0}}),
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr("bluepyemodel.optimisation.store_best_model", store_best_model)
     monkeypatch.setattr(
         "bluepyemodel.export_emodel.export_emodel.export_emodels_sonata",
         Mock(),
@@ -1665,6 +1670,7 @@ def test_execute_uses_morphology_metadata_for_local_access_point(tmp_path, monke
     monkeypatch.setattr(staging, "stage_traces", Mock(return_value=["trace-1"]))
     artifacts = Mock()
     monkeypatch.setattr(staging, "build_artifacts", Mock(return_value=artifacts))
+    monkeypatch.setattr(task_module, "align_validation_protocols", Mock(return_value=[]))
 
     species = SimpleNamespace(name="Mus musculus")
     brain_region = SimpleNamespace(name="Somatosensory cortex")
@@ -1692,13 +1698,43 @@ def test_execute_uses_morphology_metadata_for_local_access_point(tmp_path, monke
     artifacts.write.assert_called_once_with(tmp_path.resolve())
 
 
-_PARSE_DEFAULTS = {
-    "name": "L5PC",
-    "total_score": 0.0,
-    "holding_current": None,
-    "threshold_current": None,
-    "iteration": "0",
-}
+def test_parse_final_json_reads_the_bluepyemodel_entry_of_the_seed(tmp_path):
+    final_path = tmp_path / "final.json"
+    with pytest.raises(ValueError, match=r"final\.json not found"):
+        registration.parse_final_json(final_path, "test", seed=1)
+
+    final_path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="no scored entry"):
+        registration.parse_final_json(final_path, "test", seed=1)
+
+    # BluePyEModel's LocalAccessPoint layout: keyed "<emodel>__<seed>", the total under
+    # "score" and the per-objective scores under "fitness"; no currents.
+    final_path.write_text(
+        json.dumps(
+            {
+                "test__1": {
+                    "emodel": "test",
+                    "seed": 1,
+                    "score": 3258.3,
+                    "fitness": {"IDrest_0.162.soma.v.mean_frequency": 250.0},
+                    "iteration": None,
+                },
+                "test__2": {"emodel": "test", "seed": 2, "score": 12.5, "iteration": "abc123"},
+                "other__1": {"emodel": "other", "seed": 1, "score": 1.0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert registration.parse_final_json(final_path, "test", seed=1) == {
+        "name": "test",
+        "total_score": pytest.approx(3258.3),
+        "holding_current": None,
+        "threshold_current": None,
+        "iteration": "0",
+    }
+    assert registration.parse_final_json(final_path, "test", seed=2)["iteration"] == "abc123"
+    with pytest.raises(ValueError, match="seed=3"):
+        registration.parse_final_json(final_path, "test", seed=3)
 
 
 def _final_entry(seed: int, features: dict) -> dict:
@@ -1711,17 +1747,6 @@ def _final_entry(seed: int, features: dict) -> dict:
         "fitness": {"IDrest_150.0.soma.v.mean_frequency": 1.5},
         "features": features,
     }
-
-
-def test_parse_final_json_defaults(tmp_path):
-    final_path = tmp_path / "final.json"
-    assert registration.parse_final_json(final_path, "L5PC", 1) == _PARSE_DEFAULTS
-
-    final_path.write_text("[]", encoding="utf-8")
-    assert registration.parse_final_json(final_path, "L5PC", 1) == _PARSE_DEFAULTS
-
-    final_path.write_text(json.dumps({"L5PC__2": _final_entry(2, {})}), encoding="utf-8")
-    assert registration.parse_final_json(final_path, "L5PC", 1) == _PARSE_DEFAULTS
 
 
 def test_parse_final_json_threshold_based_model(tmp_path):

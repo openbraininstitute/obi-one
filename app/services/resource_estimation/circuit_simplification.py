@@ -124,6 +124,7 @@ def _get_required_cpu_memory_combo(min_cores: int, mem_gb_required: float) -> tu
         4: {8, 16, 24, 30},
         8: {16, 32, 48, 60},
         16: {32, 64, 96, 120},
+        32: {60, 120, 244},
     }
 
     # Find all presets that satisfy both constraints

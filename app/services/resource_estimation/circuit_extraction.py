@@ -24,6 +24,7 @@ CPU_MEMORY_COMBINATIONS: dict[int, set[int]] = {
     4: {8, 16, 24, 30},
     8: {16, 32, 48, 60},
     16: {32, 64, 96, 120},
+    32: {60, 120, 244},
 }
 MAX_MEMORY_GB = max(max(memory) for memory in CPU_MEMORY_COMBINATIONS.values())
 DEFAULT_DISK_SPACE_LIMIT_GB = 20
