@@ -468,6 +468,15 @@ def get_launchable_task_definition(task_type: TaskType) -> LaunchableTaskDefinit
     return task_definition
 
 
+def cell_a_large_max_instances(deployment_env: str) -> int:
+    """Return the number of nodes the cell_a large PCS node group scales to.
+
+    Mirrors ``pcs_large_nodes_max_instance_count`` in aws-terraform-deployment: 20 in production,
+    10 in staging and the sandboxes, which all run obi-one with ``DEPLOYMENT_ENV=staging``.
+    """
+    return 20 if deployment_env == "production" else 10
+
+
 CLUSTER_INSTANCES_INFO = {
     "cell_a": [
         ClusterInstanceInfo(
@@ -482,7 +491,7 @@ CLUSTER_INSTANCES_INFO = {
             max_neurons=1_000_000,
             memory_per_instance_gb=768,
             ranks_per_instance=192,  # hpc7a.96xlarge
-            max_instances=20,
+            max_instances=cell_a_large_max_instances(settings.DEPLOYMENT_ENV),
         ),
     ],
     "cell_b": [

@@ -70,3 +70,20 @@ def test_build_task_definitions_rejects_duplicates():
     task_def = mappings.TASK_DEFINITIONS[TaskType.circuit_extraction]
     with pytest.raises(ValueError, match="Duplicate task definition"):
         mappings._build_task_definitions((task_def, task_def))
+
+
+@pytest.mark.parametrize(
+    ("deployment_env", "expected"),
+    [("production", 20), ("staging", 10), ("local", 10)],
+)
+def test_cell_a_large_max_instances_follows_the_deployment(deployment_env, expected):
+    """Staging and the sandboxes have 10 large nodes, production 20."""
+    assert mappings.cell_a_large_max_instances(deployment_env) == expected
+
+
+def test_cell_a_large_max_instances_uses_the_configured_deployment():
+    large = next(i for i in mappings.CLUSTER_INSTANCES_INFO["cell_a"] if i.name == "large")
+
+    assert large.max_instances == mappings.cell_a_large_max_instances(
+        mappings.settings.DEPLOYMENT_ENV
+    )
