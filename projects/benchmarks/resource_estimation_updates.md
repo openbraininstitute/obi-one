@@ -50,7 +50,7 @@ As in brainbuilder, afferent virtual populations are counted with `do_virtual` a
 - Disk: never lower than before.
 - Some large extractions (10–100% of large parents) that were accepted before are now rejected by the stricter disk factor or the 24 h limit.
 
-The two parts are separate functions (`estimate_extraction_resources`, `estimate_registration_resources`), so that the registration part can later be used for the validation and asset-generation jobs of circuit registration, which currently use fixed allocations.
+The two parts are separate functions (`estimate_extraction_resources`, `estimate_registration_resources`). The registration part also sizes the asset-generation job of circuit registration (`app/services/resource_estimation/circuit_registration_jobs.py`), which used a fixed allocation before.
 
 ## Open points
 

@@ -74,19 +74,21 @@ Not verified: that the activity is finalized before the job's success event fire
   Recovery is a manual `POST /validate?generate_assets=true`; consider recording the failure on the activity.
 - **Repeated I/O:** the asset job re-stages the circuit to build the compressed archive, while the task still uploads the SONATA folder.
 
-## Resource estimation for the deferred jobs
+## Resource estimation for the deferred jobs (implemented)
 
-The validation job is currently fixed at 1 core, 8 GB and 30 minutes, and the asset-generation job at 2 cores, 16 GB and 1 hour (`launch_jobs.py`).
-Large circuits will need more, so these jobs should be sized individually.
+`trigger_asset_generation_task` (`app/endpoints/circuit_helpers.py`) sizes the asset-generation job for its circuit when it is submitted, which covers `/generate-assets` and the callback after validation. The estimator is `app/services/resource_estimation/circuit_registration_jobs.py`:
 
-- Estimation does not happen when the callback is built, but when it fires.
-  The task callback endpoint runs after the task finished, when the circuit exists with its `number_neurons`, `number_synapses`, `scale` and assets.
-  The `/generate-assets` callback likewise runs after validation, so the asset job is sized at its own submission.
-- Put the estimators next to the existing ones: `app/services/resource_estimation/circuit_validation.py` and `circuit_asset_generation.py`, each taking the `Circuit` entity and returning cores, memory and time limit.
-- Add an optional `resources` parameter to `submit_circuit_validation_job` and `submit_circuit_asset_generation_job` (defaults keep the current values), since `obi_one/db_sdk` must not import `app`.
-- Compute the resources in `trigger_validation_task` and `trigger_asset_generation_task` (`app/endpoints/circuit_helpers.py`), so `/register`, `/validate`, `/generate-assets` and the task callback all benefit.
-- Reuse a shared CPU/memory preset helper instead of adding another one. Two exist already: the public `get_required_cpu_memory_combo` in `circuit_extraction.py` and the private `_get_required_cpu_memory_combo` in `circuit_simplification.py`, which differ slightly (strict vs. non-strict memory comparison, per-CPU memory). Merge them into a shared module first.
-- The scaling of validation and asset-generation memory and time with circuit size is not known yet.
-  Expect placeholder constants that need calibration on a real large circuit, as in the simplification estimator.
-- No preset may fit a very large circuit; a callback has no user waiting for an error, so define a failure path (leave as draft with a logged reason, or mark disqualified).
+- The size is the total number of chemical and electrical synapses from the circuit metrics, virtual and external sources included. The entity's `number_synapses` only counts synapses between non-virtual neurons and would underestimate circuits like rCA1 (0.8G of 9.9G).
+- Memory, time and extra disk come from the registration part of the circuit extraction model (`estimate_registration_resources`, `estimate_registration_storage_gb`, see `projects/benchmarks/resource_estimation_updates.md`). It was benchmarked with validation, upload and asset generation as one step, so it is on the safe side for the asset job alone.
+- The previous fixed allocation (2 cores, 16 GB) is the minimum, and the time limit is at least 2 h.
+- The validation job keeps its fixed allocation (1 core, 8 GB, 30 minutes), which manual tests showed to be sufficient for most circuits.
+- Circuits beyond the largest machine (120 GB), 24 h or 200 GB of extra disk get those limits and a logged warning instead of an error, since a callback has no user waiting for one.
+- `submit_circuit_validation_job` and `submit_circuit_asset_generation_job` take a `JobResources` argument whose defaults are the fixed values, since `obi_one/db_sdk` must not import `app`.
+
+Open points:
+
+- The registration model is only measured up to about 730M synapses. Root circuits like nbS1 or rCA1 (about 10G) are extrapolated and capped.
+- A benchmark of the asset-generation job alone would allow a smaller estimate. The jobs do not record memory yet. A first data point: compressing an rCA1 slice (11.75 GB edge file) took more than the previous 1 h limit.
+- The compression is single-threaded gzip at the highest level (`folder_compression/task.py`), so more cores do not speed it up. A lower compression level or parallel compression would.
+- The task-side callback (use case 2) would reuse the same estimate.
 - Task resources themselves are still estimated at submit time from the task config; moving validation and assets out of the task should simplify that estimate.

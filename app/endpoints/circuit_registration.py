@@ -433,6 +433,7 @@ def generate_assets_endpoint(
 
     job_id = trigger_asset_generation_task(
         ls_client=ls_client,
+        db_client=db_client,
         circuit_id=circuit_id,
         project_id=db_client.project_context.project_id,  # ty:ignore[unresolved-attribute]
         virtual_lab_id=db_client.project_context.virtual_lab_id,  # ty:ignore[unresolved-attribute, invalid-argument-type]

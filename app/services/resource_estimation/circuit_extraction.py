@@ -88,6 +88,11 @@ def estimate_registration_resources(output_synapses: float) -> tuple[float, floa
     return memory_gb, time_h
 
 
+def estimate_registration_storage_gb(output_synapses: float) -> float:
+    """Disk space (GB) to register a circuit with output_synapses, including its assets."""
+    return 1 + output_synapses * 3.9e-7
+
+
 def estimate_task_resources(  # ruff: ignore[too-many-locals]
     json_model: TaskLaunchSubmit,
     db_client: entitysdk.Client,
@@ -209,7 +214,7 @@ def estimate_task_resources(  # ruff: ignore[too-many-locals]
         )
 
     # Estimate storage space based on the number of output synapses
-    output_size_gb = 1 + output_size_synapses * 3.9e-7
+    output_size_gb = estimate_registration_storage_gb(output_size_synapses)
     # Extra storage is requested in steps of 50 GB
     requested_gb = (
         math.ceil(output_size_gb / 50) * 50

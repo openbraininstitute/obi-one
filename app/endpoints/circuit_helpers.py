@@ -3,10 +3,16 @@
 import logging
 from uuid import UUID
 
+import entitysdk
 import httpx
 
 from app.config import settings
+from app.services.resource_estimation.circuit_registration_jobs import (
+    count_circuit_synapses,
+    estimate_circuit_job_resources,
+)
 from obi_one.db_sdk.registration.circuit.launch_jobs import (
+    ASSET_GENERATION_JOB_RESOURCES,
     submit_circuit_asset_generation_job,
     submit_circuit_validation_job,
 )
@@ -25,6 +31,9 @@ def trigger_validation_task(
     generate_assets_on_success: bool = True,
 ) -> UUID | None:
     """Submit a circuit validation job to the launch-system.
+
+    The job uses fixed resources (``VALIDATION_JOB_RESOURCES``), which are sufficient for
+    most circuits.
 
     Args:
         ls_client: Launch-system HTTP client.
@@ -56,16 +65,18 @@ def trigger_validation_task(
 def trigger_asset_generation_task(
     *,
     ls_client: httpx.Client,
+    db_client: entitysdk.Client,
     circuit_id: UUID,
     project_id: UUID,
     virtual_lab_id: UUID,
     compute_cell: str,
     force: bool = False,
 ) -> UUID | None:
-    """Submit an asset generation job to the launch-system.
+    """Submit an asset generation job to the launch-system, sized for the circuit.
 
     Args:
         ls_client: Launch-system HTTP client.
+        db_client: Entitysdk client, used to count the circuit's synapses for the job size.
         circuit_id: Circuit entity ID to generate assets for.
         project_id: Project ID for the job.
         virtual_lab_id: Virtual lab ID for the job.
@@ -75,6 +86,10 @@ def trigger_asset_generation_task(
     Returns:
         Launch-system job ID if accepted, otherwise ``None``.
     """
+    resources = estimate_circuit_job_resources(
+        count_circuit_synapses(db_client, circuit_id), minimum=ASSET_GENERATION_JOB_RESOURCES
+    )
+    L.info("Asset generation job resources for circuit %s: %s", circuit_id, resources)
     return submit_circuit_asset_generation_job(
         ls_client=ls_client,
         circuit_id=circuit_id,
@@ -84,4 +99,5 @@ def trigger_asset_generation_task(
         obi_one_repo=settings.OBI_ONE_REPO,
         app_version=settings.APP_VERSION,
         force=force,
+        resources=resources,
     )
