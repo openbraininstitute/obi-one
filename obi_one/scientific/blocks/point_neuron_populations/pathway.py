@@ -21,7 +21,7 @@ class PathwayConnectionProbability(Block):
     source: PointNeuronPopulationReference = Field(
         title="Source population",
         description="Reference to the presynaptic (source) point-neuron population.",
-        json_schema_extra={
+        json_schema_extra={  # ty:ignore[invalid-argument-type]
             SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
             SchemaKey.REFERENCE_TYPES: POINT_NEURON_POPULATION_REFERENCE_TYPES,
         },
@@ -29,7 +29,7 @@ class PathwayConnectionProbability(Block):
     target: PointNeuronPopulationReference = Field(
         title="Target population",
         description="Reference to the postsynaptic (target) point-neuron population.",
-        json_schema_extra={
+        json_schema_extra={  # ty:ignore[invalid-argument-type]
             SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
             SchemaKey.REFERENCE_TYPES: POINT_NEURON_POPULATION_REFERENCE_TYPES,
         },

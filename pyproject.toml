@@ -273,8 +273,9 @@ max-statements = 50
 max-public-methods = 60
 
 [tool.ty.analysis]
-# PyNEST builds its API at runtime
-replace-imports-with-any = ["nest"]
+# PyNEST builds its API at runtime. microcircuit's parameter dicts (default_net_dict, ...) mix
+# value types per key, so its inferred types make every lookup an error.
+replace-imports-with-any = ["nest", "microcircuit", "microcircuit.**"]
 
 [tool.ty.src]
 include = ["app", "obi_one", "launch_scripts"]

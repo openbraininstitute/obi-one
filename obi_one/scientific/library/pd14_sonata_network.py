@@ -272,7 +272,7 @@ class SonataNetworkFromConfig:
         if self.background_name is not None:
             self.__create_background_population()
         if self.thalamus_name is not None:
-            self.__create_thalamic_population()
+            self.__create_thalamic_population(self.thalamus_name)
 
         self.__write_node_sets()
 
@@ -295,7 +295,7 @@ class SonataNetworkFromConfig:
             if self.background_name is not None:
                 self.__connect_background_population(edges_grp)
             if self.thalamus_name is not None:
-                self.__connect_thalamic_population(edges_grp)
+                self.__connect_thalamic_population(edges_grp, self.thalamus_name)
 
         if self.write_indices:
             self.__write_edge_indices()
@@ -334,12 +334,16 @@ class SonataNetworkFromConfig:
         self.thalamus_name = thalamus_name if self.num_th_neurons > 0 else None
 
         # neuron parameters shared by all populations (used for the PSP -> PSC conversion)
+        neuron_params = {}
         for key, default in _GLOBAL_NEURON_DEFAULTS.items():
             value = _scalar({key: init.get(key, default)}, key, where)
             if value <= 0:
                 msg = f"{where}: '{key}' must be positive, got {value}."
                 raise ValueError(msg)
-            setattr(self, key, value)
+            neuron_params[key] = value
+        self.c_m = neuron_params["c_m"]
+        self.tau_m = neuron_params["tau_m"]
+        self.tau_syn = neuron_params["tau_syn"]
         self.write_indices = bool(_scalar(init, "write_indices", where))
 
         # neuronal populations, ordered by block name
@@ -648,13 +652,13 @@ class SonataNetworkFromConfig:
                 extra_properties={"ext_indegree": np.full(int(num_nodes), int(ext_indegree))},
             )
 
-    def __create_thalamic_population(self) -> None:
+    def __create_thalamic_population(self, thalamus_name: str) -> None:
         """Creates the virtual node population representing the thalamus.
 
         Note that the number of thalamic neurons is not scaled with
         ``n_scaling``.
         """
-        self.__create_virtual_population(self.thalamus_name, self.num_th_neurons)
+        self.__create_virtual_population(thalamus_name, self.num_th_neurons)
 
     def __create_virtual_population(
         self, name: str, num_nodes: int, extra_properties: dict | None = None
@@ -724,7 +728,7 @@ class SonataNetworkFromConfig:
         for name, target_pop in zip(self.__background_population_names(), self.pops, strict=False):
             self.__write_edge_population(edges_grp, name, self.population_name, batches(target_pop))
 
-    def __connect_thalamic_population(self, edges_grp: h5py.Group) -> None:
+    def __connect_thalamic_population(self, edges_grp: h5py.Group, thalamus_name: str) -> None:
         """Connects the thalamic population to the neuronal populations."""
 
         def batches() -> Iterator[tuple]:
@@ -741,7 +745,7 @@ class SonataNetworkFromConfig:
                     self.delay_th_mean * self.delay_th_rel_std,
                 )
 
-        self.__write_edge_population(edges_grp, self.thalamus_name, self.population_name, batches())
+        self.__write_edge_population(edges_grp, thalamus_name, self.population_name, batches())
 
     def __fixed_total_number(
         self,
@@ -861,7 +865,9 @@ class SonataNetworkFromConfig:
         """Writes node sets for each neuronal population, for excitatory and
         inhibitory neurons, and for each node population.
         """
-        node_sets = {name: {"population": name} for name in self.node_populations}
+        node_sets: dict[str, dict[str, str] | list[str]] = {
+            name: {"population": name} for name in self.node_populations
+        }
         if self.background_name is not None:
             # compound node set of all background populations
             node_sets[self.background_name] = self.__background_population_names()

@@ -253,7 +253,7 @@ class PD14NetworkWriteScanConfig(ScanConfig):
         },
     )
 
-    point_neuron_populations: dict[str, PointNeuronPopulationUnion] = Field(
+    point_neuron_populations: dict[str, PointNeuronPopulationUnion] = Field(  # ty:ignore[no-matching-overload]
         default_factory=dict,
         title="Point neuron populations",
         description="Neuronal populations of the network, keyed by block name.",
@@ -268,7 +268,7 @@ class PD14NetworkWriteScanConfig(ScanConfig):
 
     pathway_connection_probabilities: dict[
         str, Annotated[PathwayConnectionProbability, Discriminator("type")]
-    ] = Field(
+    ] = Field(  # ty:ignore[no-matching-overload]
         default_factory=dict,
         title="Pathway connection probabilities",
         description="Connection probabilities between populations, keyed by block name. Pathways"
