@@ -124,3 +124,25 @@ def make_efeature_extraction_config(*protocols) -> EModelEFeatureExtractionScanC
             selection=SelectEFeaturesByProtocol(protocols=protocols)
         ),
     )
+
+
+def emodel_optimisation_scan_data(**optimization_settings) -> dict:
+    """A valid ``EModelOptimizationScanConfig`` JSON, scanning ``optimization_settings``."""
+    ion_channel_model = {"id_str": "00000000-0000-0000-0000-000000000004"}
+    return {
+        "type": "EModelOptimizationScanConfig",
+        "info": {"campaign_name": "c", "campaign_description": "d"},
+        "initialize": {
+            "emodel": "L5PC",
+            "etype": {"id_str": "00000000-0000-0000-0000-000000000001"},
+        },
+        "target_efeatures": {"task_result": {"id_str": "00000000-0000-0000-0000-000000000002"}},
+        "morphology": {"cell_morphology": {"id_str": "00000000-0000-0000-0000-000000000003"}},
+        "emodel_optimisation_parameters": {
+            "mechanisms": {
+                "ion_channel_models": [ion_channel_model],
+                "mechanism_regions": {"somatic": [{"ion_channel_model": ion_channel_model}]},
+            }
+        },
+        "optimization_settings": optimization_settings,
+    }

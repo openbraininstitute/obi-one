@@ -9,6 +9,7 @@ from pydantic import (
     model_validator,
 )
 
+from obi_one.core.exception import ConfigValidationError
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.units import Units
 from obi_one.scientific.blocks.stimuli.spike.base import ChunkedSpikeStimulus
@@ -154,7 +155,7 @@ class SinusoidalPoissonSpikeStimulus(ChunkedSpikeStimulus):
                 f"Sinusoidal Poisson input exceeds maximum allowed number of spikes "
                 f"({MAX_POISSON_SPIKE_LIMIT})!"
             )
-            raise ValueError(msg)
+            raise ConfigValidationError(msg)
 
         phase_rad = np.deg2rad(self.phase_degrees)
 
