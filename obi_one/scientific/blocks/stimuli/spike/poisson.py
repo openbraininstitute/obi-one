@@ -73,7 +73,7 @@ class PoissonSpikeStimulus(ChunkedSpikeStimulus):
             > MAX_POISSON_SPIKE_LIMIT
         ):
             msg = (
-                f"Poisson input exceeds maximum allowed nunmber of spikes "
+                f"Poisson input exceeds maximum allowed number of spikes "
                 f"({MAX_POISSON_SPIKE_LIMIT})!"
             )
             raise ConfigValidationError(msg)
