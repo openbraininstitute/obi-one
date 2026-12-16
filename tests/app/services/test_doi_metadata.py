@@ -12,6 +12,7 @@ from app.services.doi_metadata import (
     _extract_authors,
     _extract_publication_year,
     fetch_publication_metadata,
+    strip_jats_markup,
 )
 
 DOI = "10.1038/nature12345"
@@ -90,6 +91,24 @@ class TestFetchPublicationMetadata:
 
         assert exc_info.value.http_status_code == HTTPStatus.BAD_GATEWAY
 
+    def test_jats_markup_is_stripped_from_the_abstract(self):
+        """A structured Crossref abstract keeps the text of all its sections."""
+        abstract = (
+            "<jats:sec><jats:title>Background</jats:title>"
+            "<jats:p>Detailed <jats:italic>biophysical</jats:italic> models.</jats:p></jats:sec>"
+            "<jats:sec><jats:title>Results</jats:title>"
+            "<jats:p>Faster by 10<jats:sup>2</jats:sup>.</jats:p></jats:sec>"
+        )
+        response = {"message": {**CROSSREF_RESPONSE_JSON["message"], "abstract": abstract}}
+        http_client = MagicMock()
+        http_client.request.return_value = _make_response(200, response)
+
+        result = fetch_publication_metadata(doi=DOI, http_client=http_client)
+
+        assert result["abstract"] == (
+            "Background\n\nDetailed biophysical models.\n\nResults\n\nFaster by 10^2."
+        )
+
     def test_missing_optional_fields(self):
         """Missing title, authors, year, and abstract return None."""
         minimal_response = {
@@ -158,3 +177,155 @@ class TestExtractPublicationYear:
     def test_returns_none_for_empty_date_parts(self):
         message = {"published-print": {"date-parts": [[]]}}
         assert _extract_publication_year(message) is None
+
+
+class TestStripJatsMarkup:
+    def test_top_level_title_is_dropped(self):
+        text = "<jats:title>Abstract</jats:title>\n<jats:p>Detailed biophysical models.</jats:p>"
+
+        assert strip_jats_markup(text) == "Detailed biophysical models."
+
+    def test_top_level_title_with_inline_markup_is_dropped(self):
+        text = (
+            "<jats:title>The <jats:italic>in vivo</jats:italic> model</jats:title>"
+            "<jats:p>Text.</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "Text."
+
+    def test_unclosed_title_does_not_swallow_the_text_after_it(self):
+        assert strip_jats_markup("<jats:title>Abstract<jats:p>Text.</jats:p>") == "Text."
+
+    def test_structured_abstract_keeps_every_section_with_its_title(self):
+        text = (
+            "<jats:sec><jats:title>Background</jats:title><jats:p>First.</jats:p></jats:sec>"
+            "<jats:sec><jats:title>Methods</jats:title><jats:p>Second.</jats:p></jats:sec>"
+        )
+
+        assert strip_jats_markup(text) == "Background\n\nFirst.\n\nMethods\n\nSecond."
+
+    def test_only_the_top_level_title_is_dropped_from_a_structured_abstract(self):
+        text = (
+            "<jats:title>Abstract</jats:title>"
+            "<jats:sec><jats:title>Background</jats:title><jats:p>First.</jats:p></jats:sec>"
+            "<jats:sec><jats:title>Methods</jats:title><jats:p>Second.</jats:p></jats:sec>"
+        )
+
+        assert strip_jats_markup(text) == "Background\n\nFirst.\n\nMethods\n\nSecond."
+
+    def test_titles_of_nested_sections_are_kept(self):
+        text = (
+            "<jats:sec><jats:title>Methods</jats:title>"
+            "<jats:sec><jats:title>Cells</jats:title><jats:p>Text.</jats:p></jats:sec>"
+            "<jats:p>After.</jats:p></jats:sec>"
+        )
+
+        assert strip_jats_markup(text) == "Methods\n\nCells\n\nText.\n\nAfter."
+
+    def test_title_after_the_sections_closed_is_top_level_again(self):
+        text = (
+            "<jats:sec><jats:title>Methods</jats:title><jats:p>Text.</jats:p></jats:sec>"
+            "<jats:title>Note</jats:title><jats:p>End.</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "Methods\n\nText.\n\nEnd."
+
+    def test_inline_markup_joins_the_surrounding_words(self):
+        text = (
+            "<jats:p>CO<jats:sub>2</jats:sub> at 10<jats:sup>-3</jats:sup> M, in "
+            "<jats:italic>vivo</jats:italic>; see "
+            '<jats:ext-link xlink:href="https://example.org">the site</jats:ext-link>.</jats:p>'
+        )
+
+        assert strip_jats_markup(text) == "CO_2 at 10^{-3} M, in vivo; see the site."
+
+    def test_superscripts_and_subscripts_become_markers(self):
+        text = "<jats:p>10<jats:sup>3</jats:sup> and H<jats:sub>2</jats:sub>O.</jats:p>"
+
+        assert strip_jats_markup(text) == "10^3 and H_2O."
+
+    def test_several_characters_in_a_marker_are_wrapped_in_braces(self):
+        text = (
+            "<jats:p>x<jats:sup><jats:italic>n</jats:italic>+1</jats:sup>, "
+            "memory<jats:sup>6,7</jats:sup>, ref<jats:sub>1\u20133</jats:sub>.</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "x^{n+1}, memory^{6,7}, ref_{1\u20133}."
+
+    def test_citations_are_glued_to_the_word_before_them(self):
+        """Publishers indent such elements on their own lines; that is not a space."""
+        text = (
+            "<jats:p>are worms\n  <jats:sup>1\u20133</jats:sup>\n  , sea squirts\n"
+            "  <jats:sup>4</jats:sup>\n  and comb jellies</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "are worms^{1\u20133}, sea squirts^4 and comb jellies"
+
+    def test_whitespace_after_a_marker_is_dropped_before_a_dash(self):
+        text = (
+            "<jats:p>(10\n  <jats:sup>3</jats:sup>\n  \u201310\n  <jats:sup>4</jats:sup>\n"
+            "  synapses)</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "(10^3\u201310^4 synapses)"
+
+    def test_whitespace_after_a_marker_stays_before_an_opening_bracket(self):
+        text = "<jats:p>comb jellies\n  <jats:sup>5</jats:sup>\n  (10 synapses)</jats:p>"
+
+        assert strip_jats_markup(text) == "comb jellies^5 (10 synapses)"
+
+    def test_whitespace_after_a_marker_is_kept_across_an_inline_element(self):
+        text = "<jats:p>x<jats:sup>2</jats:sup> <jats:italic>and</jats:italic> y</jats:p>"
+
+        assert strip_jats_markup(text) == "x^2 and y"
+
+    def test_nested_markers_are_one_marker(self):
+        text = "<jats:p>a<jats:sup>b<jats:sup>c</jats:sup></jats:sup> d</jats:p>"
+
+        assert strip_jats_markup(text) == "a^{bc} d"
+
+    def test_empty_marker_is_dropped(self):
+        assert strip_jats_markup("<jats:p>a <jats:sup> </jats:sup> b</jats:p>") == "a b"
+
+    def test_unclosed_marker_ends_with_its_paragraph(self):
+        text = "<jats:p>end<jats:sup>2</jats:p><jats:p>next</jats:p>"
+
+        assert strip_jats_markup(text) == "end^2\n\nnext"
+
+    def test_stray_closing_marker_is_ignored(self):
+        assert strip_jats_markup("<jats:p>a</jats:sup> b</jats:p>") == "a b"
+
+    def test_nested_inline_markup(self):
+        text = (
+            "<jats:p>A <jats:bold><jats:italic>very</jats:italic> nested</jats:bold> case.</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "A very nested case."
+
+    def test_character_references_are_decoded(self):
+        text = "<jats:p>p &lt; 0.05 &amp; n&#160;=&#160;12 &#x3b1;-cells</jats:p>"
+
+        assert strip_jats_markup(text) == "p < 0.05 & n = 12 \u03b1-cells"
+
+    def test_whitespace_between_elements_is_collapsed(self):
+        text = "<jats:sec>\n  <jats:p>\n    Spread   over\n    lines.\n  </jats:p>\n</jats:sec>"
+
+        assert strip_jats_markup(text) == "Spread over lines."
+
+    def test_line_break_starts_a_new_paragraph(self):
+        assert strip_jats_markup("<jats:p>one<jats:break/>two</jats:p>") == "one\n\ntwo"
+
+    def test_plain_text_and_html_are_handled(self):
+        assert strip_jats_markup("No markup here.") == "No markup here."
+        assert strip_jats_markup("<p>One.</p><p>Two <i>and</i> three.</p>") == (
+            "One.\n\nTwo and three."
+        )
+
+    def test_unbalanced_markup_keeps_the_text(self):
+        assert strip_jats_markup("<jats:p>Open <jats:italic>never closed") == "Open never closed"
+
+    @pytest.mark.parametrize(
+        "text", [None, "", "   ", "<jats:p> </jats:p>", "<jats:title>Abstract</jats:title>"]
+    )
+    def test_no_text_returns_none(self, text):
+        assert strip_jats_markup(text) is None
