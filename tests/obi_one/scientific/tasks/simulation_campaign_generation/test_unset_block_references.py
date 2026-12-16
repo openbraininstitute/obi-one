@@ -267,12 +267,8 @@ class TestUnsetReferencesResolveToTheDefault:
     """Whatever the mechanism, an unset reference must end up naming the default neuron set."""
 
     @pytest.mark.parametrize("name", CIRCUIT_STIMULI)
-    def test_stimulus_targets_the_default_neuron_set(self, name, circuit, tmp_path):
-        config = build_config(
-            CircuitSimulationSingleConfig, circuit=circuit, blocks={"Stim": _block(name)}
-        )
-
-        result = generate(config, tmp_path)
+    def test_stimulus_targets_the_default_neuron_set(self, name, untargeted_stimulus):
+        _, result = untargeted_stimulus(name)
 
         assert _input_entry(result, "Stim")["node_set"] == DEFAULT_BIOPHYSICAL_NODE_SET
 
@@ -362,20 +358,9 @@ class TestUnsetReferencesResolveToTheDefault:
             assert reference.block_name == expected
 
     @pytest.mark.parametrize("name", MORPHOLOGY_LOCATIONS)
-    def test_morphology_locations_target_the_default_neuron_set(
-        self, name, morphology_circuit, tmp_path
-    ):
-        locations = _block(name)
-        config = build_config(
-            CircuitSimulationSingleConfig,
-            circuit=morphology_circuit,
-            blocks={
-                "Locations": locations,
-                "Clamp": lambda: ConstantCurrentClampSomaticStimulus(neuron_set=locations.ref),
-            },
-        )
-
-        generate(config, tmp_path)
+    def test_morphology_locations_target_the_default_neuron_set(self, name, generated_locations):
+        assert _block(name).neuron_set is None
+        config, _ = generated_locations(name)
 
         assert config.morphology_locations["Locations"].neuron_set.block_name == (
             DEFAULT_BIOPHYSICAL_NODE_SET
@@ -417,12 +402,8 @@ class TestNoDanglingNodeSetReferences:
     """
 
     @pytest.mark.parametrize("name", CIRCUIT_STIMULI)
-    def test_a_single_untargeted_stimulus_leaves_nothing_dangling(self, name, circuit, tmp_path):
-        config = build_config(
-            CircuitSimulationSingleConfig, circuit=circuit, blocks={"Stim": _block(name)}
-        )
-
-        result = generate(config, tmp_path)
+    def test_a_single_untargeted_stimulus_leaves_nothing_dangling(self, name, untargeted_stimulus):
+        _, result = untargeted_stimulus(name)
 
         assert result.dangling_node_sets() == set()
 
@@ -637,13 +618,9 @@ class TestUnsetTimestampsAndDistributions:
 
     @pytest.mark.parametrize("name", CIRCUIT_STIMULI)
     def test_an_unset_timestamps_reference_starts_the_stimulus_at_zero(
-        self, name, circuit, tmp_path
+        self, name, untargeted_stimulus
     ):
-        config = build_config(
-            CircuitSimulationSingleConfig, circuit=circuit, blocks={"Stim": _block(name)}
-        )
-
-        result = generate(config, tmp_path)
+        _, result = untargeted_stimulus(name)
 
         assert _input_entry(result, "Stim")["delay"] == pytest.approx(0.0)
 
@@ -691,14 +668,10 @@ class TestUnsetTimestampsAndDistributions:
         ],
     )
     def test_a_distribution_driven_stimulus_generates_without_a_distribution(
-        self, name, circuit, tmp_path
+        self, name, untargeted_stimulus
     ):
         """These stimuli fall back to their own distribution rather than failing."""
-        config = build_config(
-            CircuitSimulationSingleConfig, circuit=circuit, blocks={"Stim": _block(name)}
-        )
-
-        result = generate(config, tmp_path)
+        config, result = untargeted_stimulus(name)
 
         assert config.stimuli["Stim"].distribution is None
         assert result.inputs["Stim"]["spike_file"] == "Stim_spikes.h5"
