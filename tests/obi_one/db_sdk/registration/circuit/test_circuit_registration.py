@@ -950,6 +950,7 @@ def test_register_circuit_dry_run():
             target_simulator="NEURON",
             skip_additional_assets=True,
             dry_run=True,
+            skip_validation=True,
         )
 
     assert result is not None
@@ -983,6 +984,7 @@ def test_register_circuit_registers_entity():
             subject=subject,
             target_simulator="NEURON",
             dry_run=False,
+            skip_validation=True,
         )
 
     assert result is registered
@@ -1324,6 +1326,7 @@ def test_register_circuit_with_derivation():
             parent=parent,
             derivation_type="circuit_extraction",
             dry_run=False,
+            skip_validation=True,
         )
 
     mock_derivation.assert_called_once()
@@ -1357,6 +1360,7 @@ def test_register_circuit_skip_additional_assets():
             target_simulator="NEURON",
             skip_additional_assets=True,
             dry_run=False,
+            skip_validation=True,
         )
 
     mock_gen.assert_not_called()
@@ -1534,6 +1538,7 @@ def test_register_circuit_from_compressed_gz_dry_run(tmp_path):
             target_simulator="NEURON",
             skip_additional_assets=True,
             dry_run=True,
+            skip_validation=True,
         )
 
     assert result is not None
@@ -2539,6 +2544,7 @@ def test_register_circuit_preserves_parent_and_inherited_emodel_derivations():
             parent=parent,
             derivation_type="circuit_extraction",
             skip_additional_assets=True,
+            skip_validation=True,
         )
 
     assert mock_derivation.call_count == 2
@@ -2580,6 +2586,7 @@ def test_register_circuit_dry_run_with_parent_queries_inherited_derivations():
             derivation_type="circuit_extraction",
             skip_additional_assets=True,
             dry_run=True,
+            skip_validation=True,
         )
 
     mock_derivation.assert_called_once()
@@ -2626,6 +2633,7 @@ def test_register_circuit_ignores_parent_derivation_without_source():
             parent=parent,
             derivation_type="circuit_extraction",
             skip_additional_assets=True,
+            skip_validation=True,
         )
 
     mock_derivation.assert_called_once()
@@ -2668,6 +2676,7 @@ def test_register_circuit_registers_explicit_derivation_source():
             derived_from_emodel=emodel,
             derivation_label="hoc:cADpyr_L5TPC",
             skip_additional_assets=True,
+            skip_validation=True,
         )
 
     mock_derivation.assert_called_once()
@@ -2712,6 +2721,7 @@ def test_register_circuit_registers_multiple_emodel_derivations():
             derived_from_emodel=[emodel_a, emodel_b],
             derivation_label=["hoc:mdl_a", "hoc:mdl_b"],
             skip_additional_assets=True,
+            skip_validation=True,
         )
 
     assert mock_derivation.call_count == 2
