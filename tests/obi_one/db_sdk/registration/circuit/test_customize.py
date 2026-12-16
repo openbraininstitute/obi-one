@@ -70,6 +70,34 @@ class TestCustomizeCircuitWithRemoteValidation:
         assert kwargs["license"] is parent.license
         assert kwargs["dry_run"] is False
 
+    def test_staged_circuit_exists_while_registering_and_is_removed_after(self, tmp_path):
+        staged = []
+
+        def stage(_client, *, output_dir: Path, **_kwargs) -> Path:
+            config = output_dir / "circuit_config.json"
+            config.write_text("{}")
+            staged.append(config)
+            return config
+
+        def register(_client, config_path: Path, **_kwargs):
+            assert config_path.is_file()
+            return (MagicMock(), uuid4())
+
+        with (
+            patch(VALIDATE, return_value=[]),
+            patch(STAGE, side_effect=stage),
+            patch(REGISTER, side_effect=register),
+        ):
+            customize_circuit_with_remote_validation(
+                MagicMock(),
+                _active_parent(),
+                obi_one_client=MagicMock(),
+                name="custom",
+                node_sets_override=tmp_path / "node_sets.json",
+            )
+
+        assert not staged[0].exists()
+
     def test_parent_id_is_resolved(self, tmp_path):
         client, parent = MagicMock(), _active_parent()
         client.get_entity.return_value = parent

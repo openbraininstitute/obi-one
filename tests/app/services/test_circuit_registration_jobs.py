@@ -9,6 +9,7 @@ from app.services.resource_estimation.circuit_extraction import (
 )
 from app.services.resource_estimation.circuit_registration_jobs import (
     count_circuit_synapses,
+    estimate_asset_job_resources,
     estimate_circuit_job_resources,
 )
 from obi_one.db_sdk.registration.circuit.launch_jobs import (
@@ -44,8 +45,23 @@ class TestEstimateCircuitJobResources:
 
         resources = estimate_circuit_job_resources(136_000_000, minimum=minimum)
 
-        assert resources.cores >= minimum.cores
-        assert resources.memory_gb > minimum.memory_gb
+        # 9.6 GB needed: the smallest 4-core machine with more than that
+        assert (resources.cores, resources.memory_gb) == (4, 16)
+
+    def test_time_limit_is_never_below_the_minimum(self):
+        minimum = JobResources(cores=1, memory_gb=8, timelimit="05:30")
+
+        resources = estimate_circuit_job_resources(1_000, minimum=minimum)
+
+        assert resources.timelimit == "06:00"
+
+    def test_time_limit_is_the_estimate_plus_an_hour(self):
+        # 80M synapses: 0.84 h estimated, 1.68 h with the model's margin
+        resources = estimate_circuit_job_resources(
+            80_000_000, minimum=ASSET_GENERATION_JOB_RESOURCES
+        )
+
+        assert resources.timelimit == "03:00"
 
     def test_extra_storage_in_steps_of_50_gb(self):
         # 1 + 80M * 3.9e-7 = 32.2 GB
@@ -68,6 +84,7 @@ class TestEstimateCircuitJobResources:
         )
         assert "largest machine" in caplog.text
         assert "limit of 24 h" in caplog.text
+        assert "limit of 200 GB" in caplog.text
 
 
 class TestCountCircuitSynapses:
@@ -87,3 +104,23 @@ class TestCountCircuitSynapses:
         kwargs = mock_metrics.call_args.kwargs
         assert kwargs["circuit_id"] == str(circuit_id)
         assert kwargs["db_client"] is db_client
+
+
+class TestEstimateAssetJobResources:
+    def test_uses_the_synapse_count(self):
+        with patch(f"{MODULE}.count_circuit_synapses", return_value=560_000_000):
+            resources = estimate_asset_job_resources(MagicMock(), uuid4())
+
+        assert resources == JobResources(
+            cores=8, memory_gb=32, timelimit="13:00", extra_storage_gb=200
+        )
+
+    def test_falls_back_to_the_default_resources_and_logs_the_error(self, caplog):
+        circuit_id = uuid4()
+
+        with patch(f"{MODULE}.count_circuit_synapses", side_effect=KeyError("missing property")):
+            resources = estimate_asset_job_resources(MagicMock(), circuit_id)
+
+        assert resources == ASSET_GENERATION_JOB_RESOURCES
+        assert str(circuit_id) in caplog.text
+        assert "KeyError" in caplog.text

@@ -28,6 +28,11 @@ def log_timing(stage: str) -> Generator[None, None, None]:
 class BenchmarkTracker:
     """Tracks benchmarks across multiple sections and outputs summary to stdout.
 
+    Sections are only recorded after ``start_tracking()``, which a process that runs a single
+    job and reports on it calls at its start (the launch scripts and tasks). Anywhere else, for
+    example in the API, ``section()`` does nothing, since its state and the memory it reads are
+    process-wide.
+
     A section opened inside another one is recorded under its path (``outer/inner``) with
     its ``parent``, and only top-level sections count towards the summary's benchmarked
     time, so nested time is not counted twice. Sections must be opened one after another,
@@ -86,6 +91,7 @@ class BenchmarkTracker:
         """Context manager for benchmarking a code section.
 
         Memory counts the processes the section starts too, such as an MPI job's processes.
+        Does nothing unless benchmarking is enabled and ``start_tracking()`` was called.
 
         Args:
             name: Name of the section being benchmarked
@@ -96,8 +102,8 @@ class BenchmarkTracker:
                 # code to benchmark
                 process_data()
         """
-        # If benchmarking is disabled, just yield without doing anything
-        if not cls._enabled:
+        # Without an enabled and started tracking session, just yield without doing anything
+        if not cls._enabled or cls._start_time is None:
             yield
             return
 

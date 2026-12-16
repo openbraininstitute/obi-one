@@ -2254,6 +2254,7 @@ def test_generate_additional_records_a_benchmark_section_per_asset(tmp_path):
     was_enabled = BenchmarkTracker.is_enabled()
     BenchmarkTracker.reset()
     BenchmarkTracker.enable()
+    BenchmarkTracker.start_tracking()
     try:
         with (
             patch("obi_one.db_sdk.registration.circuit.generate.generate_compressed_circuit_asset"),
@@ -2281,6 +2282,42 @@ def test_generate_additional_records_a_benchmark_section_per_asset(tmp_path):
         BenchmarkTracker.reset()
         if not was_enabled:
             BenchmarkTracker.disable()
+
+
+def test_generate_additional_records_nothing_without_a_tracking_session(tmp_path):
+    """In the API, register_circuit runs in request threads and no job started tracking."""
+    from obi_one.utils.benchmark import BenchmarkTracker  # ruff: ignore[import-outside-top-level]
+
+    circuit_dir = tmp_path / "my_circuit"
+    circuit_dir.mkdir()
+    config = circuit_dir / "circuit_config.json"
+    config.write_text("{}")
+    circuit_entity = MagicMock()
+    circuit_entity.id = "circuit-1"
+    circuit_entity.assets = []
+    circuit_entity.name = "my_circuit"
+    BenchmarkTracker.reset()
+    BenchmarkTracker.enable()
+    try:
+        with (
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_compressed_circuit_asset"),
+            patch(
+                "obi_one.db_sdk.registration.circuit.generate.generate_connectivity_matrix_asset",
+                return_value=(MagicMock(), MagicMock(), "edges"),
+            ),
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_connectivity_plot_assets"),
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_overview_image_asset"),
+        ):
+            generate_additional_circuit_assets(
+                circuit_path=config,
+                edge_population="edges",
+                circuit_entity=circuit_entity,
+                force=True,
+                include_overview_images=True,
+            )
+        assert BenchmarkTracker._benchmarks == {}
+    finally:
+        BenchmarkTracker.reset()
 
 
 def test_generate_additional_image_failures_do_not_abort(tmp_path):

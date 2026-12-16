@@ -13,9 +13,10 @@ from obi_one.utils.benchmark import BenchmarkTracker
 
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]
 def _reset_tracker():
-    """Reset and enable BenchmarkTracker before each test."""
+    """Reset BenchmarkTracker and start a tracking session before each test."""
     BenchmarkTracker.reset()
     BenchmarkTracker.enable()
+    BenchmarkTracker.start_tracking()
     yield
     BenchmarkTracker.reset()
     BenchmarkTracker.enable()
@@ -73,9 +74,27 @@ def test_start_tracking():
 
 
 def test_start_tracking_disabled():
+    BenchmarkTracker.reset()
     BenchmarkTracker.disable()
     BenchmarkTracker.start_tracking()
     assert BenchmarkTracker._start_time is None
+
+
+def test_section_without_started_tracking_is_noop():
+    """E.g. in the API, where no job starts a tracking session."""
+    BenchmarkTracker.reset()
+    with BenchmarkTracker.section("not_tracked"), BenchmarkTracker.section("nested"):
+        pass
+    assert BenchmarkTracker._benchmarks == {}
+    assert BenchmarkTracker._open_sections == []
+
+
+def test_section_is_recorded_once_tracking_is_started():
+    BenchmarkTracker.reset()
+    BenchmarkTracker.start_tracking()
+    with BenchmarkTracker.section("tracked"):
+        pass
+    assert "tracked" in BenchmarkTracker._benchmarks
 
 
 def test_print_summary_logs_json(caplog):
@@ -95,6 +114,18 @@ def test_print_summary_logs_json(caplog):
     assert "total_execution_time_s" in summary
     assert "unbenchmarked_time_s" in summary
     assert "unbenchmarked_percentage" in summary
+
+
+def test_print_summary_without_started_tracking(caplog):
+    BenchmarkTracker.reset()
+    BenchmarkTracker._benchmarks = {"a": {"duration_s": 1.0}}
+    with caplog.at_level("INFO", logger="obi_one.utils.benchmark"):
+        BenchmarkTracker.print_summary()
+    summary_lines = [r.message for r in caplog.records if "[BENCHMARK SUMMARY]" in r.message]
+    summary = json.loads(summary_lines[0].replace("[BENCHMARK SUMMARY] ", ""))
+    assert summary["benchmarked_time_s"] == pytest.approx(1.0)
+    assert "total_execution_time_s" not in summary
+    assert "unbenchmarked_time_s" not in summary
 
 
 def test_print_summary_disabled(caplog):

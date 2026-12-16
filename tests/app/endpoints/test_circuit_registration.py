@@ -18,7 +18,10 @@ from obi_one.utils.io import extract_tar_gz
 @pytest.fixture
 def _small_circuit():
     """Size the asset-generation job for a small circuit, without reading circuit metrics."""
-    with patch("app.endpoints.circuit_helpers.count_circuit_synapses", return_value=1_000):
+    with patch(
+        "app.services.resource_estimation.circuit_registration_jobs.count_circuit_synapses",
+        return_value=1_000,
+    ):
         yield
 
 

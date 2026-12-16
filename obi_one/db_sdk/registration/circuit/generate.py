@@ -220,23 +220,24 @@ def _generate_overview_images(
             getattr(circuit_entity, "id", None),
         )
 
-    if sim_designer_image_path is None:
-        return
-    if force or not _entity_has_asset(circuit_entity, AssetLabel.simulation_designer_image):
-        try:
-            add_sim_designer_image_asset(
-                image_path=sim_designer_image_path,
-                output_dir=viz_dir,
-                client=client,
-                circuit_entity=circuit_entity,
+    # The sim-designer image is never generated, only registered when provided
+    if sim_designer_image_path is not None:
+        if force or not _entity_has_asset(circuit_entity, AssetLabel.simulation_designer_image):
+            try:
+                add_sim_designer_image_asset(
+                    image_path=sim_designer_image_path,
+                    output_dir=viz_dir,
+                    client=client,
+                    circuit_entity=circuit_entity,
+                )
+            except Exception as e:  # ruff: ignore[blind-except]
+                L.warning(f"Sim designer image asset registration failed: {e}")
+        else:
+            L.info(
+                "simulation_designer_image already present on circuit %s"
+                " — skipping sim-designer image",
+                getattr(circuit_entity, "id", None),
             )
-        except Exception as e:  # ruff: ignore[blind-except]
-            L.warning(f"Sim designer image asset registration failed: {e}")
-    else:
-        L.info(
-            "simulation_designer_image already present on circuit %s — skipping sim-designer image",
-            getattr(circuit_entity, "id", None),
-        )
 
 
 def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-many-branches]

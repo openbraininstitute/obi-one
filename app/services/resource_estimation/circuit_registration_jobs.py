@@ -22,7 +22,10 @@ from app.services.resource_estimation.circuit_extraction import (
     estimate_registration_storage_gb,
     get_required_cpu_memory_combo,
 )
-from obi_one.db_sdk.registration.circuit.launch_jobs import JobResources
+from obi_one.db_sdk.registration.circuit.launch_jobs import (
+    ASSET_GENERATION_JOB_RESOURCES,
+    JobResources,
+)
 from obi_one.scientific.library.circuit_constants import CircuitStatsLevelOfDetail
 from obi_one.scientific.library.circuit_metrics import get_circuit_metrics
 
@@ -49,12 +52,47 @@ def count_circuit_synapses(db_client: entitysdk.Client, circuit_id: UUID) -> int
     )
 
 
+def estimate_asset_job_resources(db_client: entitysdk.Client, circuit_id: UUID) -> JobResources:
+    """Estimate the resources of the asset-generation job of a circuit.
+
+    The job is usually started by the callback after validation, where nobody would see an
+    error. If the circuit's synapses cannot be counted, for whatever reason, the job gets its
+    fixed minimum resources instead of not being started at all.
+    """
+    try:
+        number_of_synapses = count_circuit_synapses(db_client, circuit_id)
+    except Exception:  # ruff: ignore[blind-except]
+        L.warning(
+            "Could not count the synapses of circuit %s, using the default asset job resources",
+            circuit_id,
+            exc_info=True,
+        )
+        return ASSET_GENERATION_JOB_RESOURCES
+    resources = estimate_circuit_job_resources(
+        number_of_synapses, minimum=ASSET_GENERATION_JOB_RESOURCES
+    )
+    L.info(
+        "Asset generation job resources for circuit %s (%d synapses): %s",
+        circuit_id,
+        number_of_synapses,
+        resources,
+    )
+    return resources
+
+
+def _hours(timelimit: str) -> int:
+    """Whole hours (rounded up) of a launch-system time limit given as ``HH:MM``."""
+    hours, minutes = timelimit.split(":")
+    return int(hours) + math.ceil(int(minutes) / 60)
+
+
 def estimate_circuit_job_resources(number_of_synapses: int, minimum: JobResources) -> JobResources:
     """Estimate the machine resources of a job for a circuit with ``number_of_synapses``.
 
-    The result never has less memory than ``minimum`` and always at least an hour. Circuits
-    beyond the largest machine, 24 h or the extra disk limit get those limits instead of being
-    rejected: the jobs are often started from callbacks, where nobody would see an error.
+    The result never has less memory or time than ``minimum``, and its time limit is the
+    estimated time plus an hour. Circuits beyond the largest machine, 24 h or the extra disk
+    limit get those limits instead of being rejected: the jobs are often started from
+    callbacks, where nobody would see an error.
     """
     memory_gb, time_h = estimate_registration_resources(number_of_synapses)
 
@@ -72,7 +110,7 @@ def estimate_circuit_job_resources(number_of_synapses: int, minimum: JobResource
     else:
         cores, memory = get_required_cpu_memory_combo(memory_gb, min_cpus=minimum.cores)
 
-    hours = math.ceil(1 + time_h)
+    hours = max(math.ceil(1 + time_h), _hours(minimum.timelimit))
     if hours > MAX_TIME_LIMIT_H:
         L.warning(
             "Circuit with %d synapses needs about %d h, using the limit of %d h",
@@ -85,10 +123,15 @@ def estimate_circuit_job_resources(number_of_synapses: int, minimum: JobResource
     storage_gb = estimate_registration_storage_gb(number_of_synapses)
     extra_storage_gb = None
     if storage_gb > DEFAULT_DISK_SPACE_LIMIT_GB:
-        extra_storage_gb = min(
-            math.ceil(storage_gb / EXTRA_STORAGE_STEP_GB) * EXTRA_STORAGE_STEP_GB,
-            EXTRA_DISK_SPACE_LIMIT_GB,
-        )
+        extra_storage_gb = math.ceil(storage_gb / EXTRA_STORAGE_STEP_GB) * EXTRA_STORAGE_STEP_GB
+        if extra_storage_gb > EXTRA_DISK_SPACE_LIMIT_GB:
+            L.warning(
+                "Circuit with %d synapses needs about %.0f GB of disk, using the limit of %d GB",
+                number_of_synapses,
+                storage_gb,
+                EXTRA_DISK_SPACE_LIMIT_GB,
+            )
+            extra_storage_gb = EXTRA_DISK_SPACE_LIMIT_GB
 
     return JobResources(
         cores=cores,

@@ -8,11 +8,9 @@ import httpx
 
 from app.config import settings
 from app.services.resource_estimation.circuit_registration_jobs import (
-    count_circuit_synapses,
-    estimate_circuit_job_resources,
+    estimate_asset_job_resources,
 )
 from obi_one.db_sdk.registration.circuit.launch_jobs import (
-    ASSET_GENERATION_JOB_RESOURCES,
     submit_circuit_asset_generation_job,
     submit_circuit_validation_job,
 )
@@ -86,10 +84,6 @@ def trigger_asset_generation_task(
     Returns:
         Launch-system job ID if accepted, otherwise ``None``.
     """
-    resources = estimate_circuit_job_resources(
-        count_circuit_synapses(db_client, circuit_id), minimum=ASSET_GENERATION_JOB_RESOURCES
-    )
-    L.info("Asset generation job resources for circuit %s: %s", circuit_id, resources)
     return submit_circuit_asset_generation_job(
         ls_client=ls_client,
         circuit_id=circuit_id,
@@ -99,5 +93,5 @@ def trigger_asset_generation_task(
         obi_one_repo=settings.OBI_ONE_REPO,
         app_version=settings.APP_VERSION,
         force=force,
-        resources=resources,
+        resources=estimate_asset_job_resources(db_client, circuit_id),
     )

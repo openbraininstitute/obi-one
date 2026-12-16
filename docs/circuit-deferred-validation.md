@@ -80,15 +80,16 @@ Not verified: that the activity is finalized before the job's success event fire
 
 - The size is the total number of chemical and electrical synapses from the circuit metrics, virtual and external sources included. The entity's `number_synapses` only counts synapses between non-virtual neurons and would underestimate circuits like rCA1 (0.8G of 9.9G).
 - Memory, time and extra disk come from the registration part of the circuit extraction model (`estimate_registration_resources`, `estimate_registration_storage_gb`, see `projects/benchmarks/resource_estimation_updates.md`). It was benchmarked with validation, upload and asset generation as one step, so it is on the safe side for the asset job alone.
-- The previous fixed allocation (2 cores, 16 GB) is the minimum, and the time limit is at least 2 h.
+- The previous fixed allocation (2 cores, 16 GB, 1 h) is the minimum. The time limit is the estimated time plus 1 h, so 2 h or more for any circuit with synapses.
+- If the circuit's synapses cannot be counted, the job gets the fixed minimum with a logged warning, instead of the callback failing and no job being started.
 - The validation job keeps its fixed allocation (1 core, 8 GB, 30 minutes), which manual tests showed to be sufficient for most circuits.
-- Circuits beyond the largest machine (currently 32 cores and 244 GB), 24 h or 200 GB of extra disk get those limits and a logged warning instead of an error, since a callback has no user waiting for one.
+- Circuits beyond the largest machine (currently 32 cores and 244 GB), 24 h or 200 GB of extra disk get those limits and a logged warning for each instead of an error, since a callback has no user waiting for one.
 - `submit_circuit_validation_job` and `submit_circuit_asset_generation_job` take a `JobResources` argument whose defaults are the fixed values, since `obi_one/db_sdk` must not import `app`.
 
 Open points:
 
 - The registration model is only measured up to about 730M synapses. Root circuits like nbS1 or rCA1 (about 10G) are extrapolated and capped.
-- A benchmark of the asset-generation job alone would allow a smaller estimate. Both jobs now log the time and peak memory of their steps with `BenchmarkTracker` (`[BENCHMARK]` lines and a `[BENCHMARK SUMMARY]` at the end): validation as a whole, and asset generation per step (staging, connectivity matrix, plots, overview images, compression). Each step is logged when it finishes, so a job killed at its time limit still shows the finished ones. The circuit's synapse count and the allocated resources are logged by the service when it submits the asset job. A first data point: compressing an rCA1 slice (11.75 GB edge file) took more than the previous 1 h limit.
+- A benchmark of the asset-generation job alone would allow a smaller estimate. Both jobs now log the time and peak memory of their steps with `BenchmarkTracker`, which only records after `start_tracking()` (so not in the API, where the memory it reads would be process-wide) (`[BENCHMARK]` lines and a `[BENCHMARK SUMMARY]` at the end): validation as a whole, and asset generation per step (staging, connectivity matrix, plots, overview images, compression). Each step is logged when it finishes, so a job killed at its time limit still shows the finished ones. The circuit's synapse count and the allocated resources are logged by the service when it submits the asset job. A first data point: compressing an rCA1 slice (11.75 GB edge file) took more than the previous 1 h limit.
 - The compression is single-threaded gzip at the highest level (`folder_compression/task.py`), so more cores do not speed it up. A lower compression level or parallel compression would.
 - The task-side callback (use case 2) would reuse the same estimate.
 - Task resources themselves are still estimated at submit time from the task config; moving validation and assets out of the task should simplify that estimate.
