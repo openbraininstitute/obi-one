@@ -8,7 +8,9 @@ import httpx
 import pytest
 
 from app.errors import ApiError, ApiErrorCode
+from app.services import doi_metadata
 from app.services.doi_metadata import (
+    MAX_ABSTRACT_LENGTH,
     _extract_authors,
     _extract_publication_year,
     fetch_publication_metadata,
@@ -315,11 +317,52 @@ class TestStripJatsMarkup:
     def test_line_break_starts_a_new_paragraph(self):
         assert strip_jats_markup("<jats:p>one<jats:break/>two</jats:p>") == "one\n\ntwo"
 
-    def test_plain_text_and_html_are_handled(self):
+    def test_plain_text_and_elements_without_a_prefix_are_handled(self):
         assert strip_jats_markup("No markup here.") == "No markup here."
         assert strip_jats_markup("<p>One.</p><p>Two <i>and</i> three.</p>") == (
             "One.\n\nTwo and three."
         )
+
+    def test_text_without_markup_only_has_its_whitespace_collapsed(self):
+        assert strip_jats_markup("One.\n\nTwo &amp; three.  ") == "One. Two & three."
+
+    def test_a_spaced_hyphen_after_a_marker_keeps_its_spaces(self):
+        text = "<jats:p>worms<jats:sup>1</jats:sup> - sea<jats:sup>2</jats:sup> -3 units</jats:p>"
+
+        assert strip_jats_markup(text) == "worms^1 - sea^2 -3 units"
+
+    def test_a_hyphen_right_after_a_marker_stays_glued_to_it(self):
+        assert strip_jats_markup("<jats:p>x<jats:sup>2</jats:sup>-3</jats:p>") == "x^2-3"
+
+    @pytest.mark.parametrize(
+        "text", [123, 1.5, True, ["<jats:p>x</jats:p>"], {"a": "b"}, b"<p>x</p>"]
+    )
+    def test_a_value_that_is_not_a_string_returns_none(self, text):
+        assert strip_jats_markup(text) is None
+
+    def test_an_abstract_at_the_size_limit_is_parsed(self):
+        text = "<jats:p>" + "a" * (MAX_ABSTRACT_LENGTH - len("<jats:p></jats:p>")) + "</jats:p>"
+        assert len(text) == MAX_ABSTRACT_LENGTH
+
+        assert strip_jats_markup(text) == "a" * (MAX_ABSTRACT_LENGTH - len("<jats:p></jats:p>"))
+
+    def test_an_abstract_over_the_size_limit_is_not_parsed(self, monkeypatch):
+        """html.parser is quadratic on some malformed input, so the length is limited first."""
+
+        def _fail(*_args, **_kwargs):
+            msg = "the parser must not run"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(doi_metadata.JatsTextExtractor, "feed", _fail)
+        text = "<jats:p>" + "a" * MAX_ABSTRACT_LENGTH + "</jats:p>"
+
+        assert strip_jats_markup(text) is None
+
+    def test_an_abstract_over_the_size_limit_is_logged(self, caplog):
+        with caplog.at_level("WARNING"):
+            strip_jats_markup("a" * (MAX_ABSTRACT_LENGTH + 1))
+
+        assert f"{MAX_ABSTRACT_LENGTH + 1} characters" in caplog.text
 
     def test_unbalanced_markup_keeps_the_text(self):
         assert strip_jats_markup("<jats:p>Open <jats:italic>never closed") == "Open never closed"

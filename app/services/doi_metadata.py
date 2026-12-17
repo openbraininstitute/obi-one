@@ -16,9 +16,14 @@ from app.logger import L
 
 CROSSREF_API_BASE_URL = "https://api.crossref.org"
 
+# Longest abstract, in characters, that is parsed. html.parser takes quadratic time on some
+# malformed input (about 2.5 s for 20,000 characters of repeated "<a "), and the markup comes
+# from the publisher. Abstracts are 1-3 thousand characters, including their markup.
+MAX_ABSTRACT_LENGTH = 20_000
+
 # Elements that start a new paragraph. Everything else (italic, links, cross-references, ...)
 # is inline, so its text joins the surrounding words.
-_BLOCK_ELEMENTS = frozenset(
+BLOCK_ELEMENTS = frozenset(
     {
         "abstract",
         "boxed-text",
@@ -35,14 +40,16 @@ _BLOCK_ELEMENTS = frozenset(
 )
 
 # Inline elements kept as markers, as they carry meaning in plain text: 10^3, CO_2.
-_MARKERS = {"sup": "^", "sub": "_"}
+MARKER_ELEMENTS = {"sup": "^", "sub": "_"}
 
-# Characters that, after a sup/sub, close the word it belongs to: "10^3 -10^4" is "10^3-10^4"
-_CLOSING_CHARACTERS = frozenset(",.;:!?)]}%-\u2013\u2014")
+# Characters that, after a sup/sub, close the word it belongs to, so the whitespace before them
+# is dropped: punctuation, closing brackets, % and the en and em dashes. A hyphen-minus is not
+# one: "worms^1 - sea" keeps its spaces.
+CLOSING_CHARACTERS = frozenset(",.;:!?)]}%\u2013\u2014")
 
 
-class _TextExtractor(HTMLParser):
-    """Collects the text of a JATS (or HTML) fragment, one paragraph per block element.
+class JatsTextExtractor(HTMLParser):
+    """Collects the text of a JATS fragment, one paragraph per block element.
 
     A title outside of any section is left out: it only labels the abstract ("Abstract"), and
     the publication has its own title. Section titles ("Methods") are kept. A title holds inline
@@ -55,10 +62,12 @@ class _TextExtractor(HTMLParser):
     needed: after one, it stays unless closing punctuation or a dash follows.
 
     HTMLParser rather than an XML parser: Crossref's fragments use a `jats:` prefix that is
-    never declared, and may contain unbalanced or HTML-style markup, which an XML parser rejects.
+    never declared, and may be unbalanced, which an XML parser rejects. Only JATS elements are
+    known as block elements, so other HTML (lists, divs, headings) is not split into paragraphs.
     """
 
     def __init__(self) -> None:
+        """Start with no text collected."""
         super().__init__(convert_charrefs=True)
         self.paragraphs: list[str] = []
         self._words: list[str] = []
@@ -108,25 +117,25 @@ class _TextExtractor(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list) -> None:  # ruff: ignore[unused-method-argument]
         name = self._local_name(tag)
-        if name in _BLOCK_ELEMENTS:
+        if name in BLOCK_ELEMENTS:
             self._end_paragraph()
             self._skipping_title = name == "title" and self._section_depth == 0
         if name == "sec":
             self._section_depth += 1
-        if name in _MARKERS:
+        if name in MARKER_ELEMENTS:
             if self._marker is None:
-                self._start_marked(_MARKERS[name])
+                self._start_marked(MARKER_ELEMENTS[name])
             else:
                 self._marked_depth += 1
 
     def handle_endtag(self, tag: str) -> None:
         name = self._local_name(tag)
-        if name in _BLOCK_ELEMENTS:
+        if name in BLOCK_ELEMENTS:
             self._end_paragraph()
             self._skipping_title = False
         if name == "sec":
             self._section_depth = max(self._section_depth - 1, 0)
-        if name in _MARKERS and self._marker is not None:
+        if name in MARKER_ELEMENTS and self._marker is not None:
             self._marked_depth -= 1
             if self._marked_depth == 0:
                 self._finish_marked()
@@ -146,7 +155,7 @@ class _TextExtractor(HTMLParser):
                 return
             self._after_marked = False
             self._pending_space = False
-            if had_space and data[0] not in _CLOSING_CHARACTERS:
+            if had_space and data[0] not in CLOSING_CHARACTERS:
                 data = " " + data
         self._words.append(data)
 
@@ -155,7 +164,7 @@ class _TextExtractor(HTMLParser):
         self._end_paragraph()
 
 
-def strip_jats_markup(text: str | None) -> str | None:
+def strip_jats_markup(text: object) -> str | None:
     """Reduce a Crossref abstract to plain text.
 
     Crossref returns abstracts as JATS XML, e.g. a title and a paragraph per section, with
@@ -164,12 +173,21 @@ def strip_jats_markup(text: str | None) -> str | None:
     label "Abstract", is dropped. Titles and paragraphs become separate paragraphs, separated by
     a blank line, and character references are decoded. Superscripts and subscripts are written
     with `^` and `_`, with braces around more than one character, e.g. `10^3`, `worms^{1-3}`.
+    The result is plain text, not HTML: text such as `&lt;b&gt;` comes out as `<b>`, so a
+    consumer that displays it as HTML has to escape it. Text without markup is kept, except
+    that whitespace is collapsed and character references are decoded.
 
-    Returns None when there is no text left.
+    Returns None when there is no text left, when `text` is not a string, and when it is longer
+    than MAX_ABSTRACT_LENGTH characters, which is not parsed.
     """
-    if text is None:
+    if not isinstance(text, str):
         return None
-    extractor = _TextExtractor()
+    if len(text) > MAX_ABSTRACT_LENGTH:
+        L.warning(
+            "Not parsing an abstract of %d characters (limit %d)", len(text), MAX_ABSTRACT_LENGTH
+        )
+        return None
+    extractor = JatsTextExtractor()
     extractor.feed(text)
     extractor.close()
     return "\n\n".join(extractor.paragraphs) or None
