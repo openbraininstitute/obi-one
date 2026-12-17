@@ -1,7 +1,8 @@
 import errno
 import logging
 import shutil
-from collections.abc import Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Final
 
@@ -14,6 +15,7 @@ from entitysdk.models.measurement_annotation import MeasurementKind
 from neurom.check.runner import CheckRunner
 from neurom.exceptions import NeuroMError
 
+from app.errors import invalid_config_error
 from app.schemas.morphology_format import MORPHOLOGY_EXTENSIONS, MorphologyExtension
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 from obi_one.scientific.library.morphology_metrics import (
@@ -28,6 +30,15 @@ class MorphologyFileError(ValueError):
     This is a property of the file, so callers may surface it as a validation error or, with
     the opt-in, keep the morphology as disqualified.
     """
+
+
+@contextmanager
+def file_errors_as_invalid_request() -> Generator[None]:
+    """Report a morphology that cannot be loaded, converted or analysed as a 422."""
+    try:
+        yield
+    except MorphologyFileError as err:
+        raise invalid_config_error(str(err)) from err
 
 
 DEFAULT_SINGLE_POINT_SOMA_BY_EXT: dict[MorphologyExtension, bool] = {

@@ -1,7 +1,6 @@
-from http import HTTPStatus
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import FileResponse
 
 from app.dependencies.auth import user_verified
@@ -10,7 +9,6 @@ from app.services import file as file_service, morphology as morphology_service
 from app.services.morphology import (
     ALLOWED_EXTENSIONS,
     DEFAULT_SINGLE_POINT_SOMA_BY_EXT,
-    MorphologyFileError,
 )
 
 router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(user_verified)])
@@ -44,7 +42,9 @@ def validate_neuron_file(
     else:
         single_point_soma_by_ext = DEFAULT_SINGLE_POINT_SOMA_BY_EXT
 
-    try:
+    # Server-side failures during conversion (OSError, e.g. a full disk) are not file errors:
+    # they propagate to the application catch-all and become a structured 500 (507).
+    with morphology_service.file_errors_as_invalid_request():
         morphology_service.load_morphio_morphology(input_morphology, raise_warnings=True)
         morphology_service.validate_soma_diameter(file_path=input_morphology)
         morphology = morphology_service.convert_morphology(
@@ -52,13 +52,6 @@ def validate_neuron_file(
             output_dir=input_morphology.parent,
             single_point_soma_by_ext=single_point_soma_by_ext,
         )
-    except MorphologyFileError as err:
-        raise HTTPException(
-            status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
-            detail={"code": "INVALID_REQUEST", "detail": str(err)},
-        ) from err
-    # Server-side failures during conversion (OSError, e.g. a full disk) propagate to the
-    # application catch-all and become a structured 500.
 
     zip_file = temp_dir / "morph_archive.zip"
     file_service.create_zip_file(
