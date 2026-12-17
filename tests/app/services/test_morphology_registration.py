@@ -1,3 +1,4 @@
+import math
 import uuid
 from unittest.mock import MagicMock
 
@@ -105,10 +106,13 @@ class TestBrainLocation:
             {"x": True, "y": 2, "z": 3},
             {"x": 1, "y": "2", "z": 3},
             {"x": 1, "y": 2, "z": None},
+            [math.nan, 1, 2],
+            [1, math.inf, 2],
+            {"x": 1, "y": 2, "z": -math.inf},
         ],
     )
     def test_non_numeric_coordinates_are_rejected(self, location):
-        with pytest.raises(ValidationError, match="coordinates must be numbers"):
+        with pytest.raises(ValidationError, match="coordinates must be finite numbers"):
             metadata(brain_location=location)
 
     @pytest.mark.parametrize("location", [{"x": 1, "y": 2}, {"x": 1, "y": 2, "z": 3, "w": 4}])

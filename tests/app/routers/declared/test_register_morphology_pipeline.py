@@ -687,6 +687,20 @@ def test_colon_is_kept_in_a_posix_file_name(client, sdk):
     assert sdk.uploaded_names == {"a:cell.h5", "a:cell.asc"}
 
 
+@pytest.mark.parametrize("coordinate", ["NaN", "Infinity", "-Infinity", "1e400"])
+def test_non_finite_brain_location_is_rejected(client, sdk, temp_root, coordinate):
+    """JSON parsing gives NaN and infinities for these, which are not coordinates."""
+    metadata = VALID_METADATA[:-1] + f', "brain_location": [{coordinate}, 1, 2]}}'
+
+    response = post(client, "cell.swc", read_morphology(".swc"), metadata)
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["details"][0]["loc"] == ["body", "metadata", "brain_location"]
+    assert "coordinates must be finite numbers" in response.json()["details"][0]["msg"]
+    assert sdk.registered == []
+    assert list(temp_root.iterdir()) == []
+
+
 def test_unknown_metadata_field_is_rejected(client, sdk):
     response = post(client, "cell.swc", read_morphology(".swc"), {"subjectid": str(uuid.uuid4())})
 
