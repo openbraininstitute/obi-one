@@ -326,7 +326,12 @@ class TestConvertMorphology:
         ("ext", "target"), [(".swc", ".asc"), (".swc", ".h5"), (".h5", ".swc")]
     )
     def test_failed_write_is_a_server_error(self, tmp_path, ext, target):
-        """morph-tool leaves a truncated .swc or .asc and raises a RuntimeError for .h5."""
+        """morph-tool leaves a truncated .swc or .asc and raises a RuntimeError for .h5.
+
+        morphio's HDF5 writer leaves objects open when it fails, so after the .h5 case the
+        interpreter prints "HDF5: infinite loop closing library" at exit. It is harmless: a failed
+        write keeps 3.46 kB and no file descriptor.
+        """
         input_file = self._input(tmp_path, ext)
 
         with (
