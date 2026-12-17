@@ -206,14 +206,12 @@ def _cached_path_length_measurement(
             for section in getattr(cache_entry, section_attr)
         ]
 
-    if label == "partition_asymmetry_length":
-        return [
-            _partition_asymmetry_length_from_cache(cache_entry, bifurcation)
-            for cache_entry in path_length_caches
-            for bifurcation in cache_entry.bifurcations
-        ]
-
-    return _CACHE_MISS
+    # The only cached metric that is not a section value: partition_asymmetry_length.
+    return [
+        _partition_asymmetry_length_from_cache(cache_entry, bifurcation)
+        for cache_entry in path_length_caches
+        for bifurcation in cache_entry.bifurcations
+    ]
 
 
 def _process_measurement(
