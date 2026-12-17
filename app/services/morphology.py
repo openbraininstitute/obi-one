@@ -35,8 +35,12 @@ DEFAULT_SINGLE_POINT_SOMA_BY_EXT: dict[MorphologyExtension, bool] = {
 }
 ALLOWED_EXTENSIONS: set[str] = set(MORPHOLOGY_EXTENSIONS)
 SOMA_RADIUS_THRESHOLD = 100.0
-# Metrics NeuroM cannot compute without a soma; for circularity it fails with an AttributeError.
+# Metrics NeuroM cannot compute without a soma.
 SOMA_METRICS: Final[frozenset[str]] = frozenset({"circularity", "length_fraction_above_soma"})
+# Metrics computed on the convex hull of the points projected on the xy plane. NeuroM's
+# convex_hull returns None when those points do not span an area (fewer than three, or
+# collinear), and the metric then fails on the hull's attributes.
+HULL_METRICS: Final[frozenset[str]] = frozenset({"circularity"})
 
 L = logging.getLogger(__name__)
 
@@ -226,8 +230,9 @@ def compute_morphology_metrics(
     """Compute the given metrics of a morphology, or all of them if none are given.
 
     Raises:
-        MorphologyFileError: when a metric cannot be computed for this morphology, e.g. one that
-            needs a soma for a morphology without one.
+        MorphologyFileError: when a metric cannot be computed for this morphology: one that
+            needs a soma for a morphology without one, or one computed on the convex hull of a
+            morphology whose points do not span an area on the xy plane.
     """
     metrics = list(metrics or MORPHOLOGY_METRICS)
     if len(neurom_morphology.soma.points) == 0 and (
@@ -240,6 +245,20 @@ def compute_morphology_metrics(
     except NeuroMError as e:
         msg = f"Morphology analysis failed: {e!s}"
         raise MorphologyFileError(msg) from e
+    except AttributeError as e:
+        hull_metrics = sorted(HULL_METRICS.intersection(metrics))
+        if not hull_metrics or not _is_missing_hull_error(e):
+            raise
+        msg = (
+            "The points of the morphology do not span an area on the xy plane, which "
+            f"{', '.join(hull_metrics)} require."
+        )
+        raise MorphologyFileError(msg) from e
+
+
+def _is_missing_hull_error(error: AttributeError) -> bool:
+    """Whether NeuroM failed on the convex hull it could not build (it returns None)."""
+    return error.obj is None and error.name in {"volume", "area"}
 
 
 def load_neurom_morphology(morphology_path: Path) -> neurom.core.Morphology:

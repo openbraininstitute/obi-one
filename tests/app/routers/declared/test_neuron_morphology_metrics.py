@@ -191,6 +191,27 @@ def test_get_soma_metrics_of_a_morphology_without_soma_are_rejected(
     assert response.json()["message"] == f"The morphology has no soma, which {missing} require."
 
 
+def test_get_circularity_of_a_morphology_without_an_area_is_rejected(
+    client, morphology_json, monkeypatch
+):
+    entitysdk_client_mock = make_sdk_client()
+    entitysdk_client_mock.get_entity.return_value = CellMorphology.model_validate(morphology_json)
+    # A soma and a dendrite along z: the points project onto a single point of the xy plane.
+    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(
+        b"1 1 0 0 0 1 -1\n2 3 0 0 10 1 1\n3 3 0 0 20 1 2\n"
+    )
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+
+    response = client.get(f"{ROUTE}/{uuid.uuid4()}")
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["error_code"] == "INVALID_REQUEST"
+    assert response.json()["message"] == (
+        "The points of the morphology do not span an area on the xy plane, which circularity "
+        "require."
+    )
+
+
 def test_get_other_metrics_of_a_morphology_without_soma(client, morphology_json, monkeypatch):
     entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = CellMorphology.model_validate(morphology_json)

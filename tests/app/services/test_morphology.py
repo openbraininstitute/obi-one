@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -477,3 +478,68 @@ def test_compute_morphology_metrics_other_errors_propagate(monkeypatch, tmp_path
 
     with pytest.raises(RuntimeError, match="crash"):
         compute_morphology_metrics(morphology, ["total_length"])
+
+
+# A soma at the origin with one dendrite: along z (its points project onto a single xy point),
+# in the xz plane (they project onto a line), or in the xy plane (they span an area).
+COLLINEAR_SWC = "1 1 0 0 0 1 -1\n2 3 0 0 10 1 1\n3 3 0 0 20 1 2\n"
+XZ_PLANE_SWC = "1 1 0 0 0 1 -1\n2 3 10 0 0 1 1\n3 3 10 0 10 1 2\n4 3 0 0 20 1 3\n"
+XY_PLANE_SWC = "1 1 0 0 0 1 -1\n2 3 10 0 0 1 1\n3 3 10 10 0 1 2\n4 3 0 20 0 1 3\n"
+NO_AREA_MESSAGE = (
+    "The points of the morphology do not span an area on the xy plane, which circularity require."
+)
+
+
+def _load_swc(tmp_path: Path, content: str):
+    path = tmp_path / "cell.swc"
+    path.write_text(content)
+    return load_neurom_morphology(path)
+
+
+class TestHullMetrics:
+    @pytest.mark.parametrize("content", [COLLINEAR_SWC, XZ_PLANE_SWC])
+    @pytest.mark.parametrize("metrics", [["circularity"], ["total_length", "circularity"], None])
+    def test_circularity_without_an_area_is_a_file_error(self, tmp_path, content, metrics):
+        morphology = _load_swc(tmp_path, content)
+
+        with pytest.raises(MorphologyFileError) as excinfo:
+            compute_morphology_metrics(morphology, metrics)
+
+        assert str(excinfo.value) == NO_AREA_MESSAGE
+
+    @pytest.mark.parametrize("content", [COLLINEAR_SWC, XZ_PLANE_SWC])
+    def test_other_metrics_of_a_morphology_without_an_area(self, tmp_path, content):
+        morphology = _load_swc(tmp_path, content)
+
+        result = compute_morphology_metrics(morphology, ["total_length", "number_of_sections"])
+
+        # NeuroM measures a neurite from its first point, not from the soma.
+        assert result.total_length == pytest.approx(
+            10.0 if content == COLLINEAR_SWC else 10.0 + 10.0 * 2**0.5
+        )
+        assert result.number_of_sections == 1
+
+    def test_circularity_of_a_flat_xy_morphology(self, tmp_path):
+        morphology = _load_swc(tmp_path, XY_PLANE_SWC)
+
+        result = compute_morphology_metrics(morphology, ["circularity"])
+
+        # The hull of the neurite points (10, 0), (10, 10), (0, 20) is a triangle of area 50.
+        perimeter = 10 + 10 * 2**0.5 + 10 * 5**0.5
+        assert result.circularity == pytest.approx(4 * math.pi * 50 / perimeter**2)
+
+    def test_other_attribute_errors_propagate(self, monkeypatch, tmp_path):
+        morphology = _load_swc(tmp_path, XY_PLANE_SWC)
+        monkeypatch.setattr("neurom.get", MagicMock(side_effect=AttributeError("unrelated")))
+
+        with pytest.raises(AttributeError, match="unrelated"):
+            compute_morphology_metrics(morphology, ["circularity"])
+
+    def test_hull_errors_of_other_metrics_propagate(self, monkeypatch, tmp_path):
+        morphology = _load_swc(tmp_path, XY_PLANE_SWC)
+        hull_error = AttributeError("'NoneType' object has no attribute 'volume'", obj=None)
+        hull_error.name = "volume"
+        monkeypatch.setattr("neurom.get", MagicMock(side_effect=hull_error))
+
+        with pytest.raises(AttributeError):
+            compute_morphology_metrics(morphology, ["total_length"])
