@@ -1,13 +1,11 @@
-from typing import Annotated, Literal, get_args
+from typing import Annotated
 
 from pydantic import BeforeValidator
 
-# The morphology file formats, as extensions and as format names (the extension without the dot).
-MorphologyExtension = Literal[".swc", ".h5", ".asc"]
+from obi_one.scientific.library.morphology_formats import MorphologyFormatName
 
+# A format name in a request, accepted in any case and with surrounding whitespace.
 MorphologyFormat = Annotated[
-    Literal["swc", "h5", "asc"],
+    MorphologyFormatName,
     BeforeValidator(lambda value: value.strip().lower() if isinstance(value, str) else value),
 ]
-
-MORPHOLOGY_EXTENSIONS: frozenset[MorphologyExtension] = frozenset(get_args(MorphologyExtension))

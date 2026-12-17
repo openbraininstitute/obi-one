@@ -18,7 +18,6 @@ from entitysdk.types import EntityLifecycleStatus
 
 from app.errors import ApiError, ApiErrorCode, invalid_config_error
 from app.logger import L
-from app.schemas.morphology_format import MORPHOLOGY_EXTENSIONS
 from app.schemas.morphology_registration import MorphologyMetadata, MorphologyRegistrationResponse
 from app.services.morphology import (
     DEFAULT_SINGLE_POINT_SOMA_BY_EXT,
@@ -35,6 +34,7 @@ from obi_one.db_sdk.registration.morphology.register import (
     upload_morphology_file,
     upload_morphology_files,
 )
+from obi_one.scientific.library.morphology_formats import MORPHOLOGY_EXTENSIONS
 
 
 def _find_reference[T: Identifiable](

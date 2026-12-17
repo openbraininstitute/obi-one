@@ -6,7 +6,7 @@ from entitysdk.types import EntityLifecycleStatus, RepairPipelineType
 from pydantic import BeforeValidator
 
 from app.schemas.base import Schema
-from app.schemas.morphology_format import MorphologyExtension
+from obi_one.scientific.library.morphology_formats import MorphologyExtension
 
 
 def _is_number(value: Any) -> bool:
