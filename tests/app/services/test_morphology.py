@@ -1,5 +1,9 @@
+import errno
 import math
+import re
+import shutil
 from pathlib import Path
+from typing import NamedTuple
 from unittest.mock import MagicMock, patch
 
 import morph_tool.exceptions
@@ -20,11 +24,21 @@ from app.services.morphology import (
     validate_soma_diameter,
 )
 
+from tests.utils import DATA_DIR, failing_writes
+
 _COLLECTOR = "app.services.morphology.morphio.WarningHandlerCollector"
 _MORPHOLOGY = "app.services.morphology.morphio.Morphology"
 _CHECK_WARNINGS = "app.services.morphology._check_warnings"
 _LOAD_MORPHOLOGY = "app.services.morphology.neurom.load_morphology"
 _MORPH_TOOL = "app.services.morphology.morph_tool.convert"
+ALL_EXTENSIONS = {".swc", ".h5", ".asc"}
+NO_SINGLE_POINT_SOMA = dict.fromkeys(ALL_EXTENSIONS, False)
+
+
+class DiskUsage(NamedTuple):
+    total: int
+    used: int
+    free: int
 
 
 class TestRunQualityChecks:
@@ -245,115 +259,183 @@ class TestValidateSomaDiameter:
 
 
 class TestConvertMorphology:
-    def test_converts_to_all_target_extensions(self, tmp_path):
-        input_file = tmp_path / "neuron.swc"
-        input_file.write_text("dummy")
+    @staticmethod
+    def _input(tmp_path: Path, ext: str) -> Path:
+        input_file = tmp_path / f"neuron{ext}"
+        shutil.copyfile(DATA_DIR / f"minimal_morphology{ext}", input_file)
+        return input_file
 
-        with patch(_MORPH_TOOL) as mock_convert:
-            result = convert_morphology(
-                input_file,
-                output_dir=tmp_path,
-                single_point_soma_by_ext={".h5": False, ".asc": False},
-                target_exts=[".h5", ".asc"],
-            )
+    @pytest.mark.parametrize("ext", [".swc", ".h5", ".asc"])
+    def test_converts_to_every_other_extension(self, tmp_path, ext):
+        input_file = self._input(tmp_path, ext)
+        expected = morphio.Morphology(input_file)
 
-        assert mock_convert.call_count == 2
-        assert result == {".h5": tmp_path / "neuron.h5", ".asc": tmp_path / "neuron.asc"}
+        result = convert_morphology(
+            input_file, output_dir=tmp_path, single_point_soma_by_ext=NO_SINGLE_POINT_SOMA
+        )
 
-    def test_uses_custom_output_stem(self, tmp_path):
-        input_file = tmp_path / "neuron.swc"
-        input_file.write_text("dummy")
+        assert result == {e: tmp_path / f"neuron{e}" for e in ALL_EXTENSIONS - {ext}}
+        for path in result.values():
+            converted = morphio.Morphology(path)
+            assert len(converted.sections) == len(expected.sections)
+            assert len(converted.points) == len(expected.points)
 
-        with patch(_MORPH_TOOL):
-            result = convert_morphology(
-                input_file,
-                output_dir=tmp_path,
-                single_point_soma_by_ext={".h5": False},
-                target_exts=[".h5"],
-                output_stem="custom_stem",
-            )
+    def test_uses_target_extensions_and_output_stem(self, tmp_path):
+        input_file = self._input(tmp_path, ".swc")
+
+        result = convert_morphology(
+            input_file,
+            output_dir=tmp_path,
+            single_point_soma_by_ext=NO_SINGLE_POINT_SOMA,
+            target_exts=[".h5"],
+            output_stem="custom_stem",
+        )
 
         assert result == {".h5": tmp_path / "custom_stem.h5"}
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["custom_stem.h5", "neuron.swc"]
 
-    def test_swc_output_mapped_correctly(self, tmp_path):
-        input_file = tmp_path / "neuron.h5"
-        input_file.write_text("dummy")
+    def test_single_point_soma_is_passed_per_extension(self, tmp_path):
+        input_file = self._input(tmp_path, ".h5")
 
-        with patch(_MORPH_TOOL):
-            result = convert_morphology(
-                input_file,
-                output_dir=tmp_path,
-                single_point_soma_by_ext={".swc": True},
-                target_exts=[".swc"],
+        with patch(_MORPH_TOOL, wraps=morph_tool.convert) as convert:
+            convert_morphology(
+                input_file, output_dir=tmp_path, single_point_soma_by_ext={".swc": True}
             )
 
-        assert result == {".swc": tmp_path / "neuron.swc"}
+        assert {
+            Path(call.kwargs["output_file"]).suffix: call.kwargs["single_point_soma"]
+            for call in convert.call_args_list
+        } == {".swc": True, ".asc": False}
 
-    def test_conversion_error_raises_file_error(self, tmp_path):
-        """A file that loads but cannot be converted is the file's fault: MorphologyFileError."""
+    def test_single_point_soma_in_asc_or_h5_is_not_read_back(self, tmp_path):
+        """morphio cannot read a single-point soma from .asc or .h5, so the check is skipped."""
+        input_file = self._input(tmp_path, ".swc")
+
+        result = convert_morphology(
+            input_file,
+            output_dir=tmp_path,
+            single_point_soma_by_ext={".asc": True, ".h5": True},
+        )
+
+        for path in result.values():
+            with pytest.raises(morphio.RawDataError, match="contour with only a single point"):
+                morphio.Morphology(path)
+
+    def test_unloadable_input_is_a_file_error(self, tmp_path):
         input_file = tmp_path / "neuron.swc"
-        input_file.write_text("dummy")
+        input_file.write_text("not a morphology\n")
+
+        with pytest.raises(MorphologyFileError, match="Failed to convert the file"):
+            convert_morphology(
+                input_file, output_dir=tmp_path, single_point_soma_by_ext=NO_SINGLE_POINT_SOMA
+            )
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            morph_tool.exceptions.MorphToolException("conversion failed"),
+            morphio.MorphioError("conversion failed"),
+            ValueError("conversion failed"),
+        ],
+    )
+    def test_conversion_error_is_a_file_error(self, tmp_path, error):
+        """A file that loads but cannot be converted is the file's fault: MorphologyFileError."""
+        input_file = self._input(tmp_path, ".swc")
 
         with (
-            pytest.raises(MorphologyFileError, match="Failed to convert the file"),
-            patch(
-                _MORPH_TOOL,
-                side_effect=morph_tool.exceptions.MorphToolException("conversion failed"),
-            ),
+            pytest.raises(MorphologyFileError, match="Failed to convert the file: conversion"),
+            patch(_MORPH_TOOL, side_effect=error),
         ):
             convert_morphology(
-                input_file,
-                output_dir=tmp_path,
-                single_point_soma_by_ext={".h5": False},
-                target_exts=[".h5"],
+                input_file, output_dir=tmp_path, single_point_soma_by_ext=NO_SINGLE_POINT_SOMA
             )
 
     def test_unexpected_conversion_error_propagates(self, tmp_path):
         """An error we do not attribute to the file (nor to the server) propagates unchanged."""
-        input_file = tmp_path / "neuron.swc"
-        input_file.write_text("dummy")
+        input_file = self._input(tmp_path, ".swc")
 
         with (
-            pytest.raises(RuntimeError, match="unexpected"),
-            patch(_MORPH_TOOL, side_effect=RuntimeError("unexpected")),
+            pytest.raises(KeyError, match="unexpected"),
+            patch(_MORPH_TOOL, side_effect=KeyError("unexpected")),
         ):
             convert_morphology(
-                input_file,
-                output_dir=tmp_path,
-                single_point_soma_by_ext={".h5": False},
-                target_exts=[".h5"],
+                input_file, output_dir=tmp_path, single_point_soma_by_ext=NO_SINGLE_POINT_SOMA
             )
 
     def test_system_error_during_conversion_propagates_oserror(self, tmp_path):
         """An OSError (disk full, permissions) is a server problem: it propagates unchanged."""
-        input_file = tmp_path / "neuron.swc"
-        input_file.write_text("dummy")
+        input_file = self._input(tmp_path, ".swc")
+        error = OSError(errno.EACCES, "Permission denied")
 
         with (
-            pytest.raises(OSError, match="No space left on device"),
-            patch(_MORPH_TOOL, side_effect=OSError("No space left on device")),
+            pytest.raises(OSError, match="Permission denied") as excinfo,
+            patch(_MORPH_TOOL, side_effect=error),
+        ):
+            convert_morphology(
+                input_file, output_dir=tmp_path, single_point_soma_by_ext=NO_SINGLE_POINT_SOMA
+            )
+
+        assert excinfo.value is error
+
+    @pytest.mark.parametrize(
+        ("ext", "target"), [(".swc", ".asc"), (".swc", ".h5"), (".h5", ".swc")]
+    )
+    def test_failed_write_is_a_server_error(self, tmp_path, ext, target):
+        """morph-tool leaves a truncated .swc or .asc and raises a RuntimeError for .h5."""
+        input_file = self._input(tmp_path, ext)
+
+        with (
+            patch(_MORPH_TOOL, side_effect=failing_writes(morph_tool.convert)),
+            pytest.raises(OSError, match=re.escape(f"Failed to write neuron{target}")) as excinfo,
         ):
             convert_morphology(
                 input_file,
                 output_dir=tmp_path,
-                single_point_soma_by_ext={".h5": False},
-                target_exts=[".h5"],
+                single_point_soma_by_ext=NO_SINGLE_POINT_SOMA,
+                target_exts=[target],
             )
 
-    def test_single_point_soma_passed_to_morph_tool(self, tmp_path):
-        input_file = tmp_path / "neuron.h5"
-        input_file.write_text("dummy")
+        assert excinfo.value.errno == errno.EIO
 
-        with patch(_MORPH_TOOL) as mock_convert:
+    def test_failed_write_on_a_full_disk_is_enospc(self, tmp_path, monkeypatch):
+        input_file = self._input(tmp_path, ".swc")
+        monkeypatch.setattr(
+            "app.services.morphology.shutil.disk_usage", lambda _path: DiskUsage(1, 1, 0)
+        )
+
+        with (
+            patch(_MORPH_TOOL, side_effect=failing_writes(morph_tool.convert)),
+            pytest.raises(OSError, match=r"Failed to write neuron\.asc") as excinfo,
+        ):
             convert_morphology(
                 input_file,
                 output_dir=tmp_path,
-                single_point_soma_by_ext={".swc": True},
-                target_exts=[".swc"],
+                single_point_soma_by_ext=NO_SINGLE_POINT_SOMA,
+                target_exts=[".asc"],
             )
 
-        _, kwargs = mock_convert.call_args
-        assert kwargs["single_point_soma"] is True
+        assert excinfo.value.errno == errno.ENOSPC
+
+    def test_converted_file_missing_points_is_a_server_error(self, tmp_path):
+        """A write cut at a line boundary leaves a readable file without all the points."""
+        input_file = tmp_path / "neuron.swc"
+        input_file.write_text("1 1 0 0 0 1 -1\n2 3 0 0 1 0.5 1\n3 3 0 0 2 0.5 2\n4 3 0 0 3 0.5 3\n")
+
+        def write_shorter(*, input_file, output_file, **_kwargs):
+            content = Path(input_file).read_text(encoding="utf-8")
+            Path(output_file).write_text(content.rsplit("4 3", 1)[0], encoding="utf-8")
+
+        with (
+            patch(_MORPH_TOOL, side_effect=write_shorter),
+            pytest.raises(OSError, match="does not have the sections and points of the input"),
+        ):
+            convert_morphology(
+                input_file,
+                output_dir=tmp_path,
+                single_point_soma_by_ext=NO_SINGLE_POINT_SOMA,
+                target_exts=[".swc"],
+                output_stem="converted",
+            )
 
 
 def _measurement_kind(pref_label, value):
