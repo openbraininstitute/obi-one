@@ -1,4 +1,5 @@
 import uuid
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -192,3 +193,42 @@ def test_register_morphology_with_assets_and_metrics_deletes_on_upload_failure(
         entity_id=registered.id, entity_type=register_module.CellMorphology
     )
     compute.assert_not_called()
+
+
+def test_register_morphology_with_assets_and_metrics_requires_an_id(morphology_files):
+    client = MagicMock()
+    client.register_entity.return_value = MagicMock(id=None)
+
+    with pytest.raises(RuntimeError, match="Registered morphology entity has no id"):
+        register_morphology_with_assets_and_metrics(client, MagicMock(), morphology_files)
+
+    client.upload_file.assert_not_called()
+
+
+def test_register_morphology_with_assets_and_metrics_uses_the_given_metrics_source(
+    morphology_files, tmp_path
+):
+    client = MagicMock()
+    client.register_entity.return_value = MagicMock(id=uuid.uuid4())
+    source = tmp_path / "source.swc"
+    source.write_bytes(b"data")
+
+    with patch(COMPUTE_MORPHOMETRICS, return_value=[]) as compute:
+        register_morphology_with_assets_and_metrics(
+            client, MagicMock(), morphology_files, metrics_source_path=source
+        )
+
+    compute.assert_called_once_with(source)
+
+
+@pytest.mark.parametrize("files", [{}, {".asc": Path("missing.asc")}])
+def test_register_morphology_with_assets_and_metrics_without_a_file_to_analyse(tmp_path, files):
+    client = MagicMock()
+    client.register_entity.return_value = MagicMock(id=uuid.uuid4())
+    files = {ext: tmp_path / path for ext, path in files.items()}
+
+    with patch(COMPUTE_MORPHOMETRICS) as compute:
+        register_morphology_with_assets_and_metrics(client, MagicMock(), files)
+
+    compute.assert_not_called()
+    client.register_entity.assert_called_once()
