@@ -1,4 +1,6 @@
+import errno
 import logging
+import shutil
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Final
@@ -41,6 +43,12 @@ SOMA_METRICS: Final[frozenset[str]] = frozenset({"circularity", "length_fraction
 # convex_hull returns None when those points do not span an area (fewer than three, or
 # collinear), and the metric then fails on the hull's attributes.
 HULL_METRICS: Final[frozenset[str]] = frozenset({"circularity"})
+
+# morphio cannot read a single-point soma back from these formats, since it takes a soma contour
+# of one point as invalid, so files written with one are not checked by reloading them.
+UNCHECKED_SINGLE_POINT_SOMA_EXTENSIONS: Final[frozenset[str]] = frozenset({".asc", ".h5"})
+# A write that fails with less free space than this is attributed to a full disk.
+DISK_FULL_THRESHOLD = 1024 * 1024  # bytes
 
 L = logging.getLogger(__name__)
 
@@ -170,17 +178,27 @@ def convert_morphology(
 ) -> dict[MorphologyExtension, Path]:
     """Convert a morphology to every target extension, by default every other supported one.
 
+    Each converted file is read back and must have the sections and points of the input, since
+    morph-tool does not report a failed write of an .swc or .asc file and would otherwise leave a
+    truncated one.
+
     Returns:
         The converted files, by extension.
 
     Raises:
-        MorphologyFileError: when the file loads but cannot be converted (bad structure).
-        OSError: for server-side failures such as a full disk; propagated unchanged.
+        MorphologyFileError: when the file cannot be loaded or converted (bad structure).
+        OSError: for server-side failures, such as a file that could not be written, with errno
+            ENOSPC when the disk is full.
 
     """
     file_extension = input_file.suffix
     output_stem = output_stem or input_file.stem
     target_exts = target_exts or sorted(MORPHOLOGY_EXTENSIONS - {file_extension})
+    try:
+        expected_size = _morphology_size(morphio.Morphology(input_file))
+    except morphio.MorphioError as e:
+        msg = f"Failed to convert the file: {e!s}"
+        raise MorphologyFileError(msg) from e
 
     output_paths: dict[MorphologyExtension, Path] = {}
     for ext in target_exts:
@@ -204,9 +222,35 @@ def convert_morphology(
             # server. Any other exception is unexpected and propagates unchanged.
             msg = f"Failed to convert the file: {e!s}"
             raise MorphologyFileError(msg) from e
+        except RuntimeError as e:
+            # The .h5 writer reports a failed write, e.g. on a full disk, as a RuntimeError.
+            raise _write_error(output_file, str(e)) from e
+        if not (single_point_soma and ext in UNCHECKED_SINGLE_POINT_SOMA_EXTENSIONS):
+            _check_written(output_file, expected_size)
         output_paths[ext] = output_file
 
     return output_paths
+
+
+def _morphology_size(morphology: morphio.Morphology) -> tuple[int, int]:
+    return len(morphology.sections), len(morphology.points)
+
+
+def _check_written(output_file: Path, expected_size: tuple[int, int]) -> None:
+    """Fail unless the converted file reads back with the sections and points of the input."""
+    try:
+        written = morphio.Morphology(output_file)
+    except morphio.MorphioError as e:
+        raise _write_error(output_file, "it cannot be read back") from e
+    if _morphology_size(written) != expected_size:
+        raise _write_error(output_file, "it does not have the sections and points of the input")
+
+
+def _write_error(output_file: Path, reason: str) -> OSError:
+    """A converted file that was not written completely, a server-side failure."""
+    disk_full = shutil.disk_usage(output_file.parent).free < DISK_FULL_THRESHOLD
+    code = errno.ENOSPC if disk_full else errno.EIO
+    return OSError(code, f"Failed to write {output_file.name}: {reason}")
 
 
 def run_morphology_analysis(morphology_path: Path) -> list[MeasurementKind]:

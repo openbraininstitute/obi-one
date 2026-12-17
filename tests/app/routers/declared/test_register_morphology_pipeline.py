@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import entitysdk.client
+import morph_tool
 import pytest
 from entitysdk.exception import EntitySDKError
 from entitysdk.models import (
@@ -24,13 +25,20 @@ from entitysdk.models import (
 )
 from entitysdk.models.cell_morphology_protocol import PlaceholderCellMorphologyProtocol
 from entitysdk.types import EntityLifecycleStatus
+from fastapi.testclient import TestClient
 
 from app.dependencies.entitysdk import get_client
 from app.errors import ApiErrorCode
 from app.services import morphology as morphology_service
 from app.services.morphology import MorphologyFileError
 
-from tests.utils import DATA_DIR
+from tests.utils import (
+    AUTH_HEADER_USER_1,
+    DATA_DIR,
+    PROJECT_HEADERS,
+    failing_writes,
+    ignored_file_size_signal,
+)
 
 ROUTE = "/declared/register-morphology-with-calculated-metrics"
 SERVICE = "app.services.morphology_registration"
@@ -434,6 +442,62 @@ def test_system_error_during_conversion_is_not_a_file_error(client, sdk, monkeyp
         post(client, "cell.swc", read_morphology(".swc"), {"store_if_invalid": True})
 
     assert sdk.registered == []
+
+
+@pytest.fixture
+def client_without_raise(client, session_client):
+    """The same app, returning the response of an unhandled error instead of raising it.
+
+    It shares the state of the session client, so the lifespan does not run again.
+    """
+    test_client = TestClient(
+        client.app,
+        raise_server_exceptions=False,
+        headers=AUTH_HEADER_USER_1 | PROJECT_HEADERS,
+    )
+    test_client.app_state.update(session_client.app_state)
+    return test_client
+
+
+@pytest.mark.parametrize("extension", [".swc", ".h5"])
+def test_failed_write_during_conversion_registers_nothing(
+    client_without_raise, sdk, temp_root, monkeypatch, extension
+):
+    """morph-tool does not report a failed .swc or .asc write; nothing truncated is stored."""
+    monkeypatch.setattr(
+        "app.services.morphology.morph_tool.convert", failing_writes(morph_tool.convert)
+    )
+
+    with ignored_file_size_signal():
+        response = post(client_without_raise, f"cell{extension}", read_morphology(extension))
+
+    assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert response.json()["error_code"] == ApiErrorCode.INTERNAL_ERROR
+    assert response.json()["message"].startswith("[Errno 5] Failed to write cell.")
+    assert sdk.registered == []
+    assert list(temp_root.iterdir()) == []
+
+
+def test_full_disk_during_conversion_is_insufficient_storage(
+    client_without_raise, sdk, temp_root, monkeypatch
+):
+    monkeypatch.setattr(
+        "app.services.morphology.morph_tool.convert", failing_writes(morph_tool.convert)
+    )
+    monkeypatch.setattr(
+        "app.services.morphology.shutil.disk_usage",
+        lambda _path: MagicMock(total=1, used=1, free=0),
+    )
+
+    with ignored_file_size_signal():
+        response = post(
+            client_without_raise, "cell.h5", read_morphology(".h5"), {"store_if_invalid": True}
+        )
+
+    assert response.status_code == HTTPStatus.INSUFFICIENT_STORAGE
+    assert response.json()["error_code"] == ApiErrorCode.INTERNAL_ERROR
+    assert sdk.registered == []
+    assert list(temp_root.iterdir()) == []
 
 
 def test_unexpected_error_removes_the_files(client, sdk, temp_root):

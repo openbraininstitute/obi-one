@@ -59,6 +59,8 @@ Everything else is still an error regardless of the flag:
 - invalid metadata or an unknown referenced entity → 422
 - system errors during conversion or analysis → 500 (507 for a full disk), since these are server problems rather than anything wrong with the uploaded file
 
+Each converted file is read back and must have the sections and points of the upload, because morph-tool does not report a failed `.swc` or `.asc` write and would leave a truncated file. A file that was not written completely is a server error (507 when less than 1 MiB is free on its disk), and nothing is registered. morphio cannot read back a single-point soma from `.asc` or `.h5`, so files converted with `single_point_soma_by_ext` set for those extensions are not checked.
+
 ## Failures after the entity is registered
 
 If the entity is registered but its assets or morphometrics cannot be stored, the entity is deleted again and the request fails with the error of the failed step (a 500, or a 507 for a full disk), so no incomplete morphology is left behind.
