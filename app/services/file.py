@@ -13,6 +13,13 @@ from app.errors import ApiError, ApiErrorCode
 MAX_FILE_SIZE = 128 * 1024 * 1024  # bytes
 # The longest file name most file systems accept.
 MAX_FILE_NAME_BYTES = 255
+# Characters a file name may not contain: control characters, line and paragraph separators, and
+# format characters, which are invisible and include the bidirectional overrides that can make a
+# name display with another extension.
+INVALID_FILE_NAME_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+# The zero-width non-joiner and joiner are format characters that some scripts (e.g. Persian)
+# need in words.
+ALLOWED_FORMAT_CHARACTERS = frozenset({"\u200c", "\u200d"})
 
 
 def _validate_file_extension(
@@ -62,8 +69,8 @@ def upload_base_name(filename: str | None) -> str:
     """Return the base name of an uploaded file, whether the client sent a POSIX or a Windows path.
 
     A 400 rejects a missing file name, and a base name without a usable stem (e.g. ``..swc``,
-    ``dir/.swc``), longer than a file name can be (``MAX_FILE_NAME_BYTES`` in UTF-8) or with a
-    control character.
+    ``dir/.swc``), longer than a file name can be (``MAX_FILE_NAME_BYTES`` in UTF-8) or with an
+    invisible or control character (``INVALID_FILE_NAME_CATEGORIES``).
     """
     base_name = re.split(r"[/\\]", filename or "")[-1]
     stem = PurePosixPath(base_name).stem
@@ -71,7 +78,7 @@ def upload_base_name(filename: str | None) -> str:
         not stem.strip()
         or stem.startswith(".")
         or len(base_name.encode()) > MAX_FILE_NAME_BYTES
-        or any(unicodedata.category(char) == "Cc" for char in base_name)
+        or any(_is_invalid_file_name_character(char) for char in base_name)
     ):
         msg = f"Invalid file name: {filename!r}"
         raise ApiError(
@@ -80,6 +87,13 @@ def upload_base_name(filename: str | None) -> str:
             http_status_code=HTTPStatus.BAD_REQUEST,
         )
     return base_name
+
+
+def _is_invalid_file_name_character(char: str) -> bool:
+    return (
+        unicodedata.category(char) in INVALID_FILE_NAME_CATEGORIES
+        and char not in ALLOWED_FORMAT_CHARACTERS
+    )
 
 
 def save_upload_file(
