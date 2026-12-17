@@ -14,14 +14,16 @@ from entitysdk.exception import EntitySDKError
 from entitysdk.models import ElectricalCellRecording
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.application import api_error_handler, http_exception_handler
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
 from app.endpoints.validate_electrophysiology_protocol_nwb import (
     _make_json_compatible,
     router as nwb_router,
 )
-from app.errors import ApiErrorCode
+from app.errors import ApiError, ApiErrorCode
 
 from tests.utils import DATA_DIR
 
@@ -31,22 +33,31 @@ READER = "app.endpoints.validate_electrophysiology_protocol_nwb.validate_all_nwb
 
 
 def get_error_code(response_json: dict) -> str:
-    """Safely retrieves the error code from a TestClient response."""
-    if isinstance(response_json.get("detail"), dict):
-        return response_json["detail"].get("code")
-    return response_json.get("code")
+    """The error code of the response envelope."""
+    return response_json["error_code"]
 
 
 def get_error_detail(response_json: dict) -> str:
-    """Safely retrieves the error detail message from a TestClient response."""
-    if isinstance(response_json.get("detail"), dict):
-        return response_json["detail"].get("detail")
-    return response_json.get("detail")
+    """The message of the response envelope."""
+    return response_json["message"]
+
+
+def assert_upload_error(response) -> None:
+    """An upload error is a 400 INVALID_REQUEST without details."""
+    body = response.json()
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert body["error_code"] == ApiErrorCode.INVALID_REQUEST
+    assert body["details"] is None
 
 
 @pytest.fixture
 def client():
-    app = FastAPI()
+    app = FastAPI(
+        exception_handlers={
+            ApiError: api_error_handler,
+            StarletteHTTPException: http_exception_handler,
+        }
+    )
     app.include_router(nwb_router)
     app.dependency_overrides[user_verified] = lambda: True
     return TestClient(app)
@@ -88,7 +99,7 @@ def test_validate_nwb_file_invalid_extension(client: TestClient):
 
     response = client.post(ROUTE, files=invalid_file)
 
-    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert_upload_error(response)
     assert get_error_code(response.json()) == ApiErrorCode.INVALID_REQUEST
     assert "Invalid file extension" in get_error_detail(response.json())
 
@@ -99,7 +110,7 @@ def test_validate_nwb_file_empty(client: TestClient):
     with patch(READER) as mock_reader:
         response = client.post(ROUTE, files=empty_file)
 
-    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert_upload_error(response)
     assert get_error_code(response.json()) == ApiErrorCode.INVALID_REQUEST
     assert "File size is 0" in get_error_detail(response.json())
     mock_reader.assert_not_called()
@@ -109,7 +120,7 @@ def test_validate_nwb_file_too_large(client: TestClient, valid_nwb_upload: dict)
     with patch("app.endpoints.validate_electrophysiology_protocol_nwb.MAX_FILE_SIZE", 4):
         response = client.post(ROUTE, files=valid_nwb_upload)
 
-    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert_upload_error(response)
     assert "exceeds the maximum size" in get_error_detail(response.json())
 
 

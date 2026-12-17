@@ -3,17 +3,20 @@
 import io
 import zipfile
 from http import HTTPStatus
-from typing import cast
 
 import pytest
-from fastapi import HTTPException, UploadFile
+from fastapi import UploadFile
 
+from app.errors import ApiError, ApiErrorCode
 from app.services import file as test_module
 
 
-def _detail_message(exc: HTTPException) -> str:
-    """Extract the inner 'detail' message from the service's dict-shaped error detail."""
-    return cast("dict", exc.detail)["detail"]
+def _detail_message(exc: ApiError) -> str:
+    """The message of a 400 INVALID_REQUEST error, checking its code, status and empty details."""
+    assert exc.error_code == ApiErrorCode.INVALID_REQUEST
+    assert exc.http_status_code == HTTPStatus.BAD_REQUEST
+    assert exc.details is None
+    return exc.message
 
 
 @pytest.fixture
@@ -39,7 +42,7 @@ def test_save_upload_file_with_output_stem(tmp_path, make_upload_file):
 
 def test_save_upload_file_rejects_disallowed_extension(tmp_path, make_upload_file):
     upload = make_upload_file("input.txt", b"data")
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ApiError) as exc:
         test_module.save_upload_file(
             upload,
             tmp_path,
@@ -47,14 +50,14 @@ def test_save_upload_file_rejects_disallowed_extension(tmp_path, make_upload_fil
             allowed_extensions={".swc", ".h5"},
             force_lower_case=True,
         )
-    assert exc.value.status_code == HTTPStatus.BAD_REQUEST
+    assert exc.value.http_status_code == HTTPStatus.BAD_REQUEST
     assert "Invalid file extension" in _detail_message(exc.value)
 
 
 def test_save_upload_file_rejects_missing_filename(tmp_path, make_upload_file):
     upload = make_upload_file("x.swc", b"data")
     upload.filename = None
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ApiError) as exc:
         test_module.save_upload_file(
             upload,
             tmp_path,
@@ -67,7 +70,7 @@ def test_save_upload_file_rejects_missing_filename(tmp_path, make_upload_file):
 
 def test_save_upload_file_rejects_empty_file(tmp_path, make_upload_file):
     upload = make_upload_file("input.swc", b"")
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ApiError) as exc:
         test_module.save_upload_file(
             upload,
             tmp_path,
@@ -80,7 +83,7 @@ def test_save_upload_file_rejects_empty_file(tmp_path, make_upload_file):
 
 def test_save_upload_file_rejects_file_over_given_max_size(tmp_path, make_upload_file):
     upload = make_upload_file("input.swc", b"12345")
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ApiError) as exc:
         test_module.save_upload_file(
             upload,
             tmp_path,
@@ -89,14 +92,14 @@ def test_save_upload_file_rejects_file_over_given_max_size(tmp_path, make_upload
             force_lower_case=True,
             max_file_size=4,
         )
-    assert exc.value.status_code == HTTPStatus.BAD_REQUEST
+    assert exc.value.http_status_code == HTTPStatus.BAD_REQUEST
     assert "exceeds the maximum size" in _detail_message(exc.value)
     assert not (tmp_path / "cell.swc").exists()
 
 
 def test_save_upload_file_case_sensitive_extension_rejects_upper(tmp_path, make_upload_file):
     upload = make_upload_file("input.SWC", b"data")
-    with pytest.raises(HTTPException):
+    with pytest.raises(ApiError):
         test_module.save_upload_file(
             upload,
             tmp_path,
