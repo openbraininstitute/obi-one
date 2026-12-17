@@ -21,7 +21,6 @@ from app.services.morphology import (
     load_morphio_morphology,
     load_neurom_morphology,
     run_morphology_analysis,
-    run_quality_checks,
     validate_soma_diameter,
 )
 
@@ -40,72 +39,6 @@ class DiskUsage(NamedTuple):
     total: int
     used: int
     free: int
-
-
-class TestRunQualityChecks:
-    def test_returns_ran_to_completion_false_on_exception(self, tmp_path):
-        bad_file = tmp_path / "bad.swc"
-        bad_file.write_text("not a morphology")
-        result = run_quality_checks(bad_file)
-        assert result["ran_to_completion"] is False
-        assert result["failed_checks"] == []
-        assert result["passed_checks"] == []
-
-    def test_ran_to_completion_true_on_success(self, tmp_path):
-        mock_neuron = MagicMock()
-        custom_config = {"checks": {"morphology_checks": ["has_axon", "has_basal_dendrite"]}}
-        with (
-            patch(_LOAD_MORPHOLOGY, return_value=mock_neuron),
-            patch("app.services.morphology._QUALITY_CHECK_CONFIG", custom_config),
-            patch("app.services.morphology.morph_checks.has_axon", return_value=True),
-            patch("app.services.morphology.morph_checks.has_basal_dendrite", return_value=False),
-        ):
-            result = run_quality_checks(tmp_path / "dummy.swc")
-
-        assert result["ran_to_completion"] is True
-        assert "has_axon" in result["passed_checks"]
-        assert "has_basal_dendrite" in result["failed_checks"]
-
-    def test_passed_and_failed_checks_are_separated_correctly(self):
-        mock_neuron = MagicMock()
-        custom_config = {"checks": {"morphology_checks": ["check_a", "check_b", "check_c"]}}
-        with (
-            patch(_LOAD_MORPHOLOGY, return_value=mock_neuron),
-            patch("app.services.morphology._QUALITY_CHECK_CONFIG", custom_config),
-            patch("app.services.morphology.morph_checks.check_a", return_value=True, create=True),
-            patch("app.services.morphology.morph_checks.check_b", return_value=True, create=True),
-            patch("app.services.morphology.morph_checks.check_c", return_value=False, create=True),
-        ):
-            result = run_quality_checks(Path("anything.swc"))
-
-        assert set(result["passed_checks"]) == {"check_a", "check_b"}
-        assert result["failed_checks"] == ["check_c"]
-
-    def test_empty_morphology_checks_key(self):
-        mock_neuron = MagicMock()
-        custom_config = {"checks": {"morphology_checks": []}}
-        with (
-            patch(_LOAD_MORPHOLOGY, return_value=mock_neuron),
-            patch("app.services.morphology._QUALITY_CHECK_CONFIG", custom_config),
-        ):
-            result = run_quality_checks(Path("anything.swc"))
-
-        assert result["ran_to_completion"] is True
-        assert result["passed_checks"] == []
-        assert result["failed_checks"] == []
-
-    def test_check_function_missing_falls_back_to_failed(self):
-        mock_neuron = MagicMock()
-        custom_config = {"checks": {"morphology_checks": ["missing_check"]}}
-        with (
-            patch(_LOAD_MORPHOLOGY, return_value=mock_neuron),
-            patch("app.services.morphology._QUALITY_CHECK_CONFIG", custom_config),
-        ):
-            result = run_quality_checks(Path("anything.swc"))
-
-        assert result["ran_to_completion"] is True
-        assert result["passed_checks"] == []
-        assert result["failed_checks"] == ["missing_check"]
 
 
 class TestCheckWarnings:

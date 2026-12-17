@@ -5,15 +5,13 @@ import shutil
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 import morph_tool
 import morph_tool.exceptions
 import morphio
 import neurom
-import neurom.check.morphology_checks as morph_checks
 from entitysdk.models.measurement_annotation import MeasurementKind
-from neurom.check.runner import CheckRunner
 from neurom.exceptions import NeuroMError
 
 from app.errors import invalid_config_error
@@ -77,75 +75,6 @@ ANSI_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;]*m")
 DISK_FULL_THRESHOLD = 1024 * 1024  # bytes
 
 L = logging.getLogger(__name__)
-
-_QUALITY_CHECK_CONFIG: Final[dict] = {
-    "checks": {
-        "morphology_checks": [
-            "has_axon",
-            "has_basal_dendrite",
-            "has_apical_dendrite",
-            "has_no_jumps",
-            "has_no_fat_ends",
-            "has_nonzero_soma_radius",
-            "has_all_nonzero_neurite_radii",
-            "has_all_nonzero_section_lengths",
-            "has_all_nonzero_segment_lengths",
-            "has_no_flat_neurites",
-            "has_no_narrow_start",
-            "has_no_dangling_branch",
-        ]
-    },
-    "options": {
-        "has_nonzero_soma_radius": 0.0,
-        "has_all_nonzero_neurite_radii": 0.007,
-        "has_all_nonzero_segment_lengths": 0.01,
-        "has_all_nonzero_section_lengths": 0.01,
-    },
-}
-
-_quality_check_runner = CheckRunner(_QUALITY_CHECK_CONFIG)
-
-
-def run_quality_checks(file_path: Path) -> dict[str, Any]:
-    """Run standard morphology quality checks and return a structured result.
-
-    Returns a dict with:
-      - "ran_to_completion": bool
-      - "failed_checks": list[str]  - names of checks that returned False
-      - "passed_checks": list[str]  - names of checks that returned True
-    """
-    try:  # ruff: ignore[too-many-statements-in-try-clause]
-        neuron = neurom.load_morphology(file_path)
-
-        failed_checks = []
-        passed_checks = []
-
-        for check_name in _QUALITY_CHECK_CONFIG["checks"]["morphology_checks"]:
-            check_func = getattr(morph_checks, check_name, None)
-
-            if check_func is not None:
-                if bool(check_func(neuron)):
-                    passed_checks.append(check_name)
-                else:
-                    failed_checks.append(check_name)
-            else:
-                L.warning(
-                    f"Check function '{check_name}' not found in neurom.check.morphology_checks"
-                )
-                failed_checks.append(check_name)
-    except Exception as exc:  # ruff: ignore[blind-except]
-        L.warning(f"run_quality_checks: could not complete checks for {file_path}: {exc}")
-        return {
-            "ran_to_completion": False,
-            "failed_checks": [],
-            "passed_checks": [],
-        }
-    else:
-        return {
-            "ran_to_completion": True,
-            "failed_checks": failed_checks,
-            "passed_checks": passed_checks,
-        }
 
 
 def _check_warnings(warning_handler: morphio.WarningHandlerCollector) -> None:
