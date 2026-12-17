@@ -168,7 +168,9 @@ def _register_valid_morphology(
     with _delete_entity_on_error(client, entity_id):
         upload_morphology_file(client, entity_id, input_file, file_name=morphology_name)
         # The .asc variant is required by the simulator (bluecellulab).
-        upload_morphology_files(client, entity_id, converted_files)
+        upload_morphology_files(
+            client, entity_id, converted_files, file_stem=Path(morphology_name).stem
+        )
         measurement_annotation = register_morphometrics(client, entity_id, measurements)
 
     return MorphologyRegistrationResponse(
@@ -189,7 +191,8 @@ def register_morphology_file(
 ) -> MorphologyRegistrationResponse:
     """Convert a morphology file, compute its morphometrics and register everything.
 
-    The converted files are written next to the input file.
+    The converted files are written next to the input file, under its stem, and uploaded under
+    the stem of ``morphology_name``: the file name the client sent is never used as a local path.
 
     Args:
         client: entitysdk client.
@@ -205,7 +208,6 @@ def register_morphology_file(
         converted_files = convert_morphology(
             input_file=input_file,
             output_dir=input_file.parent,
-            output_stem=Path(morphology_name).stem,
             single_point_soma_by_ext=DEFAULT_SINGLE_POINT_SOMA_BY_EXT
             | (metadata.single_point_soma_by_ext or {}),
         )

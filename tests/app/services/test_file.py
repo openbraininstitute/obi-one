@@ -140,3 +140,42 @@ def test_create_zip_file_delete_input_removes_source_files(tmp_path):
 
     assert out.exists()
     assert not a.exists()
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("cell.swc", "cell.swc"),
+        ("dir/sub/cell.swc", "cell.swc"),
+        ("C:\\dir\\cell.swc", "cell.swc"),
+        ("a" * 251 + ".swc", "a" * 251 + ".swc"),
+        ("é" * 125 + ".swc", "é" * 125 + ".swc"),  # 254 bytes in UTF-8
+        ("cell", "cell"),
+    ],
+)
+def test_upload_base_name(filename, expected):
+    assert test_module.upload_base_name(filename) == expected
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        None,
+        "",
+        "dir/",
+        "..swc",
+        ".cell.swc",
+        " .swc",
+        "a" * 252 + ".swc",
+        "é" * 126 + ".swc",
+        "ce\x00ll.swc",
+        "ce\nll.swc",
+        "ce\x7fll.swc",
+    ],
+)
+def test_upload_base_name_rejects_unusable_names(filename):
+    with pytest.raises(HTTPException) as excinfo:
+        test_module.upload_base_name(filename)
+
+    assert excinfo.value.status_code == HTTPStatus.BAD_REQUEST
+    assert _detail_message(excinfo.value) == f"Invalid file name: {filename!r}"

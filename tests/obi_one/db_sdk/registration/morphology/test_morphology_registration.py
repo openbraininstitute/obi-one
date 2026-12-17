@@ -7,6 +7,7 @@ from entitysdk.models import MeasurementAnnotation
 from entitysdk.types import AssetLabel
 
 from obi_one.db_sdk.registration.morphology import (
+    register as register_module,
     register_morphology_with_assets_and_metrics,
     register_morphometrics,
     upload_morphology_file,
@@ -91,3 +92,25 @@ def test_register_morphology_with_assets_and_metrics_metrics_failure(morphology_
 
     assert result is registered
     client.register_entity.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("file_stem", "expected_names"),
+    [(None, [None, None]), ("cell", ["cell.h5", "cell.asc"])],
+)
+def test_upload_morphology_files_names_the_assets(tmp_path, file_stem, expected_names):
+    client = MagicMock()
+    entity_id = uuid.uuid4()
+    paths = [tmp_path / "input.h5", tmp_path / "input.asc"]
+
+    assets = register_module.upload_morphology_files(client, entity_id, paths, file_stem=file_stem)
+
+    assert assets == [client.upload_file.return_value] * 2
+    assert [call.kwargs["file_path"] for call in client.upload_file.call_args_list] == paths
+    assert [
+        call.kwargs["file_name"] for call in client.upload_file.call_args_list
+    ] == expected_names
+    assert [call.kwargs["file_content_type"] for call in client.upload_file.call_args_list] == [
+        "application/x-hdf5",
+        "application/asc",
+    ]

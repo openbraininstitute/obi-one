@@ -70,6 +70,7 @@ class SdkSpy:
         self.file_uploads: list[tuple[str, int]] = []  # (file name, size)
         self.analyzed_suffixes: list[str] = []
         self.upload_dirs: set[Path] = set()
+        self.local_names: set[str] = set()
         self.morphometrics: list[list] = []
         self.db_client = MagicMock(entitysdk.client.Client)
         self.db_client.search_entity.side_effect = self.search_entity
@@ -105,9 +106,10 @@ class SdkSpy:
     def upload_original(self, _client, _entity_id, file_path, *, file_name, **_kwargs):
         self.content_uploads.append((file_name, Path(file_path).read_bytes()))
 
-    def upload_morphology_file(self, _client, _entity_id, file_path, **_kwargs):
+    def upload_morphology_file(self, _client, _entity_id, file_path, *, file_name, **_kwargs):
         # The file is removed after the request, so record what is needed while it exists.
-        self.file_uploads.append((Path(file_path).name, Path(file_path).stat().st_size))
+        self.file_uploads.append((file_name, Path(file_path).stat().st_size))
+        self.local_names.add(Path(file_path).name)
         self.upload_dirs.add(Path(file_path).parent)
 
     def register_morphometrics(self, _client, entity_id, measurements):
@@ -359,7 +361,13 @@ def test_malformed_reference_id_is_rejected_without_a_lookup(client, sdk, field)
         ),
         *(
             (name, b"content", "{}", HTTPStatus.BAD_REQUEST, "Invalid file name")
-            for name in ["..swc", "dir\\.swc", " .swc"]
+            for name in [
+                "..swc",
+                "dir\\.swc",
+                " .swc",
+                "a" * 252 + ".swc",  # 256 bytes
+                "é" * 126 + ".swc",  # 256 bytes in UTF-8
+            ]
         ),
         ("cell.swc", b"content", "{not json", HTTPStatus.UNPROCESSABLE_ENTITY, VALIDATION_ERROR),
         ("cell.swc", b"content", "[1]", HTTPStatus.UNPROCESSABLE_ENTITY, VALIDATION_ERROR),
@@ -473,7 +481,7 @@ def test_failed_write_during_conversion_registers_nothing(
 
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
     assert response.json()["error_code"] == ApiErrorCode.INTERNAL_ERROR
-    assert response.json()["message"].startswith("[Errno 5] Failed to write cell.")
+    assert response.json()["message"].startswith("[Errno 5] Failed to write input.")
     assert sdk.registered == []
     assert list(temp_root.iterdir()) == []
 
@@ -599,6 +607,51 @@ def test_only_the_base_name_of_the_upload_is_used(client, sdk, filename):
     assert response.json()["morphology_name"] == "cell.swc"
     assert sdk.content_uploads == [("cell.swc", content)]
     assert sdk.uploaded_names == {"cell.h5", "cell.asc"}
+
+
+def test_longest_file_name_is_accepted(client, sdk, temp_root):
+    """The file name only names the assets: the files on disk are named after the input."""
+    stem = "a" * 251
+
+    response = post(client, f"{stem}.swc", read_morphology(".swc"))
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert sdk.content_uploads == [(f"{stem}.swc", read_morphology(".swc"))]
+    assert sdk.uploaded_names == {f"{stem}.h5", f"{stem}.asc"}
+    assert sdk.local_names == {"input.h5", "input.asc"}
+    assert list(temp_root.iterdir()) == []
+
+
+@pytest.mark.parametrize("control", [b"\x00", b"\t"])
+def test_control_character_in_the_file_name_is_rejected(client, sdk, temp_root, control):
+    """httpx percent-encodes control characters in a file name, so write the body by hand."""
+    boundary = b"BOUNDARY"
+    body = b"".join(
+        [
+            b"--" + boundary + b"\r\n",
+            b'Content-Disposition: form-data; name="metadata"\r\n\r\n',
+            json.dumps({"cell_morphology_protocol_id": PROTOCOL_ID}).encode() + b"\r\n",
+            b"--" + boundary + b"\r\n",
+            b'Content-Disposition: form-data; name="file"; filename="ce'
+            + control
+            + b'll.swc"\r\n\r\n',
+            read_morphology(".swc") + b"\r\n",
+            b"--" + boundary + b"--\r\n",
+        ]
+    )
+
+    response = client.post(
+        ROUTE,
+        content=body,
+        headers={"content-type": f"multipart/form-data; boundary={boundary.decode()}"},
+    )
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert (
+        response.json()["message"] == f"Invalid file name: {'ce' + control.decode() + 'll.swc'!r}"
+    )
+    assert sdk.registered == []
+    assert list(temp_root.iterdir()) == []
 
 
 def test_colon_is_kept_in_a_posix_file_name(client, sdk):

@@ -1,4 +1,4 @@
-from typing import Annotated, cast
+from typing import Annotated
 
 import entitysdk
 from fastapi import APIRouter, Depends, File, Form, UploadFile
@@ -38,7 +38,6 @@ def morphology_metrics_calculation(
     return registration_service.register_morphology_file(
         client,
         input_file,
-        # save_upload_file rejects an upload without a file name.
-        morphology_name=file_service.upload_base_name(cast("str", file.filename)),
+        morphology_name=file_service.upload_base_name(file.filename),
         metadata=metadata,
     )

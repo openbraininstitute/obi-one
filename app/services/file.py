@@ -1,5 +1,6 @@
 import re
 import shutil
+import unicodedata
 import zipfile
 from collections.abc import Iterable
 from http import HTTPStatus
@@ -10,6 +11,8 @@ from fastapi import UploadFile
 from app.errors import ApiError, ApiErrorCode
 
 MAX_FILE_SIZE = 128 * 1024 * 1024  # bytes
+# The longest file name most file systems accept.
+MAX_FILE_NAME_BYTES = 255
 
 
 def _validate_file_extension(
@@ -55,15 +58,22 @@ def _validate_file_size(size: float | None, max_file_size: float) -> None:
         )
 
 
-def upload_base_name(filename: str) -> str:
+def upload_base_name(filename: str | None) -> str:
     """Return the base name of an uploaded file, whether the client sent a POSIX or a Windows path.
 
     Raises:
-        HTTPException: when the base name has no usable stem (e.g. ``..swc``, ``dir/.swc``).
+        HTTPException: when there is no file name, or when its base name has no usable stem
+            (e.g. ``..swc``, ``dir/.swc``), is longer than a file name can be
+            (``MAX_FILE_NAME_BYTES`` in UTF-8) or contains a control character.
     """
-    base_name = re.split(r"[/\\]", filename)[-1]
+    base_name = re.split(r"[/\\]", filename or "")[-1]
     stem = PurePosixPath(base_name).stem
-    if not stem.strip() or stem.startswith("."):
+    if (
+        not stem.strip()
+        or stem.startswith(".")
+        or len(base_name.encode()) > MAX_FILE_NAME_BYTES
+        or any(unicodedata.category(char) == "Cc" for char in base_name)
+    ):
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
             detail={
