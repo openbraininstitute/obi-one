@@ -1,5 +1,4 @@
 import uuid
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -9,7 +8,7 @@ from entitysdk.types import EntityLifecycleStatus
 from pydantic import ValidationError
 
 from app.schemas.morphology_registration import MorphologyMetadata
-from app.services.morphology_registration import _with_upload_names, build_morphology
+from app.services.morphology_registration import build_morphology
 
 PROTOCOL_ID = uuid.uuid4()
 SUBJECT_ID = uuid.uuid4()
@@ -130,32 +129,3 @@ class TestBrainLocation:
         parsed = metadata(brain_location={"x": 1, "y": 2, "z": 3})
 
         assert parsed.brain_location == BrainLocation(x=1, y=2, z=3)
-
-
-@pytest.mark.parametrize(
-    ("message", "expected"),
-    [
-        ("input.swc:1:error", "Cell.SWC:1:error"),
-        ("Unable to read input.h5", "Unable to read Cell.h5"),
-        ("input.asc and input.h5", "Cell.asc and Cell.h5"),
-        ("nothing to rename", "nothing to rename"),
-    ],
-)
-def test_messages_name_the_files_as_uploaded(tmp_path, message, expected):
-    assert _with_upload_names(message, tmp_path / "input.swc", "Cell.SWC") == expected
-
-
-@pytest.mark.parametrize(
-    ("morphology_name", "message", "expected"),
-    [
-        ("input.swc.h5", "Could not open input.h5", "Could not open input.swc.h5"),
-        ("input.asc.swc", "input.swc:2:error", "input.asc.swc:2:error"),
-        ("input.asc.swc", "input.swc and input.asc", "input.asc.swc and input.asc.asc"),
-    ],
-)
-def test_upload_names_containing_a_local_name_are_not_renamed_again(
-    tmp_path, morphology_name, message, expected
-):
-    input_file = tmp_path / f"input{Path(morphology_name).suffix}"
-
-    assert _with_upload_names(message, input_file, morphology_name) == expected

@@ -29,6 +29,7 @@ def validate_neuron_file(
     *,
     single_point_soma: Annotated[bool, Query(description="Convert soma to single point")] = False,
 ) -> FileResponse:
+    upload_name = file_service.upload_base_name(file.filename)
     input_morphology = file_service.save_upload_file(
         upload_file=file,
         output_dir=temp_dir,
@@ -44,7 +45,9 @@ def validate_neuron_file(
 
     # Server-side failures during conversion (OSError, e.g. a full disk) are not file errors:
     # they propagate to the application catch-all and become a structured 500 (507).
-    with morphology_service.file_errors_as_invalid_request():
+    with morphology_service.file_errors_as_invalid_request(
+        uploaded_as=(input_morphology, upload_name)
+    ):
         morphology_service.load_morphio_morphology(input_morphology, raise_warnings=True)
         morphology_service.validate_soma_diameter(file_path=input_morphology)
         morphology = morphology_service.convert_morphology(
