@@ -1,16 +1,19 @@
 import json
+import threading
 import uuid
 from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import entitysdk.client
 import entitysdk.exception
+import httpx2
 import pytest
 from entitysdk.models.asset import Asset
 from entitysdk.models.cell_morphology import CellMorphology
-from entitysdk.result import IteratorResult
 from entitysdk.types import AssetLabel
+from entitysdk.utils.http import HTTPResponse, HTTPStatusError
 from pydantic import TypeAdapter, ValidationError
 
 from app.dependencies.entitysdk import get_client
@@ -254,15 +257,21 @@ METRICS_ENDPOINTS = [
 ]
 
 
-def search_result(*entities) -> IteratorResult:
-    return IteratorResult(iter(entities))
+def sdk_error(status: int | None) -> entitysdk.exception.EntitySDKError:
+    """An EntitySDKError as entitysdk raises it: from the HTTP error if the database answered."""
+    error = entitysdk.exception.EntitySDKError(f"HTTP error {status}")
+    if status is not None:
+        request = httpx2.Request("GET", "http://entitycore.test")
+        error.__cause__ = HTTPStatusError(
+            "error", request=request, response=HTTPResponse(status, request=request)
+        )
+    return error
 
 
 @pytest.mark.parametrize(("method", "suffix"), METRICS_ENDPOINTS)
 def test_unknown_morphology_is_not_found(client, monkeypatch, method, suffix):
     entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.side_effect = entitysdk.exception.EntitySDKError("HTTP 404")
-    entitysdk_client_mock.search_entity.return_value = search_result()
+    entitysdk_client_mock.get_entity.side_effect = sdk_error(HTTPStatus.NOT_FOUND)
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
     entity_id = uuid.uuid4()
 
@@ -275,39 +284,62 @@ def test_unknown_morphology_is_not_found(client, monkeypatch, method, suffix):
         "error_code": "NOT_FOUND",
         "details": [{"type": "value_error", "loc": ["body"], "msg": message}],
     }
-    entitysdk_client_mock.search_entity.assert_called_once_with(
-        entity_type=CellMorphology, query={"id": entity_id}
-    )
+    entitysdk_client_mock.search_entity.assert_not_called()
 
 
 @pytest.mark.parametrize(("method", "suffix"), METRICS_ENDPOINTS)
-def test_get_sdk_error_of_an_existing_morphology(
-    client, morphology_json, monkeypatch, method, suffix
-):
+@pytest.mark.parametrize("status", [None, HTTPStatus.FORBIDDEN, HTTPStatus.INTERNAL_SERVER_ERROR])
+def test_other_sdk_errors_are_kept(client, monkeypatch, method, suffix, status):
+    """A failure without a response (e.g. a connection error) or with another status."""
     entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.side_effect = entitysdk.exception.EntitySDKError("SDK Error")
-    entitysdk_client_mock.search_entity.return_value = search_result(
-        CellMorphology.model_validate(morphology_json)
-    )
+    entitysdk_client_mock.get_entity.side_effect = sdk_error(status)
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
 
     response = client.request(method, f"{ROUTE}/{uuid.uuid4()}{suffix}")
 
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
     assert response.json()["error_code"] == "DATABASE_CLIENT_ERROR"
-    assert response.json()["message"] == "SDK Error"
+    assert response.json()["message"] == f"HTTP error {status}"
+    entitysdk_client_mock.search_entity.assert_not_called()
 
 
-def test_get_sdk_error_when_the_lookup_fails_too(client, monkeypatch):
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.side_effect = entitysdk.exception.EntitySDKError("SDK Error")
-    entitysdk_client_mock.search_entity.side_effect = entitysdk.exception.EntitySDKError("down")
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+class _NotFoundHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b'{"error_code": "ENTITY_NOT_FOUND", "message": "Entity not found"}'
+        self.send_response(HTTPStatus.NOT_FOUND)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
-    response = client.get(f"{ROUTE}/{uuid.uuid4()}")
+    def log_message(self, *_args):
+        pass
 
-    assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-    assert response.json()["error_code"] == "DATABASE_CLIENT_ERROR"
+
+@pytest.fixture
+def not_found_server():
+    """A database that answers 404 to every request."""
+    server = HTTPServer(("127.0.0.1", 0), _NotFoundHandler)
+    # A short poll interval, since shutdown waits for it (0.5 s by default).
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    thread.join()
+
+
+def test_unknown_morphology_is_not_found_through_the_real_client(
+    client, monkeypatch, not_found_server
+):
+    """Pin the entitysdk contract the 404 relies on: its error is caused by the HTTP error."""
+    real_client = entitysdk.client.Client(api_url=not_found_server, token_manager=TOKEN_USER_1)
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: real_client)
+    entity_id = uuid.uuid4()
+
+    response = client.get(f"{ROUTE}/{entity_id}")
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert response.json()["message"] == f"Cell morphology {entity_id} not found."
 
 
 def test_register_morphology_metrics_success(client, morphology_json, monkeypatch):
