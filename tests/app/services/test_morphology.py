@@ -33,6 +33,16 @@ _LOAD_MORPHOLOGY = "app.services.morphology.neurom.load_morphology"
 _MORPH_TOOL = "app.services.morphology.morph_tool.convert"
 ALL_EXTENSIONS = {".swc", ".h5", ".asc"}
 NO_SINGLE_POINT_SOMA = dict.fromkeys(ALL_EXTENSIONS, False)
+# A basal dendrite bifurcating once: 3 sections and 7 points (the children repeat the
+# bifurcation point).
+Y_SWC = (
+    "1 1 0 0 0 1 -1\n2 3 0 1 0 0.5 1\n3 3 0 2 0 0.5 2\n4 3 1 2 0 0.5 3\n5 3 -1 2 0 0.5 3\n"
+    "6 3 -2 2 0 0.5 5\n"
+)
+# The same number of points without a bifurcation: 1 section and 7 points.
+CHAIN_SWC = "1 1 0 0 0 1 -1\n" + "".join(f"{i} 3 0 {i - 1} 0 0.5 {i - 1}\n" for i in range(2, 9))
+# The bifurcation with one more point: 3 sections and 8 points.
+Y8_SWC = Y_SWC + "7 3 -3 2 0 0.5 6\n"
 
 
 class DiskUsage(NamedTuple):
@@ -327,6 +337,38 @@ class TestConvertMorphology:
                 output_dir=tmp_path,
                 single_point_soma_by_ext=NO_SINGLE_POINT_SOMA,
                 target_exts=[target],
+            )
+
+        assert excinfo.value.errno == errno.EIO
+
+    @pytest.mark.parametrize(
+        "written",
+        [
+            pytest.param(CHAIN_SWC, id="1 section instead of 3"),
+            pytest.param(Y8_SWC, id="8 points instead of 7"),
+        ],
+    )
+    def test_written_file_must_have_the_sections_and_points_of_the_input(self, tmp_path, written):
+        """A readable file whose structure differs from the input's is a failed write."""
+        input_file = tmp_path / "neuron.swc"
+        input_file.write_text(Y_SWC, encoding="utf-8")
+        other = tmp_path / "other.swc"
+        other.write_text(written, encoding="utf-8")
+
+        convert = morph_tool.convert  # the real one, patched below
+
+        def write_other(**kwargs):
+            convert(**(kwargs | {"input_file": str(other)}))
+
+        with (
+            patch(_MORPH_TOOL, side_effect=write_other),
+            pytest.raises(OSError, match="does not have the sections and points") as excinfo,
+        ):
+            convert_morphology(
+                input_file,
+                output_dir=tmp_path,
+                single_point_soma_by_ext=NO_SINGLE_POINT_SOMA,
+                target_exts=[".h5"],
             )
 
         assert excinfo.value.errno == errno.EIO
