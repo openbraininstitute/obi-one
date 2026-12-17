@@ -69,6 +69,7 @@ def fake_fetch(content: bytes = b"content"):
 
     def fetch_file(*, asset_id, output_path, **_kwargs):
         target = output_path / asset_id.path
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
         return target
 
@@ -432,11 +433,13 @@ def test_preview_morphology_measurement_kinds_formats(
     }
 
 
-@pytest.mark.parametrize("asset_path", ["cell.h5", "cell.H5", "cell.hdf5", "morphology"])
+@pytest.mark.parametrize(
+    "asset_path", ["cell.h5", "cell.H5", "cell.hdf5", "morphology", "sub/cell.h5"]
+)
 def test_compute_measurement_kinds_analyses_asset_under_its_format_extension(
     morphology_json, tmp_path, monkeypatch, asset_path
 ):
-    """The stored asset name does not have to match the format extension."""
+    """The stored asset name does not have to match the format extension or be a bare name."""
     asset = make_asset("application/x-hdf5", asset_id=uuid.uuid4(), path=asset_path)
     db_client = entitysdk.client.Client(api_url="http://entitycore", token_manager=TOKEN_USER_1)
     monkeypatch.setattr(
