@@ -20,7 +20,7 @@ The request is `multipart/form-data` with two fields:
 | `name` | Defaults to `Morphology: <file name without extension>` |
 | `description`, `authorized_public`, `published_in`, `repair_pipeline_state` | Copied to the entity |
 | `subject_id`, `brain_region_id`, `license_id` | Optional. Resolved to entities before the file is processed; a malformed or unknown id is rejected with a 422, and a lookup that fails (e.g. a network error) is a 500 `DATABASE_CLIENT_ERROR` |
-| `brain_location` | `[x, y, z]` or `{"x": …, "y": …, "z": …}`. Any other length, or a coordinate that is not a number (including `true` and `"1"`), is rejected with a 422 |
+| `brain_location` | `[x, y, z]` or `{"x": …, "y": …, "z": …}`. Any other length, or a coordinate that is not a finite number (including `true`, `"1"`, `NaN` and `Infinity`), is rejected with a 422 |
 | `single_point_soma_by_ext` | Whether to convert the soma to a single point, per target extension (`.swc`, `.h5` or `.asc`), merged over the defaults `{".swc": true, ".h5": false, ".asc": false}`. Any other key is rejected with a 422 |
 | `store_if_invalid` | See below. A request control, not stored on the entity |
 
