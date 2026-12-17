@@ -59,6 +59,7 @@ from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest impo
     DEFAULT_POINT_NODE_SET,
     DEFAULT_VIRTUAL_NODE_SET,
     POINT_POPULATION,
+    SMALL_MORPHOLOGY_LOCATIONS,
     build_config,
     generate,
     reference_field_names,
@@ -359,7 +360,7 @@ class TestUnsetReferencesResolveToTheDefault:
 
     @pytest.mark.parametrize("name", MORPHOLOGY_LOCATIONS)
     def test_morphology_locations_target_the_default_neuron_set(self, name, generated_locations):
-        assert _block(name).neuron_set is None
+        assert SMALL_MORPHOLOGY_LOCATIONS[name].neuron_set is None
         config, _ = generated_locations(name)
 
         assert config.morphology_locations["Locations"].neuron_set.block_name == (

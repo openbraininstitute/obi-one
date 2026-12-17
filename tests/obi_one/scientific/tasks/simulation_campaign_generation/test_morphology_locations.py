@@ -50,7 +50,7 @@ from obi_one.scientific.unions_and_references.morphology_locations import (
 
 from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest import (
     DEFAULT_BIOPHYSICAL_NODE_SET,
-    MORPHOLOGY_LOCATIONS,
+    SMALL_MORPHOLOGY_LOCATIONS,
     build_config,
     generate,
     locations_config,
@@ -67,7 +67,7 @@ EXPLICIT_LOCATIONS = ExplicitMorphologyLocations(
 )
 
 
-def _me_modellocations_config(me_model_config, locations, *, name="Locations"):
+def _me_model_locations_config(me_model_config, locations, *, name="Locations"):
     """Explicit locations are only offered for single-neuron configurations."""
     return me_model_config(
         blocks={
@@ -93,7 +93,7 @@ def two_random_locations(generated_once, morphology_circuit):
 
 class TestUnionCoverage:
     def test_every_circuit_selectable_morphology_location_block_is_exercised(self):
-        assert union_member_names(CircuitMorphologyLocationUnion) == set(MORPHOLOGY_LOCATIONS)
+        assert union_member_names(CircuitMorphologyLocationUnion) == set(SMALL_MORPHOLOGY_LOCATIONS)
 
     def test_explicit_locations_are_not_offered_for_circuits(self):
         """A section id names a different branch on every morphology in a multi-neuron circuit."""
@@ -215,7 +215,7 @@ class TestPerNeuronExplicitLocations:
 
 
 class TestCompartmentSetGeneration:
-    @pytest.mark.parametrize("name", sorted(MORPHOLOGY_LOCATIONS))
+    @pytest.mark.parametrize("name", sorted(SMALL_MORPHOLOGY_LOCATIONS))
     def test_each_location_block_materialises(self, name, generated_locations):
         _, result = generated_locations(name)
 
@@ -264,7 +264,7 @@ class TestCompartmentSetGeneration:
     def test_empty_explicit_location_block_referenced_by_stimulus_is_rejected(
         self, me_model_config, tmp_path
     ):
-        config = _me_modellocations_config(me_model_config, ExplicitMorphologyLocations())
+        config = _me_model_locations_config(me_model_config, ExplicitMorphologyLocations())
 
         with pytest.raises(
             ConfigValidationError,
@@ -275,7 +275,7 @@ class TestCompartmentSetGeneration:
     def test_explicit_locations_materialise_for_a_single_neuron(self, me_model_config, tmp_path):
         """Explicit points need no neuron set: they name the single neuron being simulated."""
         locations = EXPLICIT_LOCATIONS.model_copy(deep=True)
-        config = _me_modellocations_config(me_model_config, locations)
+        config = _me_model_locations_config(me_model_config, locations)
 
         result = generate(config, tmp_path)
 

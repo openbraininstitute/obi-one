@@ -7,11 +7,12 @@ keeps every test a black-box check of "config in, SONATA artefacts out", so the 
 refactor of the task's internals.
 """
 
+import copy
 import inspect
 import json
 import shutil
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -91,7 +92,7 @@ DEFAULT_VIRTUAL_NODE_SET = "Default: All Virtual Neurons"
 DEFAULT_POINT_NODE_SET = "Default: All Point Neurons"
 
 # One block of each circuit morphology-location type, small enough to generate quickly.
-MORPHOLOGY_LOCATIONS = {
+SMALL_MORPHOLOGY_LOCATIONS = {
     "RandomMorphologyLocations": RandomMorphologyLocations(
         random_seed=0, number_of_locations=3, section_types=(3, 4)
     ),
@@ -486,24 +487,40 @@ def learning_engine_config(learning_engine_point_circuit):
 
 
 @pytest.fixture(scope="session")
+def generations() -> dict[tuple, tuple[Any, GeneratedSimulation]]:
+    """The configs generated so far in the session, with their results, by key."""
+    return {}
+
+
+@pytest.fixture
 def generated_once(
+    generations: dict[tuple, tuple[Any, GeneratedSimulation]],
     tmp_path_factory: pytest.TempPathFactory,
-) -> Callable[[tuple, Callable[[], Any]], tuple[Any, GeneratedSimulation]]:
+) -> Generator[Callable[[tuple, Callable[[], Any]], tuple[Any, GeneratedSimulation]]]:
     """Generate the config ``build()`` returns once per session, and share it under ``key``.
 
     Several sweeps generate the very same config only to check different parts of it, and
-    generation is what these tests spend their time on. Tests given a shared ``(config, result)``
-    must only read it.
+    generation is what these tests spend their time on. Each test gets its own copy of the
+    result. The config cannot be deep-copied, so it is shared, and a test that changes it fails.
     """
-    generated: dict[tuple, tuple[Any, GeneratedSimulation]] = {}
+    handed_out: dict[tuple, dict] = {}
 
     def get(key: tuple, build: Callable[[], Any]) -> tuple[Any, GeneratedSimulation]:
-        if key not in generated:
+        if key not in generations:
             config = build()
-            generated[key] = (config, generate(config, tmp_path_factory.mktemp("generated")))
-        return generated[key]
+            generations[key] = (config, generate(config, tmp_path_factory.mktemp("generated")))
+        config, result = generations[key]
+        handed_out.setdefault(key, config.model_dump(mode="json"))
+        return config, copy.deepcopy(result)
 
-    return get
+    yield get
+
+    changed = [
+        key
+        for key, dump in handed_out.items()
+        if generations[key][0].model_dump(mode="json") != dump
+    ]
+    assert not changed, f"The test changed the shared configs {changed}"
 
 
 @pytest.fixture
@@ -525,13 +542,13 @@ def untargeted_stimulus(generated_once, circuit):
 
 @pytest.fixture
 def generated_locations(generated_once, morphology_circuit):
-    """The shared generation of ``locations_config`` for ``MORPHOLOGY_LOCATIONS[name]``."""
+    """The shared generation of ``locations_config`` for ``SMALL_MORPHOLOGY_LOCATIONS[name]``."""
 
     def get(name: str) -> tuple[Any, GeneratedSimulation]:
         return generated_once(
             ("morphology locations", name),
             lambda: locations_config(
-                morphology_circuit, MORPHOLOGY_LOCATIONS[name].model_copy(deep=True)
+                morphology_circuit, SMALL_MORPHOLOGY_LOCATIONS[name].model_copy(deep=True)
             ),
         )
 
