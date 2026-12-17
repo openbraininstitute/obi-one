@@ -25,7 +25,10 @@ from obi_one.scientific.blocks.stimuli.stimulus import (
 from obi_one.scientific.from_id.spike_report_file_from_id import SpikeReportFileFromID
 from obi_one.scientific.library import spike_files
 from obi_one.scientific.library.circuit import Circuit
-from obi_one.scientific.library.constants import MAX_POISSON_SPIKE_LIMIT, MAX_SPIKE_FILE_SIZE_BYTES
+from obi_one.scientific.library.constants import (
+    MAX_SPIKE_FILE_REPLAY_SPIKES,
+    MAX_SPIKE_FILE_SIZE_BYTES,
+)
 from obi_one.scientific.library.spike_files import (
     iter_spike_chunks,
     open_spike_file,
@@ -261,10 +264,10 @@ class SpikeFileStimulus(StimulusWithTimestamps):
 
 
 def _check_spike_limit(number_spikes: int) -> None:
-    if number_spikes > MAX_POISSON_SPIKE_LIMIT:
+    if number_spikes > MAX_SPIKE_FILE_REPLAY_SPIKES:
         msg = (
-            f"The spike file replays more than the maximum of {MAX_POISSON_SPIKE_LIMIT} spikes. "
-            "Use a shorter time window or fewer timestamps."
+            "The spike file replays more than the maximum of "
+            f"{MAX_SPIKE_FILE_REPLAY_SPIKES} spikes. Use a shorter time window or fewer timestamps."
         )
         raise ConfigValidationError(msg)
 

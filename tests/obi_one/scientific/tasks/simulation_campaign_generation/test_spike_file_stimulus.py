@@ -200,7 +200,7 @@ class TestReplayedSpikes:
         self, circuit, source, tmp_path, monkeypatch
     ):
         """Only replayed spikes count towards the limit: 6 here, of the file's 11 spikes."""
-        monkeypatch.setattr(spike_file_module, "MAX_POISSON_SPIKE_LIMIT", 6)
+        monkeypatch.setattr(spike_file_module, "MAX_SPIKE_FILE_REPLAY_SPIKES", 6)
         config = _config(
             circuit,
             simulation_length=700.0,
@@ -217,7 +217,7 @@ class TestReplayedSpikes:
         self, circuit, source, tmp_path, monkeypatch
     ):
         """The whole file has 11 spikes, over the limit, but only 3 fall in the simulation."""
-        monkeypatch.setattr(spike_file_module, "MAX_POISSON_SPIKE_LIMIT", 5)
+        monkeypatch.setattr(spike_file_module, "MAX_SPIKE_FILE_REPLAY_SPIKES", 5)
         config = _config(circuit, simulation_length=250.0)
 
         result = generate(config, tmp_path / "out", db_client=_SpikeFileDBClient(source=source))
@@ -369,7 +369,7 @@ class TestRefusedSpikeFiles:
     def test_more_spikes_than_the_limit_are_refused_before_download(
         self, circuit, source, tmp_path, monkeypatch
     ):
-        monkeypatch.setattr(spike_file_module, "MAX_POISSON_SPIKE_LIMIT", 5)
+        monkeypatch.setattr(spike_file_module, "MAX_SPIKE_FILE_REPLAY_SPIKES", 5)
         db_client = _SpikeFileDBClient(source=source)
 
         with pytest.raises(ConfigValidationError, match="more than the maximum of 5 spikes"):
@@ -383,7 +383,7 @@ class TestRefusedSpikeFiles:
         self, circuit, source, tmp_path, monkeypatch
     ):
         """The window keeps 4 spikes, under the limit, but the 2 repeats replay 8."""
-        monkeypatch.setattr(spike_file_module, "MAX_POISSON_SPIKE_LIMIT", 5)
+        monkeypatch.setattr(spike_file_module, "MAX_SPIKE_FILE_REPLAY_SPIKES", 5)
         config = _config(
             circuit,
             simulation_length=2000.0,
@@ -418,7 +418,7 @@ class TestRefusedSpikeFiles:
         self, circuit, source, tmp_path, monkeypatch
     ):
         """The window ends before the last spike, so the entity metadata cannot refuse it."""
-        monkeypatch.setattr(spike_file_module, "MAX_POISSON_SPIKE_LIMIT", 5)
+        monkeypatch.setattr(spike_file_module, "MAX_SPIKE_FILE_REPLAY_SPIKES", 5)
         monkeypatch.setattr(spike_files_module, "CHUNK_SIZE", 3)
         chunks_read = []
         original = spike_file_module.iter_spike_chunks

@@ -18,6 +18,8 @@ MAX_REPEATING_SYNCHRONOUS_SPIKE_LIMIT = 5_000_000
 # Limits on an uploaded spike file, which is read inside the request that generates simulations.
 MAX_SPIKE_FILE_SIZE_BYTES = 1024**3
 MAX_SPIKE_FILE_ROWS = 100_000_000
+# Most spikes a spike file replay may write: the window is held in memory before it is replayed.
+MAX_SPIKE_FILE_REPLAY_SPIKES = 5_000_000
 
 SIMULATION_TIMESTEP_MILLISECONDS = 0.025
 
