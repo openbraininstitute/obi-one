@@ -9,14 +9,25 @@ from app.schemas.base import Schema
 from app.schemas.morphology_format import MorphologyExtension
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
 def _position_to_brain_location(value: Any) -> Any:
-    """Accept an [x, y, z] position as a BrainLocation."""
+    """Accept an [x, y, z] position as a BrainLocation, with numbers as coordinates.
+
+    BrainLocation alone would also take booleans and numeric strings as coordinates.
+    """
     if isinstance(value, list | tuple):
         if len(value) != 3:  # ruff: ignore[magic-value-comparison]
             msg = "brain_location must be a list of 3 coordinates [x, y, z]"
             raise ValueError(msg)
-        x, y, z = value
-        return BrainLocation(x=x, y=y, z=z)
+        value = dict(zip("xyz", value, strict=True))
+    if isinstance(value, dict) and not all(
+        _is_number(coordinate) for axis, coordinate in value.items() if axis in {"x", "y", "z"}
+    ):
+        msg = "brain_location coordinates must be numbers"
+        raise ValueError(msg)
     return value
 
 
