@@ -1,5 +1,3 @@
-from collections.abc import Generator
-from contextlib import contextmanager
 from http import HTTPStatus
 from pathlib import Path
 from uuid import UUID
@@ -10,7 +8,7 @@ from entitysdk.models.cell_morphology import CellMorphology
 from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import AssetLabel
 
-from app.errors import ApiError, ApiErrorCode, invalid_config_error
+from app.errors import ApiError, ApiErrorCode
 from app.schemas.morphology_format import MorphologyFormat
 from app.schemas.morphology_metrics import (
     MorphologyMeasurementKindsPreview,
@@ -18,22 +16,13 @@ from app.schemas.morphology_metrics import (
     MorphologyMetricsRegistration,
 )
 from app.services.morphology import (
-    MorphologyFileError,
     compute_morphology_metrics,
+    file_errors_as_invalid_request,
     load_neurom_morphology,
     run_morphology_analysis,
 )
 from obi_one.db_sdk.registration.morphology.register import register_morphometrics
 from obi_one.scientific.library.morphology_metrics import MorphologyMetricsOutput
-
-
-@contextmanager
-def _file_errors_as_invalid_request() -> Generator[None]:
-    """Report a morphology that cannot be loaded or analysed as a 422."""
-    try:
-        yield
-    except MorphologyFileError as err:
-        raise invalid_config_error(str(err)) from err
 
 
 def fetch_morphology_asset(
@@ -90,7 +79,7 @@ def calculate_morphology_metrics(
 ) -> MorphologyMetricsOutput:
     """Calculate the metrics of a cell morphology from its SWC asset."""
     morphology_file = fetch_morphology_asset(cell_morphology_id, db_client, temp_dir, "swc")
-    with _file_errors_as_invalid_request():
+    with file_errors_as_invalid_request():
         return compute_morphology_metrics(
             load_neurom_morphology(morphology_file), requested_metrics
         )
@@ -106,7 +95,7 @@ def compute_measurement_kinds(
     morphology_file = fetch_morphology_asset(
         cell_morphology_id, db_client, temp_dir, morphology_format
     )
-    with _file_errors_as_invalid_request():
+    with file_errors_as_invalid_request():
         return run_morphology_analysis(morphology_file)
 
 

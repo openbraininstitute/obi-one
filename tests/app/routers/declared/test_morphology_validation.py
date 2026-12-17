@@ -103,6 +103,8 @@ def test_validate_neuron_file_invalid_morphology(client):
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert get_error_code(response.json()) == ApiErrorCode.INVALID_REQUEST
     assert "Morphology validation failed" in get_error_detail(response.json())
+    body = response.json()
+    assert body["details"] == [{"type": "value_error", "loc": ["body"], "msg": body["message"]}]
 
 
 def test_validate_neuron_file_asc_format(client, morphology_asc):
