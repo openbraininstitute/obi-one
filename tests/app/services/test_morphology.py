@@ -545,7 +545,7 @@ COLLINEAR_SWC = "1 1 0 0 0 1 -1\n2 3 0 0 10 1 1\n3 3 0 0 20 1 2\n"
 XZ_PLANE_SWC = "1 1 0 0 0 1 -1\n2 3 10 0 0 1 1\n3 3 10 0 10 1 2\n4 3 0 0 20 1 3\n"
 XY_PLANE_SWC = "1 1 0 0 0 1 -1\n2 3 10 0 0 1 1\n3 3 10 10 0 1 2\n4 3 0 20 0 1 3\n"
 NO_AREA_MESSAGE = (
-    "The points of the morphology do not span an area on the xy plane, which circularity require."
+    "Cannot compute circularity: the points of the morphology do not span an area on the xy plane."
 )
 
 

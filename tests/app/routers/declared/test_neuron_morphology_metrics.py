@@ -196,7 +196,7 @@ def test_get_soma_metrics_of_a_morphology_without_soma_are_rejected(
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.json()["error_code"] == "INVALID_REQUEST"
-    assert response.json()["message"] == f"The morphology has no soma, which {missing} require."
+    assert response.json()["message"] == f"Cannot compute {missing}: the morphology has no soma."
 
 
 def test_get_circularity_of_a_morphology_without_an_area_is_rejected(
@@ -215,8 +215,8 @@ def test_get_circularity_of_a_morphology_without_an_area_is_rejected(
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.json()["error_code"] == "INVALID_REQUEST"
     assert response.json()["message"] == (
-        "The points of the morphology do not span an area on the xy plane, which circularity "
-        "require."
+        "Cannot compute circularity: the points of the morphology do not span an area on the xy "
+        "plane."
     )
 
 

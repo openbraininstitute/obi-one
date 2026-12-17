@@ -263,7 +263,7 @@ def compute_morphology_metrics(
     if len(neurom_morphology.soma.points) == 0 and (
         soma_metrics := sorted(SOMA_METRICS.intersection(metrics))
     ):
-        msg = f"The morphology has no soma, which {', '.join(soma_metrics)} require."
+        msg = f"Cannot compute {', '.join(soma_metrics)}: the morphology has no soma."
         raise MorphologyFileError(msg)
     try:
         return MorphologyMetricsOutput.from_morphology(neurom_morphology, metrics)
@@ -275,8 +275,8 @@ def compute_morphology_metrics(
         if not hull_metrics or not _is_missing_hull_error(e):
             raise
         msg = (
-            "The points of the morphology do not span an area on the xy plane, which "
-            f"{', '.join(hull_metrics)} require."
+            f"Cannot compute {', '.join(hull_metrics)}: the points of the morphology do not span "
+            "an area on the xy plane."
         )
         raise MorphologyFileError(msg) from e
 
