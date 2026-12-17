@@ -165,7 +165,11 @@ def test_get_unloadable_morphology_is_rejected(client, morphology_json, monkeypa
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.json()["error_code"] == "INVALID_REQUEST"
-    assert response.json()["message"].startswith("Morphology could not be loaded")
+    message = response.json()["message"]
+    assert message.startswith("Morphology could not be loaded")
+    assert "morphology.swc" in message
+    assert "/" not in message
+    assert "\x1b" not in message
 
 
 @pytest.mark.parametrize(

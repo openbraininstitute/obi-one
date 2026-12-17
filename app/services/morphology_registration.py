@@ -19,6 +19,7 @@ from entitysdk.types import EntityLifecycleStatus
 
 from app.errors import ApiError, ApiErrorCode, invalid_config_error
 from app.logger import L
+from app.schemas.morphology_format import MORPHOLOGY_EXTENSIONS
 from app.schemas.morphology_registration import MorphologyMetadata, MorphologyRegistrationResponse
 from app.services.morphology import (
     DEFAULT_SINGLE_POINT_SOMA_BY_EXT,
@@ -182,6 +183,19 @@ def _register_valid_morphology(
     )
 
 
+def _with_upload_names(message: str, input_file: Path, morphology_name: str) -> str:
+    """Name the files in a message as the client knows them, not as they are stored locally.
+
+    The upload and its conversions are stored under the stem of ``input_file``; the client sent
+    ``morphology_name``, whose stem names the converted assets.
+    """
+    stem = Path(morphology_name).stem
+    message = message.replace(input_file.name, morphology_name)
+    for ext in sorted(MORPHOLOGY_EXTENSIONS - {input_file.suffix}):
+        message = message.replace(f"{input_file.stem}{ext}", f"{stem}{ext}")
+    return message
+
+
 def register_morphology_file(
     client: Client,
     input_file: Path,
@@ -215,10 +229,11 @@ def register_morphology_file(
         measurements = run_morphology_analysis(converted_files.get(".h5", input_file))
     except MorphologyFileError as err:
         # Server-side failures (OSError, e.g. a full disk) are not file errors and propagate.
+        validation_error = _with_upload_names(str(err), input_file, morphology_name)
         if not metadata.store_if_invalid:
-            raise invalid_config_error(str(err)) from err
+            raise invalid_config_error(validation_error) from err
         return _register_disqualified_morphology(
-            client, morphology, input_file, morphology_name, validation_error=str(err)
+            client, morphology, input_file, morphology_name, validation_error=validation_error
         )
 
     return _register_valid_morphology(

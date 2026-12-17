@@ -410,11 +410,16 @@ def test_invalid_request_registers_nothing(
     assert list(temp_root.iterdir()) == []
 
 
+UNPARSABLE_MESSAGE = "Morphology validation failed: Cell.SWC:1:error Unable to parse this line"
+
+
 def test_unparsable_morphology_is_rejected(client, sdk, temp_root):
-    response = post(client, "cell.swc", b"this is not a morphology")
+    response = post(client, "Cell.SWC", b"this is not a morphology")
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
+    # Named as uploaded, without the server path or morphio's colour codes.
+    assert response.json()["message"] == UNPARSABLE_MESSAGE
     assert sdk.registered == []
     assert list(temp_root.iterdir()) == []
 
@@ -562,13 +567,14 @@ class TestFailureAfterRegistration:
 def test_invalid_morphology_is_kept_as_disqualified_on_opt_in(client, sdk, temp_root):
     content = b"this is not a morphology"
 
-    response = post(client, "cell.swc", content, {"store_if_invalid": True})
+    response = post(client, "Cell.SWC", content, {"store_if_invalid": True})
 
     assert response.status_code == HTTPStatus.OK, response.json()
     assert response.json()["lifecycle_status"] == "disqualified"
+    assert response.json()["validation_error"] == UNPARSABLE_MESSAGE
     assert response.json()["measurement_entity_id"] is None
     assert sdk.registered[0][1] == EntityLifecycleStatus.disqualified
-    assert sdk.content_uploads == [("cell.swc", content)]
+    assert sdk.content_uploads == [("Cell.SWC", content)]
     assert sdk.file_uploads == []
     assert sdk.morphometrics == []
     assert list(temp_root.iterdir()) == []
@@ -611,7 +617,8 @@ def test_only_the_base_name_of_the_upload_is_used(client, sdk, filename):
     assert sdk.uploaded_names == {"cell.h5", "cell.asc"}
 
 
-def test_extensions_are_listed_in_order(client, sdk):
+@pytest.mark.usefixtures("sdk")
+def test_extensions_are_listed_in_order(client):
     response = post(client, "cell.txt", b"content")
 
     assert response.json()["message"] == "Invalid file extension. Must be one of .asc, .h5, .swc"
