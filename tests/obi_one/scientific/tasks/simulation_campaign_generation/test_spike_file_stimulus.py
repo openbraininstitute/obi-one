@@ -21,6 +21,7 @@ from obi_one.scientific.blocks.stimuli.spike.spike_file import SpikeFileStimulus
 from obi_one.scientific.blocks.timestamps.regular import RegularTimestamps
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
 from obi_one.scientific.from_id.spike_report_file_from_id import SpikeReportFileFromID
+from obi_one.scientific.library import spike_files as spike_files_module
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
     CircuitSimulationSingleConfig,
@@ -43,17 +44,17 @@ SPIKE_FILE_ID = "3c1d6a2e-5f0b-4f7e-9a51-7b8f0e2d4c19"
 SPIKE_FILE = "Spikes_spikes.h5"
 
 
+def _asset(status=AssetStatus.created, size=1000):
+    return SimpleNamespace(label=AssetLabel.spike_report, status=status, size=size)
+
+
 @dataclass
 class _SpikeFileDBClient(FakeDBClient):
     """A recorder that also serves the spike file entity and its spike_report asset."""
 
     source: Path = Path()
     circuit_id: str = CIRCUIT_ID
-    assets: list = field(
-        default_factory=lambda: [
-            SimpleNamespace(label=AssetLabel.spike_report, status=AssetStatus.created)
-        ]
-    )
+    assets: list = field(default_factory=lambda: [_asset()])
 
     def get_entity(self, *, entity_id, entity_type):
         self.calls.append(
@@ -131,12 +132,12 @@ def source(tmp_path):
 
 
 class TestReplayedSpikes:
-    @pytest.mark.parametrize("chunk_size", [3, spike_file_module.CHUNK_SIZE])
+    @pytest.mark.parametrize("chunk_size", [3, spike_files_module.CHUNK_SIZE])
     def test_the_window_is_replayed_from_each_timestamp(
         self, circuit, source, tmp_path, monkeypatch, chunk_size
     ):
         """Window 400-800 ms, timestamps every 500 ms from 500 ms: 500-900 ms, 1000-1400 ms."""
-        monkeypatch.setattr(spike_file_module, "CHUNK_SIZE", chunk_size)
+        monkeypatch.setattr(spike_files_module, "CHUNK_SIZE", chunk_size)
         config = _config(
             circuit,
             simulation_length=2000.0,
@@ -337,16 +338,59 @@ class TestRefusedSpikeFiles:
         with pytest.raises(ConfigValidationError, match="more than the maximum of 5 spikes"):
             generate(config, tmp_path / "out", db_client=_SpikeFileDBClient(source=source))
 
+    def test_a_file_larger_than_the_maximum_size_is_refused_before_download(
+        self, circuit, source, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(spike_file_module, "MAX_SPIKE_FILE_SIZE_BYTES", 999)
+        db_client = _SpikeFileDBClient(source=source)
+        with pytest.raises(ConfigValidationError, match="more than the maximum of 999 bytes"):
+            generate(_config(circuit), tmp_path / "out", db_client=db_client)
+        assert db_client.calls_to("fetch_assets") == []
+
+    def test_a_file_declaring_more_rows_than_the_maximum_is_refused(
+        self, circuit, source, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(spike_files_module, "MAX_SPIKE_FILE_ROWS", 5)
+        with pytest.raises(
+            ConfigValidationError, match="declares 11 spikes, more than the maximum of 5"
+        ):
+            generate(
+                _config(circuit), tmp_path / "out", db_client=_SpikeFileDBClient(source=source)
+            )
+
+    def test_the_spike_limit_stops_the_reading_at_the_first_chunk_over_it(
+        self, circuit, source, tmp_path, monkeypatch
+    ):
+        """The window ends before the last spike, so the entity metadata cannot refuse it."""
+        monkeypatch.setattr(spike_file_module, "MAX_POISSON_SPIKE_LIMIT", 5)
+        monkeypatch.setattr(spike_files_module, "CHUNK_SIZE", 3)
+        chunks_read = []
+        original = spike_file_module.iter_spike_chunks
+
+        def counting(*args, **kwargs):
+            for chunk in original(*args, **kwargs):
+                chunks_read.append(chunk)
+                yield chunk
+
+        monkeypatch.setattr(spike_file_module, "iter_spike_chunks", counting)
+        with pytest.raises(ConfigValidationError, match="more than the maximum of 5 spikes"):
+            generate(
+                _config(circuit, simulation_length=2000.0, time_window_end=950.0),
+                tmp_path / "out",
+                db_client=_SpikeFileDBClient(source=source),
+            )
+        assert len(chunks_read) == 2
+
     @pytest.mark.parametrize(
         ("assets", "match"),
         [
             ([], r"it has 0\.$"),
             (
-                [SimpleNamespace(label=AssetLabel.spike_report, status=AssetStatus.uploading)],
+                [_asset(status=AssetStatus.uploading)],
                 r"it has 1 \(still uploading\)\.$",
             ),
             (
-                [SimpleNamespace(label=AssetLabel.spike_report, status=AssetStatus.created)] * 2,
+                [_asset(), _asset()],
                 r"it has 2\.$",
             ),
         ],
@@ -453,6 +497,18 @@ class TestUntrustedSpikeFiles:
         node_ids, times = _read_replayed(result.directory)[VIRTUAL_POPULATION]
         np.testing.assert_array_equal(times, [100, 200, 300, 500, 600])
         np.testing.assert_array_equal(node_ids, [1, 2, 0, 1, 2])
+
+    def test_float32_times_are_replayed_exactly_at_a_late_offset(self, circuit, tmp_path):
+        source = tmp_path / "source.h5"
+        _population(source, None, timestamps=np.array([0.1], dtype="f4"))
+        config = _config(
+            circuit,
+            simulation_length=12000.0,
+            timestamps=RegularTimestamps(start_time=10000.0, interval=1.0, number_of_repetitions=1),
+        )
+        result = generate(config, tmp_path / "out", db_client=_SpikeFileDBClient(source=source))
+        times = _read_replayed(result.directory)[VIRTUAL_POPULATION][1]
+        np.testing.assert_array_equal(times, [10000.0 + float(np.float32(0.1))])
 
     def test_times_without_units_are_read_as_milliseconds(self, circuit, tmp_path):
         source = tmp_path / "source.h5"

@@ -9,6 +9,7 @@ import numpy as np
 from entitysdk.models import NodePopulationSpikes
 
 from obi_one.core.exception import ConfigValidationError
+from obi_one.scientific.library.constants import MAX_SPIKE_FILE_ROWS
 
 CHUNK_SIZE = 1_000_000
 
@@ -30,19 +31,46 @@ def open_spike_file(path: Path) -> h5py.File:
         raise ConfigValidationError(msg) from error
 
 
-def spike_populations(spike_file: h5py.File) -> Iterator[tuple[str, h5py.Dataset, h5py.Dataset]]:
-    """Yields the name, `node_ids` and `timestamps` of each population of a SONATA spike file."""
+def spike_populations(
+    spike_file: h5py.File,
+) -> list[tuple[str, h5py.Dataset, h5py.Dataset]]:
+    """Returns the name, `node_ids` and `timestamps` of each population of a SONATA spike file.
+
+    The rows a file declares are counted before any is read: HDF5 stores empty data cheaply, so a
+    small file can declare far more rows than it could be worth reading.
+    """
     group = get_local_member(
         spike_file, "spikes", h5py.Group, "The spike file has no 'spikes' group"
     )
-    for population in group:
-        yield population, *spike_datasets(group, population)
-
-
-def check_finite_times(population: str, times: np.ndarray) -> None:
-    if not np.isfinite(times).all():
-        msg = f"Spike file population '{population}' has non-finite spike times."
+    populations = [(name, *spike_datasets(group, name)) for name in group]
+    declared_rows = sum(len(timestamps) for _, _, timestamps in populations)
+    if declared_rows > MAX_SPIKE_FILE_ROWS:
+        msg = (
+            f"The spike file declares {declared_rows} spikes, more than the maximum of "
+            f"{MAX_SPIKE_FILE_ROWS}."
+        )
         raise ConfigValidationError(msg)
+    return populations
+
+
+def iter_spike_chunks(
+    population: str, node_ids: h5py.Dataset, timestamps: h5py.Dataset
+) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+    """Yields the node ids and times (float64, ms) of a population, `CHUNK_SIZE` spikes at a time.
+
+    Times are cast before anything is shifted, so float32 files lose no precision to the shift.
+    """
+    for first in range(0, len(timestamps), CHUNK_SIZE):
+        try:
+            times = timestamps[first : first + CHUNK_SIZE].astype(np.float64, copy=False)
+            ids = node_ids[first : first + CHUNK_SIZE]
+        except OSError as error:
+            msg = f"Spike file population '{population}' can't be read: {error}"
+            raise ConfigValidationError(msg) from error
+        if not np.isfinite(times).all():
+            msg = f"Spike file population '{population}' has non-finite spike times."
+            raise ConfigValidationError(msg)
+        yield ids, times
 
 
 def get_local_member[T: (h5py.Group, h5py.Dataset)](
@@ -51,17 +79,34 @@ def get_local_member[T: (h5py.Group, h5py.Dataset)](
     """Returns a group or dataset stored in the file itself, as an uploaded file is untrusted.
 
     External links, virtual datasets and external raw storage could make h5py read other files
-    of the host, so they are refused.
+    of the host, so they are refused. The link is read first: resolving an external link opens
+    the file it points to.
     """
+    if not isinstance(parent.get(name, getlink=True), h5py.HardLink):
+        msg = f"{error}: it is not a SONATA spike file."
+        raise ConfigValidationError(msg)
     member = parent.get(name)
-    if (
-        not isinstance(parent.get(name, getlink=True), h5py.HardLink)
-        or not isinstance(member, kind)
-        or (isinstance(member, h5py.Dataset) and (member.is_virtual or member.external))
+    if not isinstance(member, kind) or (
+        isinstance(member, h5py.Dataset) and (member.is_virtual or member.external)
     ):
         msg = f"{error}: it is not a SONATA spike file."
         raise ConfigValidationError(msg)
     return member
+
+
+def read_units(population: str, timestamps: h5py.Dataset) -> str:
+    """Returns the `units` attribute of the times, `ms` when it is missing."""
+    try:
+        units = timestamps.attrs.get("units", "ms")
+        if isinstance(units, bytes):
+            units = units.decode()
+    except (TypeError, ValueError, OSError) as error:
+        msg = f"Spike file population '{population}' has an unreadable 'units' attribute."
+        raise ConfigValidationError(msg) from error
+    if not isinstance(units, str):
+        msg = f"Spike file population '{population}' has a 'units' attribute that isn't a string."
+        raise ConfigValidationError(msg)
+    return units
 
 
 def spike_datasets(group: h5py.Group, population: str) -> tuple[h5py.Dataset, h5py.Dataset]:
@@ -70,9 +115,6 @@ def spike_datasets(group: h5py.Group, population: str) -> tuple[h5py.Dataset, h5
     population_group = get_local_member(group, population, h5py.Group, error)
     node_ids = get_local_member(population_group, "node_ids", h5py.Dataset, error)
     timestamps = get_local_member(population_group, "timestamps", h5py.Dataset, error)
-    units = timestamps.attrs.get("units", "ms")
-    if isinstance(units, bytes):
-        units = units.decode()
     if (
         node_ids.ndim != 1
         or timestamps.ndim != 1
@@ -82,7 +124,7 @@ def spike_datasets(group: h5py.Group, population: str) -> tuple[h5py.Dataset, h5
     ):
         msg = f"{error} of integer node ids and float times, of the same length."
         raise ConfigValidationError(msg)
-    if units != "ms":
+    if (units := read_units(population, timestamps)) != "ms":
         msg = f"Spike file population '{population}' has times in '{units}', not in 'ms'."
         raise ConfigValidationError(msg)
     return node_ids, timestamps
@@ -98,11 +140,9 @@ def read_spike_report_metadata(path: Path) -> SpikeReportMetadata:
     with open_spike_file(path) as f:
         for population, node_ids, timestamps in spike_populations(f):
             spiking_nodes = np.empty(0, dtype=node_ids.dtype)
-            for chunk in range(0, len(timestamps), CHUNK_SIZE):
-                times = timestamps[chunk : chunk + CHUNK_SIZE]
-                check_finite_times(population, times)
+            for ids, times in iter_spike_chunks(population, node_ids, timestamps):
                 t_start, t_end = min(t_start, times.min()), max(t_end, times.max())
-                spiking_nodes = np.union1d(spiking_nodes, node_ids[chunk : chunk + CHUNK_SIZE])
+                spiking_nodes = np.union1d(spiking_nodes, ids)
             node_populations.append(
                 NodePopulationSpikes(
                     name=population,

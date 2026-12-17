@@ -24,10 +24,9 @@ from obi_one.scientific.blocks.stimuli.stimulus import (
 )
 from obi_one.scientific.from_id.spike_report_file_from_id import SpikeReportFileFromID
 from obi_one.scientific.library.circuit import Circuit
-from obi_one.scientific.library.constants import MAX_POISSON_SPIKE_LIMIT
+from obi_one.scientific.library.constants import MAX_POISSON_SPIKE_LIMIT, MAX_SPIKE_FILE_SIZE_BYTES
 from obi_one.scientific.library.spike_files import (
-    CHUNK_SIZE,
-    check_finite_times,
+    iter_spike_chunks,
     open_spike_file,
     spike_populations,
 )
@@ -180,6 +179,12 @@ class SpikeFileStimulus(StimulusWithTimestamps):
                 f"it has {len(assets)}{' (still uploading)' if uploading else ''}."
             )
             raise ConfigValidationError(msg)
+        if assets[0].size > MAX_SPIKE_FILE_SIZE_BYTES:
+            msg = (
+                f"Spike file '{entity.id}' is {assets[0].size} bytes, more than the maximum of "
+                f"{MAX_SPIKE_FILE_SIZE_BYTES} bytes."
+            )
+            raise ConfigValidationError(msg)
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = fetch_asset_by_label(
                 client=db_client,
@@ -196,11 +201,9 @@ class SpikeFileStimulus(StimulusWithTimestamps):
         with open_spike_file(path) as f:
             for population, node_ids, timestamps in spike_populations(f):
                 kept_ids, kept_times = [], []
-                for chunk in range(0, len(timestamps), CHUNK_SIZE):
-                    times = timestamps[chunk : chunk + CHUNK_SIZE]
-                    check_finite_times(population, times)
+                for ids, times in iter_spike_chunks(population, node_ids, timestamps):
                     in_window = (times >= start) & (times < end)
-                    kept_ids.append(node_ids[chunk : chunk + CHUNK_SIZE][in_window])
+                    kept_ids.append(ids[in_window])
                     kept_times.append(times[in_window] - start)
                     number_kept += int(in_window.sum())
                     _check_spike_limit(number_kept)

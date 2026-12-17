@@ -15,6 +15,9 @@ DEFAULT_PULSE_STIMULUS_LENGTH_MILLISECONDS = 50.0
 MAX_POISSON_SPIKE_LIMIT = 50_000_000
 # Repeated synchronous spikes are still held in memory before being written, so stay lower.
 MAX_REPEATING_SYNCHRONOUS_SPIKE_LIMIT = 5_000_000
+# Limits on an uploaded spike file, which is read inside the request that generates simulations.
+MAX_SPIKE_FILE_SIZE_BYTES = 1024**3
+MAX_SPIKE_FILE_ROWS = 100_000_000
 
 SIMULATION_TIMESTEP_MILLISECONDS = 0.025
 
