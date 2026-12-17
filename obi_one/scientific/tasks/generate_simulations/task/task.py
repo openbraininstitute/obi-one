@@ -761,14 +761,15 @@ class GenerateSimulationTask(Task):
         self._entity_cache = entity_cache
         self._sonata_config = self.config.base_sonata_config()
         self._check_the_simulator_runs_every_block()
+        # Only a circuit from entitycore has an id to compare other entities' circuit with.
+        circuit = getattr(self.config.initialize, "circuit", None)
+        if db_client and isinstance(circuit, (CircuitFromID, MEModelWithSynapsesCircuitFromID)):
+            # Before the circuit is staged, which is slow.
+            self._check_spike_files_belong_to_circuit(db_client, circuit.id_str)
         self._resolve_circuit(db_client)
         self.config.validate_circuit(self._circuit)  # ty:ignore[invalid-argument-type]
-        # Only a circuit from entitycore has an id to compare a recording array's circuit with.
-        circuit = getattr(self.config.initialize, "circuit", None)
         if db_client and isinstance(circuit, CircuitFromID):
             self._check_recording_arrays_belong_to_circuit(db_client, circuit.id_str)
-        if db_client and isinstance(circuit, (CircuitFromID, MEModelWithSynapsesCircuitFromID)):
-            self._check_spike_files_belong_to_circuit(db_client, circuit.id_str)
         self._ensure_simulation_target_node_set()
         self._ensure_all_blocks_have_neuron_set_reference_if_neuron_sets_dictionary_exists()
         self.config.validate_recordings(self._circuit)  # ty:ignore[invalid-argument-type]

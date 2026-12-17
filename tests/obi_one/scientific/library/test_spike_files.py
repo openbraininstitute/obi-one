@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from obi_one.core.exception import ConfigValidationError
-from obi_one.scientific.blocks.stimuli.spike.base import write_spike_arrays
 from obi_one.scientific.library import spike_files
 from obi_one.scientific.library.spike_files import read_spike_report_metadata
+from obi_one.utils.sonata import write_spike_arrays
 
 
 @pytest.fixture

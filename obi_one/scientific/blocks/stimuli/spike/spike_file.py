@@ -1,13 +1,14 @@
 import itertools
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Self
 
 import entitysdk
 import numpy as np
 from entitysdk.models import SpikeReportFile
 from entitysdk.types import AssetLabel, AssetStatus, EntityType
-from pydantic import Field, NonNegativeFloat
+from pydantic import Field, NonNegativeFloat, model_validator
 
 from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.schema import SchemaKey, UIElement
@@ -16,13 +17,13 @@ from obi_one.db_sdk.db_sdk import fetch_asset_by_label
 from obi_one.scientific.blocks.stimuli.spike.base import (
     synapse_replay_input,
     validate_populations_connect_to_target,
-    write_spike_arrays,
 )
 from obi_one.scientific.blocks.stimuli.stimulus import (
-    _TIMESTAMPS_OFFSET_FIELD,
+    TIMESTAMPS_OFFSET_FIELD,
     StimulusWithTimestamps,
 )
 from obi_one.scientific.from_id.spike_report_file_from_id import SpikeReportFileFromID
+from obi_one.scientific.library import spike_files
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.constants import MAX_POISSON_SPIKE_LIMIT, MAX_SPIKE_FILE_SIZE_BYTES
 from obi_one.scientific.library.spike_files import (
@@ -37,6 +38,7 @@ from obi_one.scientific.unions_and_references.combined_neuron_sets import (
     resolve_neuron_set_ref_to_neuron_set,
 )
 from obi_one.scientific.unions_and_references.timestamps import TimestampsReference
+from obi_one.utils.sonata import write_spike_chunks
 
 SpikeArrays = dict[str, tuple[np.ndarray, np.ndarray]]
 
@@ -102,7 +104,21 @@ class SpikeFileStimulus(StimulusWithTimestamps):
             SchemaKey.UNITS: Units.MILLISECONDS,
         },
     )
-    timestamp_offset: float | list[float] = _TIMESTAMPS_OFFSET_FIELD
+    timestamp_offset: float | list[float] = TIMESTAMPS_OFFSET_FIELD
+
+    @model_validator(mode="after")
+    def check_time_window(self) -> Self:
+        """Refuses an empty time window, whichever value a sweep takes for its start."""
+        if self.time_window_end is not None:
+            starts = self.time_window_start
+            for start in starts if isinstance(starts, list) else [starts]:
+                if self.time_window_end <= start:
+                    msg = (
+                        f"Spike file time window end ({self.time_window_end} ms) must be after "
+                        f"its start ({start} ms)."
+                    )
+                    raise ValueError(msg)
+        return self
 
     def config(
         self,
@@ -128,9 +144,6 @@ class SpikeFileStimulus(StimulusWithTimestamps):
             raise ConfigValidationError(msg)
 
         start, end = self.time_window_start, self.time_window_end
-        if end is not None and end <= start:  # ty:ignore[unsupported-operator]
-            msg = f"Spike file time window end ({end} ms) must be after its start ({start} ms)."
-            raise ConfigValidationError(msg)
         offsets = [offset for offset in self._offset_timestamps() if offset < simulation_length]
         if not offsets:
             msg = "No timestamp falls within the simulation, so the spike file is never replayed."
@@ -149,9 +162,13 @@ class SpikeFileStimulus(StimulusWithTimestamps):
         if circuit.has_staged_edges:
             validate_populations_connect_to_target(circuit, list(spikes), target_neuron_set)  # ty:ignore[invalid-argument-type]
 
-        replayed = _repeat_at_offsets(spikes, offsets, simulation_length)
         spike_file_relative_path = Path(f"{self.block_name}_spikes.h5")
-        write_spike_arrays(replayed, sonata_simulation_config_directory / spike_file_relative_path)
+        _write_replay(
+            spikes,
+            offsets,
+            simulation_length,
+            sonata_simulation_config_directory / spike_file_relative_path,
+        )
         return {
             self.block_name: synapse_replay_input(
                 spike_file_relative_path,
@@ -252,31 +269,40 @@ def _check_spike_limit(number_spikes: int) -> None:
         raise ConfigValidationError(msg)
 
 
-def _repeat_at_offsets(
-    spikes: SpikeArrays, offsets: list[float], simulation_length: float
-) -> SpikeArrays:
-    """Shifts the spikes to each offset, keeping those before the end of the simulation.
+def _write_replay(
+    spikes: SpikeArrays, offsets: list[float], simulation_length: float, spike_file: Path
+) -> None:
+    """Writes the spikes shifted to each offset, keeping those before the end of the simulation.
 
-    The spikes are counted before the output is built, so a replay over the limit allocates none.
+    The spikes are counted before any is written, so a replay over the limit writes nothing. They
+    are then written one offset and `CHUNK_SIZE` spikes at a time.
     """
-    sorted_spikes: SpikeArrays = {}
+    offsets = sorted(offsets)
+    node_ids: dict[str, np.ndarray] = {}
+    times: dict[str, np.ndarray] = {}
     counts: dict[str, list[int]] = {}
-    for population, (node_ids, times) in spikes.items():
-        order = np.argsort(times, kind="stable")
-        sorted_spikes[population] = (node_ids[order], times[order])
+    for population, (population_ids, population_times) in spikes.items():
+        order = np.argsort(population_times, kind="stable")
+        node_ids[population] = population_ids[order]
+        times[population] = population_times[order]
         counts[population] = [
-            int(np.searchsorted(times[order], simulation_length - offset)) for offset in offsets
+            int(np.searchsorted(times[population], simulation_length - offset))
+            for offset in offsets
         ]
     _check_spike_limit(sum(sum(population_counts) for population_counts in counts.values()))
-    return {
-        population: (
-            np.concatenate([node_ids[:count] for count in counts[population]]),
-            np.concatenate(
-                [
-                    times[:count] + offset
-                    for offset, count in zip(offsets, counts[population], strict=True)
-                ]
-            ),
-        )
-        for population, (node_ids, times) in sorted_spikes.items()
-    }
+
+    first_source = dict(
+        zip(spikes, np.cumsum([0, *[len(ids) for ids in node_ids.values()][:-1]]), strict=True)
+    )
+
+    def chunks() -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        for index, offset in enumerate(offsets):
+            for population, population_times in times.items():
+                for first in range(0, counts[population][index], spike_files.CHUNK_SIZE):
+                    last = min(first + spike_files.CHUNK_SIZE, counts[population][index])
+                    yield (
+                        population_times[first:last] + offset,
+                        np.arange(first, last) + first_source[population],
+                    )
+
+    write_spike_chunks(node_ids, chunks(), spike_file)

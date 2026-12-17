@@ -1,5 +1,6 @@
 """Generation of a spike file stimulus: the replayed spikes, their checks and the circuit check."""
 
+import json
 import re
 import shutil
 from dataclasses import dataclass, field
@@ -16,16 +17,22 @@ from entitysdk.types import AssetLabel, AssetStatus
 from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.scientific.blocks.neuron_sets.population import VirtualPopulationNeuronSet
 from obi_one.scientific.blocks.stimuli.spike import spike_file as spike_file_module
-from obi_one.scientific.blocks.stimuli.spike.base import write_spike_arrays
 from obi_one.scientific.blocks.stimuli.spike.spike_file import SpikeFileStimulus
 from obi_one.scientific.blocks.timestamps.regular import RegularTimestamps
-from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
+from obi_one.scientific.from_id.circuit_from_id import (
+    CircuitFromID,
+    MEModelWithSynapsesCircuitFromID,
+)
 from obi_one.scientific.from_id.spike_report_file_from_id import SpikeReportFileFromID
 from obi_one.scientific.library import spike_files as spike_files_module
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
     CircuitSimulationSingleConfig,
 )
+from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_me_model_with_synapses import (  # ruff: ignore[line-too-long]
+    MEModelWithSynapsesCircuitSimulationSingleConfig,
+)
+from obi_one.utils.sonata import write_spike_arrays
 
 from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest import (
     DEFAULT_BIOPHYSICAL_NODE_SET,
@@ -233,7 +240,6 @@ class TestRefusedSpikeFiles:
     @pytest.mark.parametrize(
         ("stimulus_kwargs", "match"),
         [
-            ({"time_window_start": 500.0, "time_window_end": 500.0}, "must be after its start"),
             ({"time_window_start": 2000.0}, "no spikes in the time window"),
         ],
     )
@@ -242,6 +248,19 @@ class TestRefusedSpikeFiles:
 
         with pytest.raises(ConfigValidationError, match=match):
             generate(config, tmp_path / "out", db_client=_SpikeFileDBClient(source=source))
+
+    @pytest.mark.parametrize(
+        "window",
+        [
+            {"time_window_start": 500.0, "time_window_end": 500.0},
+            {"time_window_start": [100.0, 600.0], "time_window_end": 500.0},
+        ],
+    )
+    def test_a_window_ending_before_its_start_is_refused_at_construction(self, window):
+        with pytest.raises(ValueError, match="must be after its start"):
+            SpikeFileStimulus(
+                spike_report_file=SpikeReportFileFromID(id_str=SPIKE_FILE_ID), **window
+            )
 
     @pytest.mark.parametrize(
         "timestamps",
@@ -294,6 +313,43 @@ class TestRefusedSpikeFiles:
 
         with pytest.raises(ConfigValidationError, match="reach the next timestamp"):
             generate(config, tmp_path / "out", db_client=_SpikeFileDBClient(source=source))
+
+    @pytest.mark.parametrize(("interval", "refused"), [(400.0, True), (401.0, False)])
+    def test_repeats_may_not_touch_the_next_timestamp(
+        self, circuit, source, tmp_path, interval, refused
+    ):
+        """The window 0-500 ms has spikes up to 400 ms, so the repeats last 400 ms."""
+        config = _config(
+            circuit,
+            simulation_length=2000.0,
+            timestamps=RegularTimestamps(
+                start_time=0.0, interval=interval, number_of_repetitions=2
+            ),
+            time_window_end=500.0,
+        )
+        db_client = _SpikeFileDBClient(source=source)
+        if refused:
+            with pytest.raises(ConfigValidationError, match="reach the next timestamp"):
+                generate(config, tmp_path / "out", db_client=db_client)
+        else:
+            generate(config, tmp_path / "out", db_client=db_client)
+
+    def test_a_population_without_edges_to_the_target_is_refused(self, source, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        shutil.copytree(CIRCUIT_DIR / "N_10__top_nodes_dim6", circuit_dir)
+        config_path = circuit_dir / "circuit_config.json"
+        circuit_config = json.loads(config_path.read_text())
+        edges = circuit_config["networks"]["edges"]
+        circuit_config["networks"]["edges"] = [
+            edge for edge in edges if f"{VIRTUAL_POPULATION}__" not in edge["edges_file"]
+        ]
+        assert len(circuit_config["networks"]["edges"]) < len(edges)
+        config_path.write_text(json.dumps(circuit_config))
+        circuit = Circuit(name="no_vpm_edges", path=str(config_path))
+        with pytest.raises(ConfigValidationError, match="have no edges to the target"):
+            generate(
+                _config(circuit), tmp_path / "out", db_client=_SpikeFileDBClient(source=source)
+            )
 
     @pytest.mark.parametrize(
         ("spikes", "match"),
@@ -562,3 +618,19 @@ class TestSpikeFileCircuit:
             generate(config, tmp_path / "out", db_client=db_client)
 
         assert db_client.calls_to("fetch_assets") == []
+
+    def test_a_spike_file_of_another_circuit_is_refused_for_a_synaptome(self, source, tmp_path):
+        config = build_config(
+            MEModelWithSynapsesCircuitSimulationSingleConfig,
+            circuit=MEModelWithSynapsesCircuitFromID(id_str=CIRCUIT_ID),
+            blocks={
+                "Spikes": lambda: SpikeFileStimulus(
+                    spike_report_file=SpikeReportFileFromID(id_str=SPIKE_FILE_ID)
+                )
+            },
+        )
+        db_client = _SpikeFileDBClient(source=source, circuit_id=OTHER_CIRCUIT_ID)
+        with pytest.raises(
+            ConfigValidationError, match=f"uploaded for circuit '{OTHER_CIRCUIT_ID}'"
+        ):
+            generate(config, tmp_path / "out", db_client=db_client)

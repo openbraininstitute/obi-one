@@ -7,9 +7,10 @@ At generation, the block downloads the file and writes the replayed spikes to th
 
 - a spike file uploaded for another circuit, or without exactly one uploaded `spike_report` asset,
 - a file that isn't a plain SONATA spike file: not HDF5, populations without 1-D integer `node_ids` and float `timestamps` of the same length, times that aren't finite or not in `ms` (no `units` attribute means `ms`), or data stored in other files (external links, virtual datasets, external storage), which could make the generation read other files of the host,
-- a window end not after its start, no timestamp within the simulation, no spikes in the window before the end of the simulation, or repeats that reach the next timestamp,
+- a window end not after its start (refused when the config is built), no timestamp within the simulation, no spikes in the window before the end of the simulation, or repeats that reach the next timestamp,
 - populations that aren't node populations of the circuit, node ids outside their population, or populations without edges to the target (when the edges are staged),
-- more than 5 million replayed spikes, as for the other spike stimuli; when the window keeps the whole file, the count stored on the `SpikeReportFile` is checked before the download.
+- more than `MAX_POISSON_SPIKE_LIMIT` (5 million) replayed spikes, as for the other spike stimuli. The count stored on the `SpikeReportFile` is client-supplied metadata, so it only lets a file that is over the limit be refused before the download; the spikes read are counted again, and the reading stops at the first chunk over the limit,
+- a spike file over `MAX_SPIKE_FILE_SIZE_BYTES` (1 GiB) or declaring more than `MAX_SPIKE_FILE_ROWS` (100 million) spikes, checked before it is read.
 
 It is offered wherever spike stimuli are: NEURON circuit and synaptome, Brian2 and NEST simulations.
 

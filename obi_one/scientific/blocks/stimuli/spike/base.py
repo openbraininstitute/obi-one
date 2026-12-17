@@ -1,18 +1,16 @@
 from abc import abstractmethod
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from pathlib import Path
 
-import h5py
 import numpy as np
-from numpy.typing import ArrayLike
 from pydantic import Field, NonNegativeFloat
 
 from obi_one.core.exception import ConfigValidationError
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.scientific.blocks.neuron_sets.base import NeuronSet
 from obi_one.scientific.blocks.stimuli.stimulus import (
-    _TIMESTAMPS_OFFSET_FIELD,
+    TIMESTAMPS_OFFSET_FIELD,
     StimulusWithTimestamps,
 )
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
@@ -30,7 +28,7 @@ from obi_one.scientific.unions_and_references.reference_tags import ReferenceTag
 from obi_one.scientific.unions_and_references.timestamps import (
     TimestampsReference,
 )
-from obi_one.utils.sonata import write_spike_chunks
+from obi_one.utils.sonata import write_spike_arrays, write_spike_chunks
 
 
 class SpikeStimulus(StimulusWithTimestamps):
@@ -57,7 +55,7 @@ class SpikeStimulus(StimulusWithTimestamps):
         },
     )
 
-    timestamp_offset: float | list[float] = _TIMESTAMPS_OFFSET_FIELD
+    timestamp_offset: float | list[float] = TIMESTAMPS_OFFSET_FIELD
 
     def _single_timestamp_stimulus_config(self, stim_dict: dict) -> dict:  # ruff: ignore[no-self-use]
         return stim_dict
@@ -222,25 +220,6 @@ class ChunkedSpikeStimulus(SpikeStimulus):
         write_spike_chunks(gids_by_population, self.spike_chunks(n_sources), spike_file)
 
 
-def write_spike_arrays(
-    spike_arrays_by_population: Mapping[str, tuple[ArrayLike, ArrayLike]],
-    spike_file: Path,
-) -> None:
-    """Writes `(node_ids, timestamps)` of each population to a SONATA spike file, sorted by time."""
-    Path(spike_file).parent.mkdir(parents=True, exist_ok=True)
-
-    with h5py.File(spike_file, "w") as f:
-        for population, (node_ids, times) in spike_arrays_by_population.items():
-            sort_idx = np.argsort(times, kind="stable")
-            sorted_times = np.asarray(times, dtype=np.float64)[sort_idx]
-            sorted_gids = np.asarray(node_ids, dtype=np.uint64)[sort_idx]
-
-            pop = f.create_group(f"/spikes/{population}")
-            ts = pop.create_dataset("timestamps", data=sorted_times)
-            pop.create_dataset("node_ids", data=sorted_gids)
-            ts.attrs["units"] = "ms"
-
-
 def synapse_replay_input(
     spike_file_relative_path: Path,
     simulation_length: NonNegativeFloat,
@@ -278,7 +257,6 @@ def validate_populations_connect_to_target(
         msg = (
             f"Spike stimulus source population(s) {unconnected} have no edges to the "
             f"target population(s) {sorted(target_populations)}, so the spikes cannot be "
-            "replayed. Choose a source neuron set whose population is connected to the "
-            f"target (populations with edges to the target: {sorted(connected)})."
+            f"replayed (populations with edges to the target: {sorted(connected)})."
         )
         raise ConfigValidationError(msg)
