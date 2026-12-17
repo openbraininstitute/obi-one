@@ -60,11 +60,22 @@ def upload_morphology_files(
     entity_id: UUID,
     file_paths: Iterable[Path],
     *,
+    file_stem: str | None = None,
     asset_label: AssetLabel = AssetLabel.morphology,
 ) -> list[Asset]:
-    """Upload several morphology files as assets on the given entity."""
+    """Upload several morphology files as assets on the given entity.
+
+    Each asset is named ``<file_stem><extension>``, or after its file if ``file_stem`` is not
+    given.
+    """
     return [
-        upload_morphology_file(client, entity_id, file_path, asset_label=asset_label)
+        upload_morphology_file(
+            client,
+            entity_id,
+            file_path,
+            file_name=None if file_stem is None else f"{file_stem}{file_path.suffix}",
+            asset_label=asset_label,
+        )
         for file_path in file_paths
     ]
 
