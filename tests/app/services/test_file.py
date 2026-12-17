@@ -151,6 +151,10 @@ def test_create_zip_file_delete_input_removes_source_files(tmp_path):
         ("a" * 251 + ".swc", "a" * 251 + ".swc"),
         ("é" * 125 + ".swc", "é" * 125 + ".swc"),  # 254 bytes in UTF-8
         ("cell", "cell"),
+        # Persian for "cells", with the zero-width non-joiner the language needs.
+        ("\u0633\u0644\u0648\u0644\u200c\u0647\u0627.swc",) * 2,
+        ("cell\u200d.swc", "cell\u200d.swc"),  # a zero-width joiner
+        ("ce ll.swc", "ce ll.swc"),
     ],
 )
 def test_upload_base_name(filename, expected):
@@ -171,6 +175,12 @@ def test_upload_base_name(filename, expected):
         "ce\x00ll.swc",
         "ce\nll.swc",
         "ce\x7fll.swc",
+        "ce\u202ell.swc",  # right-to-left override
+        "ce\u200ell.swc",  # left-to-right mark
+        "ce\u200bll.swc",  # zero-width space
+        "ce\u00adll.swc",  # soft hyphen
+        "ce\u2028ll.swc",  # line separator
+        "ce\u2029ll.swc",  # paragraph separator
     ],
 )
 def test_upload_base_name_rejects_unusable_names(filename):

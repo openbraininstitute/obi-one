@@ -11,7 +11,7 @@ tags:
 
 The request is `multipart/form-data` with two fields:
 
-- `file`: the neuron file. The extension is case-insensitive and the size limit is 128 MB. Only the base name of the file is kept, so a client that sends a path (`dir/cell.swc`, `C:\dir\cell.swc`) gets `cell.swc`; it names the original asset and, without its extension, the converted ones. A base name without a usable stem (`..swc`, `.cell.swc`, `dir\.swc`, ` .swc`), longer than 255 bytes in UTF-8, or with a control character is rejected with a 400. The name is only used for the entity and its assets: the files are written to disk under a fixed name.
+- `file`: the neuron file. The extension is case-insensitive and the size limit is 128 MB. Only the base name of the file is kept, so a client that sends a path (`dir/cell.swc`, `C:\dir\cell.swc`) gets `cell.swc`; it names the original asset and, without its extension, the converted ones. A base name without a usable stem (`..swc`, `.cell.swc`, `dir\.swc`, ` .swc`), longer than 255 bytes in UTF-8, or with a control character, a line or paragraph separator or an invisible format character (such as a bidirectional override, which can make a name display with another extension; the zero-width joiner and non-joiner are allowed) is rejected with a 400. The name is only used for the entity and its assets: the files are written to disk under a fixed name.
 - `metadata`: required JSON object. Unknown fields are rejected with a 422, so that a misspelled field is not silently ignored.
 
 | `metadata` field | Notes |

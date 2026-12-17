@@ -645,7 +645,7 @@ def test_longest_file_name_is_accepted(client, sdk, temp_root):
     assert list(temp_root.iterdir()) == []
 
 
-@pytest.mark.parametrize("control", [b"\x00", b"\t"])
+@pytest.mark.parametrize("control", [b"\x00", b"\t", "\u202e".encode()])
 def test_control_character_in_the_file_name_is_rejected(client, sdk, temp_root, control):
     """httpx percent-encodes control characters in a file name, so write the body by hand."""
     boundary = b"BOUNDARY"
