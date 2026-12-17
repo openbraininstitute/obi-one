@@ -1,4 +1,5 @@
 import uuid
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -142,3 +143,19 @@ class TestBrainLocation:
 )
 def test_messages_name_the_files_as_uploaded(tmp_path, message, expected):
     assert _with_upload_names(message, tmp_path / "input.swc", "Cell.SWC") == expected
+
+
+@pytest.mark.parametrize(
+    ("morphology_name", "message", "expected"),
+    [
+        ("input.swc.h5", "Could not open input.h5", "Could not open input.swc.h5"),
+        ("input.asc.swc", "input.swc:2:error", "input.asc.swc:2:error"),
+        ("input.asc.swc", "input.swc and input.asc", "input.asc.swc and input.asc.asc"),
+    ],
+)
+def test_upload_names_containing_a_local_name_are_not_renamed_again(
+    tmp_path, morphology_name, message, expected
+):
+    input_file = tmp_path / f"input{Path(morphology_name).suffix}"
+
+    assert _with_upload_names(message, input_file, morphology_name) == expected
