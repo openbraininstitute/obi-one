@@ -1,3 +1,4 @@
+import itertools
 from abc import abstractmethod
 from collections import defaultdict
 from collections.abc import Iterator
@@ -188,11 +189,13 @@ class SpikeStimulus(StimulusWithTimestamps):
         """
         spike_arrays_by_population = {}
         for population, spikes_by_gid in spikes_by_population.items():
-            times = []
-            gids = []
-            for gid, spike_times in spikes_by_gid.items():
-                times.extend(spike_times)
-                gids.extend([gid] * len(spike_times))
+            counts = [len(spike_times) for spike_times in spikes_by_gid.values()]
+            gids = np.repeat(np.fromiter(spikes_by_gid, dtype=np.uint64), counts)
+            times = np.fromiter(
+                itertools.chain.from_iterable(spikes_by_gid.values()),
+                dtype=np.float64,
+                count=sum(counts),
+            )
             spike_arrays_by_population[population] = (gids, times)
         write_spike_arrays(spike_arrays_by_population, spike_file)
 
