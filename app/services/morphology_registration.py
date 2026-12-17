@@ -5,7 +5,6 @@ from pathlib import Path
 from uuid import UUID
 
 from entitysdk import Client
-from entitysdk.exception import EntitySDKError
 from entitysdk.models import (
     BrainRegion,
     CellMorphology,
@@ -30,6 +29,8 @@ from app.services.morphology import (
 )
 from obi_one.db_sdk.db_sdk import find_identifiable
 from obi_one.db_sdk.registration.morphology.register import (
+    IncompleteMorphologyError,
+    delete_morphology_on_error,
     register_morphometrics,
     upload_morphology_file,
     upload_morphology_files,
@@ -100,25 +101,17 @@ def _register(client: Client, morphology: CellMorphology) -> UUID:
 
 @contextmanager
 def _delete_entity_on_error(client: Client, entity_id: UUID) -> Generator[None]:
-    """Remove a registered morphology if the block fails, since it would be left incomplete.
-
-    The original error is re-raised. If the entity cannot be removed either, its id is reported
-    to the caller so that it can be cleaned up.
-    """
+    """Remove a registered morphology if the block fails, reporting it if it cannot be removed."""
     try:
-        yield
-    except Exception as err:
-        try:
-            client.delete_entity(entity_id=entity_id, entity_type=CellMorphology)
-        except EntitySDKError:
-            L.exception("Could not remove morphology %s after a failed registration", entity_id)
-            raise ApiError(
-                message=f"Registration failed and the entity was not removed: {err}",
-                error_code=ApiErrorCode.DATABASE_CLIENT_ERROR,
-                http_status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-                details={"entity_id": str(entity_id)},
-            ) from err
-        raise
+        with delete_morphology_on_error(client, entity_id):
+            yield
+    except IncompleteMorphologyError as err:
+        raise ApiError(
+            message=str(err),
+            error_code=ApiErrorCode.DATABASE_CLIENT_ERROR,
+            http_status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            details={"entity_id": str(err.entity_id)},
+        ) from err.error
 
 
 def _register_disqualified_morphology(
