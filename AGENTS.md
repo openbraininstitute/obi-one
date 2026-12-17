@@ -161,6 +161,12 @@ Read [`docs/gui-definition-spec/gui-definition.md`](docs/gui-definition-spec/gui
 - Key scientific deps: bluepysnap, neurom, bluepyefe, caveclient
 - Optional scientific extras include `bluecellulab` (BlueCelluLab simulation / MEModel validation), `brian2` (Brian2 SONATA simulation runner), `circuit-extraction` (brainbuilder subcircuit extraction), `emodel` (bluepyemodel + bluecellulab), `simplification` (sonata-simplify; brings bluecellulab transitively), `meshing`, `connectivity`, and `bluerecording`. The `service` extra also pulls `emodel`, `connectome-utilities` and `connectome-manipulator`.
 
+## Skills
+
+Task-specific instructions are in `.claude/skills/<name>/SKILL.md`; agents that do not load skills should read the relevant one before the task:
+
+- `circuit-simulation-memory-model`: re-measure neurodamus memory and re-fit the circuit simulation `MemoryModel`, e.g. for a new neurodamus version or simulation feature.
+
 ## CI/CD
 
 - PR checks (`Tests` workflow): quality (deps + pip-audit); parallel `lib` / `app` jobs each run package lint then tests (host `install-all` vs Docker image); Codecov flags `lib` / `app`
