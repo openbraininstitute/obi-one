@@ -1,5 +1,6 @@
 import errno
 import logging
+import re
 import shutil
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
@@ -32,6 +33,19 @@ class MorphologyFileError(ValueError):
     """
 
 
+def describe_error(error: Exception, *file_paths: Path) -> str:
+    """The message of a morphology library error, fit to show to the client.
+
+    morphio colours its messages with ANSI escape codes and names files by their full path; drop
+    the codes, name the files by their base name, which is not a server path, and put the
+    message on one line.
+    """
+    message = ANSI_ESCAPE.sub("", str(error))
+    for file_path in file_paths:
+        message = message.replace(str(file_path), file_path.name)
+    return " ".join(message.split())
+
+
 @contextmanager
 def file_errors_as_invalid_request() -> Generator[None]:
     """Report a morphology that cannot be loaded, converted or analysed as a 422."""
@@ -58,6 +72,7 @@ HULL_METRICS: Final[frozenset[str]] = frozenset({"circularity"})
 # morphio cannot read a single-point soma back from these formats, since it takes a soma contour
 # of one point as invalid, so files written with one are not checked by reloading them.
 UNCHECKED_SINGLE_POINT_SOMA_EXTENSIONS: Final[frozenset[str]] = frozenset({".asc", ".h5"})
+ANSI_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;]*m")
 # A write that fails with less free space than this is attributed to a full disk.
 DISK_FULL_THRESHOLD = 1024 * 1024  # bytes
 
@@ -153,7 +168,7 @@ def load_morphio_morphology(file_path: Path, *, raise_warnings: bool) -> morphio
         if raise_warnings:
             _check_warnings(warning_handler=warning_handler)
     except morphio.MorphioError as e:
-        msg = f"Morphology validation failed: {e!s}"
+        msg = f"Morphology validation failed: {describe_error(e, file_path)}"
         raise MorphologyFileError(msg) from e
     return morphology
 
@@ -175,7 +190,7 @@ def validate_soma_diameter(file_path: Path, threshold: float = SOMA_RADIUS_THRES
         m = neurom.load_morphology(file_path)
         _check_soma_radius(m.soma.radius, threshold)
     except (NeuroMError, ValueError) as e:
-        msg = f"Soma diameter validation failed: {e!s}"
+        msg = f"Soma diameter validation failed: {describe_error(e, file_path)}"
         raise MorphologyFileError(msg) from e
 
 
@@ -208,7 +223,7 @@ def convert_morphology(
     try:
         expected_size = _morphology_size(morphio.Morphology(input_file))
     except morphio.MorphioError as e:
-        msg = f"Failed to convert the file: {e!s}"
+        msg = f"Failed to convert the file: {describe_error(e, input_file)}"
         raise MorphologyFileError(msg) from e
 
     output_paths: dict[MorphologyExtension, Path] = {}
@@ -231,11 +246,11 @@ def convert_morphology(
             # these as MorphToolException/MorphioError, and the numeric soma fit can raise
             # ValueError; all are tied to this input, so attribute them to the file rather than the
             # server. Any other exception is unexpected and propagates unchanged.
-            msg = f"Failed to convert the file: {e!s}"
+            msg = f"Failed to convert the file: {describe_error(e, input_file, output_file)}"
             raise MorphologyFileError(msg) from e
         except RuntimeError as e:
             # The .h5 writer reports a failed write, e.g. on a full disk, as a RuntimeError.
-            raise _write_error(output_file, str(e)) from e
+            raise _write_error(output_file, describe_error(e, input_file, output_file)) from e
         if not (single_point_soma and ext in UNCHECKED_SINGLE_POINT_SOMA_EXTENSIONS):
             _check_written(output_file, expected_size)
         output_paths[ext] = output_file
@@ -274,7 +289,7 @@ def run_morphology_analysis(morphology_path: Path) -> list[MeasurementKind]:
     try:
         measurement_kinds = compute_morphometrics(morphology_path)
     except (NeuroMError, morphio.MorphioError) as e:
-        msg = f"Morphology analysis failed: {e!s}"
+        msg = f"Morphology analysis failed: {describe_error(e, morphology_path)}"
         raise MorphologyFileError(msg) from e
     return [MeasurementKind.model_validate(kind) for kind in measurement_kinds]
 
@@ -325,5 +340,5 @@ def load_neurom_morphology(morphology_path: Path) -> neurom.core.Morphology:
     try:
         return neurom.load_morphology(morphology_path)
     except (NeuroMError, morphio.MorphioError) as e:
-        msg = f"Morphology could not be loaded: {e!s}"
+        msg = f"Morphology could not be loaded: {describe_error(e, morphology_path)}"
         raise MorphologyFileError(msg) from e

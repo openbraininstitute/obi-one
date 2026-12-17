@@ -17,6 +17,7 @@ from app.services.morphology import (
     _check_warnings,
     compute_morphology_metrics,
     convert_morphology,
+    describe_error,
     load_morphio_morphology,
     load_neurom_morphology,
     run_morphology_analysis,
@@ -625,3 +626,26 @@ class TestHullMetrics:
 
         with pytest.raises(AttributeError):
             compute_morphology_metrics(morphology, ["total_length"])
+
+
+class TestDescribeError:
+    def test_drops_colour_codes_server_paths_and_line_breaks(self, tmp_path):
+        input_file, output_file = tmp_path / "input.swc", tmp_path / "out.h5"
+        error = morphio.RawDataError(
+            f"\n\x1b[1;31m{input_file}:1:error\x1b[0m\n\nUnable to parse {output_file}"
+        )
+
+        message = describe_error(error, input_file, output_file)
+
+        assert message == "input.swc:1:error Unable to parse out.h5"
+
+    def test_unparsable_file_is_named_by_its_base_name(self, tmp_path):
+        path = tmp_path / "neuron.swc"
+        path.write_text("not a morphology\n")
+
+        with pytest.raises(MorphologyFileError) as excinfo:
+            load_morphio_morphology(path, raise_warnings=False)
+
+        assert str(excinfo.value) == (
+            "Morphology validation failed: neuron.swc:1:error Unable to parse this line"
+        )

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from app.errors import ApiError
 from app.schemas.morphology_registration import MorphologyMetadata
-from app.services.morphology_registration import build_morphology
+from app.services.morphology_registration import _with_upload_names, build_morphology
 
 PROTOCOL_ID = uuid.uuid4()
 SUBJECT_ID = uuid.uuid4()
@@ -109,3 +109,16 @@ class TestBrainLocation:
         metadata = MorphologyMetadata(brain_location={"x": 1, "y": 2, "z": 3})
 
         assert metadata.brain_location == BrainLocation(x=1, y=2, z=3)
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("input.swc:1:error", "Cell.SWC:1:error"),
+        ("Unable to read input.h5", "Unable to read Cell.h5"),
+        ("input.asc and input.h5", "Cell.asc and Cell.h5"),
+        ("nothing to rename", "nothing to rename"),
+    ],
+)
+def test_messages_name_the_files_as_uploaded(tmp_path, message, expected):
+    assert _with_upload_names(message, tmp_path / "input.swc", "Cell.SWC") == expected
