@@ -97,9 +97,31 @@ class TestBrainLocation:
         with pytest.raises(ValidationError, match="3 coordinates"):
             MorphologyMetadata(brain_location=position)
 
-    def test_non_numeric_position_is_rejected(self):
+    @pytest.mark.parametrize(
+        "location",
+        [
+            ["a", "b", "c"],
+            [True, False, 1],
+            ["1", 2, 3],
+            [1, 2, None],
+            {"x": True, "y": 2, "z": 3},
+            {"x": 1, "y": "2", "z": 3},
+            {"x": 1, "y": 2, "z": None},
+        ],
+    )
+    def test_non_numeric_coordinates_are_rejected(self, location):
+        with pytest.raises(ValidationError, match="coordinates must be numbers"):
+            MorphologyMetadata(brain_location=location)
+
+    @pytest.mark.parametrize("location", [{"x": 1, "y": 2}, {"x": 1, "y": 2, "z": 3, "w": 4}])
+    def test_object_needs_exactly_x_y_z(self, location):
         with pytest.raises(ValidationError):
-            MorphologyMetadata(brain_location=["a", "b", "c"])
+            MorphologyMetadata(brain_location=location)
+
+    def test_integer_and_float_coordinates_are_accepted(self):
+        metadata = MorphologyMetadata(brain_location=(1, -2.5, 0))
+
+        assert metadata.brain_location == BrainLocation(x=1.0, y=-2.5, z=0.0)
 
     def test_brain_location_is_optional(self):
         assert MorphologyMetadata().brain_location is None
