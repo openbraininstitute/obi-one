@@ -5,8 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
+import entitysdk
 import httpx
 import pytest
+from entitysdk.exception import EntitySDKError
 from entitysdk.types import CircuitScale, TargetSimulator
 from obp_accounting_sdk.constants import ServiceSubtype
 
@@ -122,6 +124,11 @@ def test_task_launch_success(
             return_value=task_launch_info,
             autospec=True,
         ) as patched_task_job,
+        # The circuit lifecycle gate lets the launch through when the circuit cannot be fetched;
+        # failing fast keeps the gated task types from waiting on entitycore retries.
+        patch.object(
+            entitysdk.Client, "get_entity", side_effect=EntitySDKError("not reachable")
+        ) as patched_get_entity,
     ):
         data = (
             client.post(
@@ -152,6 +159,9 @@ def test_task_launch_success(
         assert resp.status_code == 500
 
         accounting_session.finish.assert_called_once_with(exc_type=RuntimeError)
+        assert patched_get_entity.called == (
+            task_type == TaskType.circuit_simulation_neurodamus_cluster
+        )
 
 
 def test_task_launch_refused_by_resource_estimation(client, monkeypatch):

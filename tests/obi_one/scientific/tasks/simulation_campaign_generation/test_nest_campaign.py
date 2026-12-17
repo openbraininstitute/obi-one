@@ -102,11 +102,22 @@ ALL_NEURONS_DEFAULT = "Resolved Default: All Neurons"
 SIMULATION_LENGTH = 100.0
 
 
-@pytest.fixture
-def nest_circuit(tmp_path):
+def write_circuit(directory: Path) -> Circuit:
     """The runner tests' NEST circuit, with input synapses strong enough to make exc 0 fire."""
-    paths = write_nest_circuit(tmp_path / "circuit", input_weight=1000.0)
+    paths = write_nest_circuit(directory, input_weight=1000.0)
     return Circuit(name="nest", path=str(paths.circuit_config))
+
+
+@pytest.fixture(scope="module")
+def nest_circuit(tmp_path_factory):
+    """``write_circuit``, shared by the module: tests must not change its files."""
+    return write_circuit(tmp_path_factory.mktemp("circuit"))
+
+
+@pytest.fixture
+def own_nest_circuit(tmp_path):
+    """``write_circuit``, for a test that changes its files."""
+    return write_circuit(tmp_path / "circuit")
 
 
 def nest_config(circuit: Circuit | CircuitFromID, **kwargs):
@@ -278,9 +289,11 @@ class TestDefaultNeuronSets:
         spike_file = libsonata.SpikeReader(str(result.directory / replay["spike_file"]))
         assert spike_file.get_population_names() == ["input"]
 
-    def test_an_untargeted_spike_stimulus_needs_a_virtual_population(self, nest_circuit, tmp_path):
+    def test_an_untargeted_spike_stimulus_needs_a_virtual_population(
+        self, own_nest_circuit, tmp_path
+    ):
         """Without projections there is nothing to replay from by default: a source is named."""
-        config_path = Path(nest_circuit.path)
+        config_path = Path(own_nest_circuit.path)
         circuit_config = json.loads(config_path.read_text(encoding="utf-8"))
         networks = circuit_config["networks"]
         networks["nodes"] = [n for n in networks["nodes"] if "input" not in n["populations"]]
@@ -470,18 +483,18 @@ class TestRefusedAtGeneration:
         ):
             generate(config, tmp_path / "out")
 
-    def test_a_node_set_filtering_on_a_missing_attribute(self, nest_circuit, tmp_path):
+    def test_a_node_set_filtering_on_a_missing_attribute(self, own_nest_circuit, tmp_path):
         """A simplified circuit keeps node sets of its original whose attributes it dropped.
 
         The runner would fail on such a set, wherever it is used, once the simulation runs.
         """
-        node_sets_path = Path(nest_circuit.path).parent / "node_sets.json"
+        node_sets_path = Path(own_nest_circuit.path).parent / "node_sets.json"
         node_sets = json.loads(node_sets_path.read_text(encoding="utf-8"))
         node_sets["Excitatory"] = {"synapse_class": "EXC"}
         node_sets_path.write_text(json.dumps(node_sets), encoding="utf-8")
         excitatory = PointPopulationPredefinedNeuronSet(node_set="Excitatory", population="exc")
         config = nest_config(
-            nest_circuit,
+            own_nest_circuit,
             blocks={
                 "Excitatory": excitatory,
                 "Voltage": lambda: SomaVoltageRecording(neuron_set=excitatory.ref),

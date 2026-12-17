@@ -11,6 +11,7 @@ import inspect
 import json
 import shutil
 import typing
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,23 @@ from bluepysnap import Circuit as SnapCircuit
 
 from obi_one.core.block_reference import BlockReference
 from obi_one.core.info import Info
+from obi_one.scientific.blocks.morphology_locations.clustered import (
+    ClusteredGroupedMorphologyLocations,
+    ClusteredMorphologyLocations,
+    ClusteredPathDistanceMorphologyLocations,
+)
+from obi_one.scientific.blocks.morphology_locations.path_distance import (
+    PathDistanceMorphologyLocations,
+)
+from obi_one.scientific.blocks.morphology_locations.per_neuron_explicit import (
+    NeuronMorphologyLocationPoint,
+    PerNeuronExplicitMorphologyLocations,
+)
+from obi_one.scientific.blocks.morphology_locations.random import (
+    RandomGroupedMorphologyLocations,
+    RandomMorphologyLocations,
+)
+from obi_one.scientific.blocks.stimuli.stimulus import ConstantCurrentClampSomaticStimulus
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.memodel_circuit import (
     MEModelCircuit,
@@ -42,6 +60,7 @@ from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_me_model
     MEModelWithSynapsesCircuitSimulationSingleConfig,
 )
 from obi_one.scientific.tasks.generate_simulations.task.task import GenerateSimulationTask
+from obi_one.scientific.unions_and_references.stimuli import CircuitStimulusUnion
 
 from tests.utils import CIRCUIT_DIR, SINGLE_NEURON_CIRCUIT_DIR
 
@@ -70,6 +89,34 @@ POINT_POPULATION = "drosophila"
 DEFAULT_BIOPHYSICAL_NODE_SET = "Default: All Biophysical Neurons"
 DEFAULT_VIRTUAL_NODE_SET = "Default: All Virtual Neurons"
 DEFAULT_POINT_NODE_SET = "Default: All Point Neurons"
+
+# One block of each circuit morphology-location type, small enough to generate quickly.
+SMALL_MORPHOLOGY_LOCATIONS = {
+    "RandomMorphologyLocations": RandomMorphologyLocations(
+        random_seed=0, number_of_locations=3, section_types=(3, 4)
+    ),
+    "RandomGroupedMorphologyLocations": RandomGroupedMorphologyLocations(
+        random_seed=0, number_of_locations=4, n_groups=2, section_types=(3, 4)
+    ),
+    "ClusteredMorphologyLocations": ClusteredMorphologyLocations(
+        random_seed=0, number_of_locations=4, n_clusters=2, section_types=(3, 4)
+    ),
+    "ClusteredGroupedMorphologyLocations": ClusteredGroupedMorphologyLocations(
+        random_seed=0, number_of_locations=4, n_clusters=2, n_groups=2, section_types=(3, 4)
+    ),
+    "PathDistanceMorphologyLocations": PathDistanceMorphologyLocations(
+        random_seed=0, number_of_locations=3, section_types=(3, 4)
+    ),
+    "ClusteredPathDistanceMorphologyLocations": ClusteredPathDistanceMorphologyLocations(
+        random_seed=0, number_of_locations=4, n_clusters=2, section_types=(3, 4)
+    ),
+    "PerNeuronExplicitMorphologyLocations": PerNeuronExplicitMorphologyLocations(
+        locations=(
+            NeuronMorphologyLocationPoint(node_id=0, section_id=0, offset=0.0),
+            NeuronMorphologyLocationPoint(node_id=1, section_id=1, offset=0.5),
+        )
+    ),
+}
 
 NOT_COUNTED = {"number_synapses": 0, "number_synapses_in_replay": 0, "number_spikes_in_replay": 0}
 
@@ -281,6 +328,18 @@ def generate(
     return read_generated(coordinate_root)
 
 
+def locations_config(circuit, locations, *, neuron_set=None, name="Locations"):
+    """A config whose only stimulus is a clamp on the morphology locations ``locations``."""
+    blocks: dict = {}
+    if neuron_set is not None:
+        blocks["Cell"] = neuron_set
+    blocks[name] = locations
+    blocks["Clamp"] = lambda: ConstantCurrentClampSomaticStimulus(
+        neuron_set=locations.ref, amplitude=0.2, duration=50.0
+    )
+    return build_config(CircuitSimulationSingleConfig, circuit=circuit, blocks=blocks)
+
+
 def read_generated(coordinate_root: Path) -> GeneratedSimulation:
     """Parse the artefacts a generation run left in ``coordinate_root``."""
     compartment_sets_path = coordinate_root / "compartment_sets.json"
@@ -424,3 +483,57 @@ def learning_engine_config(learning_engine_point_circuit):
         )
 
     return _build
+
+
+@pytest.fixture(scope="session")
+def generated_once(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[tuple, Callable[[], Any]], tuple[Any, GeneratedSimulation]]:
+    """Generate the config ``build()`` returns once per session, and share it under ``key``.
+
+    Several sweeps generate the very same config only to check different parts of it, and
+    generation is what these tests spend their time on. Generation fills defaults into the config
+    (e.g. the default neuron set), and every test given the shared ``(config, result)`` sees that
+    same object, so tests must only read it.
+    """
+    generated: dict[tuple, tuple[Any, GeneratedSimulation]] = {}
+
+    def get(key: tuple, build: Callable[[], Any]) -> tuple[Any, GeneratedSimulation]:
+        if key not in generated:
+            config = build()
+            generated[key] = (config, generate(config, tmp_path_factory.mktemp("generated")))
+        return generated[key]
+
+    return get
+
+
+@pytest.fixture
+def untargeted_stimulus(generated_once, circuit):
+    """The shared generation of a config whose only block is the stimulus ``name``, at defaults."""
+
+    def get(name: str) -> tuple[Any, GeneratedSimulation]:
+        return generated_once(
+            ("untargeted stimulus", name),
+            lambda: build_config(
+                CircuitSimulationSingleConfig,
+                circuit=circuit,
+                blocks={"Stim": union_block_class(name, CircuitStimulusUnion)()},
+            ),
+        )
+
+    return get
+
+
+@pytest.fixture
+def generated_locations(generated_once, morphology_circuit):
+    """The shared generation of ``locations_config`` for ``SMALL_MORPHOLOGY_LOCATIONS[name]``."""
+
+    def get(name: str) -> tuple[Any, GeneratedSimulation]:
+        return generated_once(
+            ("morphology locations", name),
+            lambda: locations_config(
+                morphology_circuit, SMALL_MORPHOLOGY_LOCATIONS[name].model_copy(deep=True)
+            ),
+        )
+
+    return get
