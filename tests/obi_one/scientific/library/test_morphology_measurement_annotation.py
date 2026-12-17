@@ -12,6 +12,11 @@ from obi_one.scientific.library import morphology_measurement_annotation as modu
 MIXED_SUBTREE_SWC = (
     "1 1 0 0 0 1 -1\n2 3 0 1 0 0.5 1\n3 3 0 2 0 0.5 2\n4 3 1 3 0 0.5 3\n5 2 -1 3 0 0.5 3\n"
 )
+# A basal dendrite of a 1 um section on the y axis that bifurcates into sections of 1 um and 2 um.
+Y_SWC = (
+    "1 1 0 0 0 1 -1\n2 3 0 1 0 0.5 1\n3 3 0 2 0 0.5 2\n4 3 1 2 0 0.5 3\n5 3 -1 2 0 0.5 3\n"
+    "6 3 -2 2 0 0.5 5\n"
+)
 
 
 def test_analysis_dict_skips_kinds_without_measurement_items():
@@ -48,6 +53,21 @@ class TestPathLengthCache:
         )
 
         assert result is module._CACHE_MISS
+
+    def test_partition_asymmetry_length_is_computed_from_the_cache(self, tmp_path):
+        """A 1 um section bifurcating into 1 um and 2 um: |1 - 2| / 4 at its one bifurcation."""
+        path = tmp_path / "cell.swc"
+        path.write_text(Y_SWC, encoding="utf-8")
+        morphology = neurom.load_morphology(path)
+
+        result = module._cached_path_length_measurement(
+            "partition_asymmetry_length", morphology, neurom.BASAL_DENDRITE, {}
+        )
+
+        assert result == pytest.approx([0.25])
+        assert result == pytest.approx(
+            neurom.get("partition_asymmetry_length", morphology, neurite_type=neurom.BASAL_DENDRITE)
+        )
 
     def test_all_neurites_are_matched_without_a_type(self, mixed_subtree_morphology):
         assert module._matching_neurites(mixed_subtree_morphology, None) == list(
