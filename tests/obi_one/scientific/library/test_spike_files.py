@@ -1,5 +1,7 @@
 """Reading the metadata a SpikeReportFile is registered with."""
 
+import h5py
+import numpy as np
 import pytest
 
 from obi_one.core.exception import ConfigValidationError
@@ -47,6 +49,14 @@ class TestReadSpikeReportMetadata:
             "number_spiking_nodes": 0,
         }
         assert (metadata["t_start"], metadata["t_end"]) == (2.0, 2.0)
+
+    def test_times_with_units_stored_as_bytes_are_read_as_milliseconds(self, spike_file):
+        """Other writers store the units as a fixed-length string, which h5py reads as bytes."""
+        with h5py.File(spike_file, "a") as f:
+            for population in f["spikes"].values():
+                population["timestamps"].attrs["units"] = np.bytes_("ms")
+
+        assert read_spike_report_metadata(spike_file)["number_spikes"] == 7
 
     def test_a_file_without_spikes_is_refused(self, tmp_path):
         path = tmp_path / "spikes.h5"

@@ -13,7 +13,8 @@ import pytest
 from entitysdk.models import SpikeReportFile
 from entitysdk.types import AssetLabel, AssetStatus
 
-from obi_one.core.exception import ConfigValidationError
+from obi_one.core.exception import ConfigValidationError, OBIONEError
+from obi_one.scientific.blocks.neuron_sets.population import VirtualPopulationNeuronSet
 from obi_one.scientific.blocks.stimuli.spike import spike_file as spike_file_module
 from obi_one.scientific.blocks.stimuli.spike.base import write_spike_arrays
 from obi_one.scientific.blocks.stimuli.spike.spike_file import SpikeFileStimulus
@@ -34,6 +35,7 @@ from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest impo
     build_config,
     generate,
 )
+from tests.utils import CIRCUIT_DIR, stage_circuit_without_edges
 
 CIRCUIT_ID = "11111111-2222-3333-4444-555555555555"
 OTHER_CIRCUIT_ID = "66666666-7777-8888-9999-000000000000"
@@ -149,6 +151,19 @@ class TestReplayedSpikes:
         np.testing.assert_array_equal(times, [500, 600, 700, 800, 1000, 1100, 1200, 1300])
         np.testing.assert_array_equal(node_ids, [4, 5, 6, 7, 4, 5, 6, 7])
 
+    def test_connectivity_is_not_checked_without_the_edges(self, source, tmp_path):
+        """Campaign generation stages full circuits without edges, which cannot be opened."""
+        staged = stage_circuit_without_edges(
+            CIRCUIT_DIR / "N_10__top_nodes_dim6", tmp_path / "staged"
+        )
+        circuit = Circuit(name="nodes_only", path=str(staged))
+
+        result = generate(
+            _config(circuit), tmp_path / "out", db_client=_SpikeFileDBClient(source=source)
+        )
+
+        assert result.inputs["Spikes"]["spike_file"] == SPIKE_FILE
+
     def test_every_population_of_the_file_is_replayed(self, circuit, tmp_path):
         source = _write_source(
             tmp_path / "source.h5", {"VPM": ([3, 1], [20.0, 10.0]), "POm": ([5], [15.0])}
@@ -243,6 +258,30 @@ class TestRefusedSpikeFiles:
             generate(_config(circuit, timestamps=timestamps), tmp_path / "out", db_client=db_client)
 
         assert db_client.calls_to("fetch_assets") == []
+
+    def test_a_missing_db_client_is_refused(self, circuit, tmp_path):
+        """A local circuit needs no db_client to stage, but the spike file does."""
+        with pytest.raises(OBIONEError, match="needs a db_client"):
+            generate(_config(circuit), tmp_path / "out", db_client=None)
+
+    def test_a_virtual_target_is_refused(self, circuit, source, tmp_path):
+        """Spikes are replayed onto real synapses, so the target cannot itself be virtual."""
+        virtual = VirtualPopulationNeuronSet(population=VIRTUAL_POPULATION)
+        config = build_config(
+            CircuitSimulationSingleConfig,
+            circuit=circuit,
+            blocks={
+                "Virtual": virtual,
+                "Spikes": lambda: SpikeFileStimulus(
+                    spike_report_file=SpikeReportFileFromID(id_str=SPIKE_FILE_ID)
+                ),
+            },
+        )
+        # Point the target at the virtual set, which the field type doesn't offer.
+        config.stimuli["Spikes"].targeted_neuron_set = config.neuron_sets["Virtual"].ref
+
+        with pytest.raises(ConfigValidationError, match="must be biophysical or point"):
+            generate(config, tmp_path / "out", db_client=_SpikeFileDBClient(source=source))
 
     def test_overlapping_repeats_are_refused(self, circuit, source, tmp_path):
         config = _config(
