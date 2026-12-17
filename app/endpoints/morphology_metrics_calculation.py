@@ -9,7 +9,7 @@ from app.dependencies.entitysdk import get_client
 from app.dependencies.file import TempDirDep
 from app.schemas.morphology_registration import MorphologyMetadata, MorphologyRegistrationResponse
 from app.services import file as file_service, morphology_registration as registration_service
-from app.services.morphology import ALLOWED_EXTENSIONS
+from obi_one.scientific.library.morphology_formats import MORPHOLOGY_EXTENSIONS
 
 router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(user_verified)])
 
@@ -35,7 +35,7 @@ def morphology_metrics_calculation(
         upload_file=file,
         output_dir=temp_dir,
         output_stem="input",
-        allowed_extensions=ALLOWED_EXTENSIONS,
+        allowed_extensions=MORPHOLOGY_EXTENSIONS,
         force_lower_case=True,
     )
     return registration_service.register_morphology_file(

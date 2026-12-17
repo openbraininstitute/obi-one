@@ -2,7 +2,7 @@ import re
 import shutil
 import unicodedata
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Set as AbstractSet
 from http import HTTPStatus
 from pathlib import Path, PurePosixPath
 
@@ -16,7 +16,7 @@ MAX_FILE_NAME_BYTES = 255
 
 
 def _validate_file_extension(
-    filename: str | None, *, allowed_extensions: set[str], force_lower_case: bool
+    filename: str | None, *, allowed_extensions: AbstractSet[str], force_lower_case: bool
 ) -> str:
     """Validate the file name and extension."""
     if not filename:
@@ -87,7 +87,7 @@ def save_upload_file(
     output_dir: Path,
     *,
     output_stem: str,
-    allowed_extensions: set[str],
+    allowed_extensions: AbstractSet[str],
     force_lower_case: bool,
     max_file_size: int = MAX_FILE_SIZE,
 ) -> Path:

@@ -7,9 +7,9 @@ from app.dependencies.auth import user_verified
 from app.dependencies.file import TempDirDep
 from app.services import file as file_service, morphology as morphology_service
 from app.services.morphology import (
-    ALLOWED_EXTENSIONS,
     DEFAULT_SINGLE_POINT_SOMA_BY_EXT,
 )
+from obi_one.scientific.library.morphology_formats import MORPHOLOGY_EXTENSIONS
 
 router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(user_verified)])
 
@@ -33,7 +33,7 @@ def validate_neuron_file(
         upload_file=file,
         output_dir=temp_dir,
         output_stem="input",
-        allowed_extensions=ALLOWED_EXTENSIONS,
+        allowed_extensions=MORPHOLOGY_EXTENSIONS,
         force_lower_case=True,
     )
 

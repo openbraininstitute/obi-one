@@ -15,7 +15,10 @@ from entitysdk.models.measurement_annotation import MeasurementKind
 from neurom.exceptions import NeuroMError
 
 from app.errors import invalid_config_error
-from app.schemas.morphology_format import MORPHOLOGY_EXTENSIONS, MorphologyExtension
+from obi_one.scientific.library.morphology_formats import (
+    MORPHOLOGY_EXTENSIONS,
+    MorphologyExtension,
+)
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 from obi_one.scientific.library.morphology_metrics import (
     MORPHOLOGY_METRICS,
@@ -58,7 +61,6 @@ DEFAULT_SINGLE_POINT_SOMA_BY_EXT: dict[MorphologyExtension, bool] = {
     ".swc": True,
     ".asc": False,
 }
-ALLOWED_EXTENSIONS: set[str] = set(MORPHOLOGY_EXTENSIONS)
 SOMA_RADIUS_THRESHOLD = 100.0
 # Metrics NeuroM cannot compute without a soma.
 SOMA_METRICS: Final[frozenset[str]] = frozenset({"circularity", "length_fraction_above_soma"})
