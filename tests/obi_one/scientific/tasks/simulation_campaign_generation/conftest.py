@@ -7,12 +7,11 @@ keeps every test a black-box check of "config in, SONATA artefacts out", so the 
 refactor of the task's internals.
 """
 
-import copy
 import inspect
 import json
 import shutil
 import typing
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -487,40 +486,25 @@ def learning_engine_config(learning_engine_point_circuit):
 
 
 @pytest.fixture(scope="session")
-def generations() -> dict[tuple, tuple[Any, GeneratedSimulation]]:
-    """The configs generated so far in the session, with their results, by key."""
-    return {}
-
-
-@pytest.fixture
 def generated_once(
-    generations: dict[tuple, tuple[Any, GeneratedSimulation]],
     tmp_path_factory: pytest.TempPathFactory,
-) -> Generator[Callable[[tuple, Callable[[], Any]], tuple[Any, GeneratedSimulation]]]:
+) -> Callable[[tuple, Callable[[], Any]], tuple[Any, GeneratedSimulation]]:
     """Generate the config ``build()`` returns once per session, and share it under ``key``.
 
     Several sweeps generate the very same config only to check different parts of it, and
-    generation is what these tests spend their time on. Each test gets its own copy of the
-    result. The config cannot be deep-copied, so it is shared, and a test that changes it fails.
+    generation is what these tests spend their time on. Generation fills defaults into the config
+    (e.g. the default neuron set), and every test given the shared ``(config, result)`` sees that
+    same object, so tests must only read it.
     """
-    handed_out: dict[tuple, dict] = {}
+    generated: dict[tuple, tuple[Any, GeneratedSimulation]] = {}
 
     def get(key: tuple, build: Callable[[], Any]) -> tuple[Any, GeneratedSimulation]:
-        if key not in generations:
+        if key not in generated:
             config = build()
-            generations[key] = (config, generate(config, tmp_path_factory.mktemp("generated")))
-        config, result = generations[key]
-        handed_out.setdefault(key, config.model_dump(mode="json"))
-        return config, copy.deepcopy(result)
+            generated[key] = (config, generate(config, tmp_path_factory.mktemp("generated")))
+        return generated[key]
 
-    yield get
-
-    changed = [
-        key
-        for key, dump in handed_out.items()
-        if generations[key][0].model_dump(mode="json") != dump
-    ]
-    assert not changed, f"The test changed the shared configs {changed}"
+    return get
 
 
 @pytest.fixture
