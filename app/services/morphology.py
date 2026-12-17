@@ -48,12 +48,36 @@ def describe_error(error: Exception, *file_paths: Path) -> str:
 
 
 @contextmanager
-def file_errors_as_invalid_request() -> Generator[None]:
-    """Report a morphology that cannot be loaded, converted or analysed as a 422."""
+def file_errors_as_invalid_request(uploaded_as: tuple[Path, str] | None = None) -> Generator[None]:
+    """Report a morphology that cannot be loaded, converted or analysed as a 422.
+
+    With ``uploaded_as``, the local input file and the name the client sent for it, the message
+    names the files as uploaded (see ``name_files_as_uploaded``).
+    """
     try:
         yield
     except MorphologyFileError as err:
-        raise invalid_config_error(str(err)) from err
+        message = str(err)
+        if uploaded_as is not None:
+            message = name_files_as_uploaded(message, *uploaded_as)
+        raise invalid_config_error(message) from err
+
+
+def name_files_as_uploaded(message: str, input_file: Path, upload_name: str) -> str:
+    """Name the files in a message as the client knows them, not as they are stored locally.
+
+    The upload and its conversions are stored under the stem of ``input_file``; the client sent
+    ``upload_name``, whose stem names the conversions.
+    """
+    stem = Path(upload_name).stem
+    upload_names = {input_file.name: upload_name} | {
+        f"{input_file.stem}{ext}": f"{stem}{ext}"
+        for ext in MORPHOLOGY_EXTENSIONS - {input_file.suffix}
+    }
+    # One pass, so that a name the client sent is not renamed again when it contains a local
+    # name (an upload named input.swc.h5 has the local input.swc in it).
+    local_names = re.compile("|".join(re.escape(name) for name in upload_names))
+    return local_names.sub(lambda match: upload_names[match.group()], message)
 
 
 DEFAULT_SINGLE_POINT_SOMA_BY_EXT: dict[MorphologyExtension, bool] = {

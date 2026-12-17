@@ -1,4 +1,3 @@
-import re
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from http import HTTPStatus
@@ -25,6 +24,7 @@ from app.services.morphology import (
     MorphologyFileError,
     convert_morphology,
     load_morphio_morphology,
+    name_files_as_uploaded,
     run_morphology_analysis,
 )
 from obi_one.db_sdk.db_sdk import find_identifiable
@@ -35,7 +35,6 @@ from obi_one.db_sdk.registration.morphology.register import (
     upload_morphology_file,
     upload_morphology_files,
 )
-from obi_one.scientific.library.morphology_formats import MORPHOLOGY_EXTENSIONS
 
 
 def _find_reference[T: Identifiable](
@@ -175,23 +174,6 @@ def _register_valid_morphology(
     )
 
 
-def _with_upload_names(message: str, input_file: Path, morphology_name: str) -> str:
-    """Name the files in a message as the client knows them, not as they are stored locally.
-
-    The upload and its conversions are stored under the stem of ``input_file``; the client sent
-    ``morphology_name``, whose stem names the converted assets.
-    """
-    stem = Path(morphology_name).stem
-    upload_names = {input_file.name: morphology_name} | {
-        f"{input_file.stem}{ext}": f"{stem}{ext}"
-        for ext in MORPHOLOGY_EXTENSIONS - {input_file.suffix}
-    }
-    # One pass, so that a name the client sent is not renamed again when it contains a local
-    # name (an upload named input.swc.h5 has the local input.swc in it).
-    local_names = re.compile("|".join(re.escape(name) for name in upload_names))
-    return local_names.sub(lambda match: upload_names[match.group()], message)
-
-
 def register_morphology_file(
     client: Client,
     input_file: Path,
@@ -225,7 +207,7 @@ def register_morphology_file(
         measurements = run_morphology_analysis(converted_files.get(".h5", input_file))
     except MorphologyFileError as err:
         # Server-side failures (OSError, e.g. a full disk) are not file errors and propagate.
-        validation_error = _with_upload_names(str(err), input_file, morphology_name)
+        validation_error = name_files_as_uploaded(str(err), input_file, morphology_name)
         if not metadata.store_if_invalid:
             raise invalid_config_error(validation_error) from err
         return _register_disqualified_morphology(
