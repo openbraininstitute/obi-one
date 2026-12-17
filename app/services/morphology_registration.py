@@ -1,3 +1,4 @@
+import re
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from http import HTTPStatus
@@ -181,10 +182,14 @@ def _with_upload_names(message: str, input_file: Path, morphology_name: str) -> 
     ``morphology_name``, whose stem names the converted assets.
     """
     stem = Path(morphology_name).stem
-    message = message.replace(input_file.name, morphology_name)
-    for ext in sorted(MORPHOLOGY_EXTENSIONS - {input_file.suffix}):
-        message = message.replace(f"{input_file.stem}{ext}", f"{stem}{ext}")
-    return message
+    upload_names = {input_file.name: morphology_name} | {
+        f"{input_file.stem}{ext}": f"{stem}{ext}"
+        for ext in MORPHOLOGY_EXTENSIONS - {input_file.suffix}
+    }
+    # One pass, so that a name the client sent is not renamed again when it contains a local
+    # name (an upload named input.swc.h5 has the local input.swc in it).
+    local_names = re.compile("|".join(re.escape(name) for name in upload_names))
+    return local_names.sub(lambda match: upload_names[match.group()], message)
 
 
 def register_morphology_file(
