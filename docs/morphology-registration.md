@@ -12,11 +12,11 @@ tags:
 The request is `multipart/form-data` with two fields:
 
 - `file`: the neuron file. The extension is case-insensitive and the size limit is 128 MB. Only the base name of the file is kept, so a client that sends a path (`dir/cell.swc`, `C:\dir\cell.swc`) gets `cell.swc`; it names the original asset and, without its extension, the converted ones. A base name without a usable stem (`..swc`, `.cell.swc`, `dir\.swc`, ` .swc`), longer than 255 bytes in UTF-8, or with a control character is rejected with a 400. The name is only used for the entity and its assets: the files are written to disk under a fixed name.
-- `metadata`: optional JSON object, `{}` by default. Unknown fields are rejected with a 422, so that a misspelled field is not silently ignored.
+- `metadata`: required JSON object. Unknown fields are rejected with a 422, so that a misspelled field is not silently ignored.
 
 | `metadata` field | Notes |
 | --- | --- |
-| `cell_morphology_protocol_id` | Required. A missing, malformed or unknown protocol is rejected with a 422 before the file is processed |
+| `cell_morphology_protocol_id` | Required. A missing or malformed id is rejected with a 422 by request validation, before the upload is saved; an unknown protocol is rejected with a 422 before the file is processed |
 | `name` | Defaults to `Morphology: <file name without extension>` |
 | `description`, `authorized_public`, `published_in`, `repair_pipeline_state` | Copied to the entity |
 | `subject_id`, `brain_region_id`, `license_id` | Optional. Resolved to entities before the file is processed; a malformed or unknown id is rejected with a 422, and a lookup that fails (e.g. a network error) is a 500 `DATABASE_CLIENT_ERROR` |

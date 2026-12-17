@@ -26,7 +26,10 @@ def morphology_metrics_calculation(
     file: Annotated[UploadFile, File(description="Neuron file to upload (.swc, .h5, or .asc)")],
     client: Annotated[entitysdk.client.Client, Depends(get_client)],
     temp_dir: TempDirDep,
-    metadata: Annotated[Json[MorphologyMetadata], Form()] = "{}",  # ty: ignore[invalid-parameter-default]
+    metadata: Annotated[
+        Json[MorphologyMetadata],
+        Form(description="JSON object with the morphology metadata, see MorphologyMetadata."),
+    ],
 ) -> MorphologyRegistrationResponse:
     input_file = file_service.save_upload_file(
         upload_file=file,

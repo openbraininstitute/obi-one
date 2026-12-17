@@ -7,7 +7,6 @@ from entitysdk.models.cell_morphology_protocol import PlaceholderCellMorphologyP
 from entitysdk.types import EntityLifecycleStatus
 from pydantic import ValidationError
 
-from app.errors import ApiError
 from app.schemas.morphology_registration import MorphologyMetadata
 from app.services.morphology_registration import _with_upload_names, build_morphology
 
@@ -79,23 +78,22 @@ class TestBuildMorphology:
         assert morphology.id is None
         client.register_entity.assert_not_called()
 
-    def test_missing_protocol_is_rejected_without_a_lookup(self, client):
-        with pytest.raises(ApiError, match="cell_morphology_protocol_id is required"):
-            build_morphology(client, MorphologyMetadata(), "cell.swc")
-
-        client.search_entity.assert_not_called()
+    @pytest.mark.parametrize("fields", [{}, {"cell_morphology_protocol_id": None}])
+    def test_protocol_is_required(self, fields):
+        with pytest.raises(ValidationError, match="cell_morphology_protocol_id"):
+            MorphologyMetadata(**fields)
 
 
 class TestBrainLocation:
     def test_position_is_converted(self):
-        metadata = MorphologyMetadata(brain_location=[1, 2.5, 3])
+        parsed = metadata(brain_location=[1, 2.5, 3])
 
-        assert metadata.brain_location == BrainLocation(x=1.0, y=2.5, z=3.0)
+        assert parsed.brain_location == BrainLocation(x=1.0, y=2.5, z=3.0)
 
     @pytest.mark.parametrize("position", [[], [1.0, 2.0], [1.0, 2.0, 3.0, 4.0]])
     def test_position_needs_three_coordinates(self, position):
         with pytest.raises(ValidationError, match="3 coordinates"):
-            MorphologyMetadata(brain_location=position)
+            metadata(brain_location=position)
 
     @pytest.mark.parametrize(
         "location",
@@ -111,26 +109,26 @@ class TestBrainLocation:
     )
     def test_non_numeric_coordinates_are_rejected(self, location):
         with pytest.raises(ValidationError, match="coordinates must be numbers"):
-            MorphologyMetadata(brain_location=location)
+            metadata(brain_location=location)
 
     @pytest.mark.parametrize("location", [{"x": 1, "y": 2}, {"x": 1, "y": 2, "z": 3, "w": 4}])
     def test_object_needs_exactly_x_y_z(self, location):
         with pytest.raises(ValidationError):
-            MorphologyMetadata(brain_location=location)
+            metadata(brain_location=location)
 
     def test_integer_and_float_coordinates_are_accepted(self):
-        metadata = MorphologyMetadata(brain_location=(1, -2.5, 0))
+        parsed = metadata(brain_location=(1, -2.5, 0))
 
-        assert metadata.brain_location == BrainLocation(x=1.0, y=-2.5, z=0.0)
+        assert parsed.brain_location == BrainLocation(x=1.0, y=-2.5, z=0.0)
 
     def test_brain_location_is_optional(self):
-        assert MorphologyMetadata().brain_location is None
-        assert MorphologyMetadata(brain_location=None).brain_location is None
+        assert metadata().brain_location is None
+        assert metadata(brain_location=None).brain_location is None
 
     def test_brain_location_object_is_accepted(self):
-        metadata = MorphologyMetadata(brain_location={"x": 1, "y": 2, "z": 3})
+        parsed = metadata(brain_location={"x": 1, "y": 2, "z": 3})
 
-        assert metadata.brain_location == BrainLocation(x=1, y=2, z=3)
+        assert parsed.brain_location == BrainLocation(x=1, y=2, z=3)
 
 
 @pytest.mark.parametrize(

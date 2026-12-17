@@ -42,7 +42,7 @@ from tests.utils import (
 
 ROUTE = "/declared/register-morphology-with-calculated-metrics"
 SERVICE = "app.services.morphology_registration"
-PROTOCOL_ID = str(uuid.uuid4())
+PROTOCOL_ID = "6a8b0f4e-3f0c-4a51-9c41-0d6c1f0c2b77"
 ALL_EXTENSIONS = {".swc", ".h5", ".asc"}
 REGISTER = "obi_one.db_sdk.registration.morphology.register"
 # The calls made after the morphology is registered, patched with the spy methods of the same name.
@@ -52,6 +52,7 @@ SDK_CALLS_AFTER_REGISTRATION = {
     "register_morphometrics": f"{SERVICE}.register_morphometrics",
 }
 VALIDATION_ERROR = "Validation error"
+VALID_METADATA = json.dumps({"cell_morphology_protocol_id": PROTOCOL_ID})
 
 
 class SdkSpy:
@@ -206,13 +207,14 @@ def test_extension_is_case_insensitive(client, sdk, temp_root):
     assert list(temp_root.iterdir()) == []
 
 
-def test_metadata_defaults_to_an_empty_object(client, sdk):
+def test_metadata_is_required(client, sdk, temp_root):
     response = client.post(ROUTE, files={"file": ("cell.swc", read_morphology(".swc"))})
 
-    # Without metadata there is no protocol to register the morphology with.
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-    assert response.json()["message"] == "cell_morphology_protocol_id is required."
+    assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
+    assert [detail["loc"] for detail in response.json()["details"]] == [["body", "metadata"]]
     assert sdk.registered == []
+    assert list(temp_root.iterdir()) == []
 
 
 def test_name_defaults_to_the_file_name(client, sdk):
@@ -280,12 +282,15 @@ def test_unreferenced_entities_are_not_fetched(client, sdk):
     assert all(fields[name] is None for name in ("subject", "brain_region", "license"))
 
 
-def test_missing_protocol_id_is_rejected(client, sdk, temp_root):
+def test_missing_protocol_id_is_rejected_before_the_file_is_saved(client, sdk, temp_root):
     response = post(client, "cell.swc", read_morphology(".swc"), "{}")
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
-    assert response.json()["message"] == "cell_morphology_protocol_id is required."
+    assert [detail["loc"] for detail in response.json()["details"]] == [
+        ["body", "metadata", "cell_morphology_protocol_id"]
+    ]
+    sdk.db_client.search_entity.assert_not_called()
     assert sdk.registered == []
     assert list(temp_root.iterdir()) == []
 
@@ -341,26 +346,26 @@ def test_malformed_reference_id_is_rejected_without_a_lookup(client, sdk, field)
         (
             "cell.txt",
             b"content",
-            "{}",
+            VALID_METADATA,
             HTTPStatus.BAD_REQUEST,
             "Invalid file extension. Must be one of ",
         ),
         (
             "cell",
             b"content",
-            "{}",
+            VALID_METADATA,
             HTTPStatus.BAD_REQUEST,
             "Invalid file extension. Must be one of ",
         ),
         (
             "cell.swc",
             b"",
-            "{}",
+            VALID_METADATA,
             HTTPStatus.BAD_REQUEST,
             "File size is 0 or could not be determined.",
         ),
         *(
-            (name, b"content", "{}", HTTPStatus.BAD_REQUEST, "Invalid file name")
+            (name, b"content", VALID_METADATA, HTTPStatus.BAD_REQUEST, "Invalid file name")
             for name in [
                 "..swc",
                 "dir\\.swc",
