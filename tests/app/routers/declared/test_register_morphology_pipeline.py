@@ -1,7 +1,10 @@
 """Behavior tests for /declared/register-morphology-with-calculated-metrics.
 
-Only the entitysdk calls are replaced. Upload handling, temp files, conversion and the morphometrics
-run on the real minimal morphologies, so the tests do not depend on how the endpoint is implemented.
+Only the entitysdk-facing calls are replaced: the client, and the upload and morphometrics
+helpers, patched where the registration service and db_sdk use them (SDK_CALLS_AFTER_REGISTRATION).
+Upload handling, temp files, conversion and the morphometrics run on the real minimal
+morphologies, so the assertions are on behavior; moving those helpers means updating the patch
+targets.
 """
 
 import json
