@@ -55,7 +55,7 @@ class MorphologyMetadata(Schema):
     license_id: UUID | None = None
     subject_id: UUID | None = None
     brain_region_id: UUID | None = None
-    cell_morphology_protocol_id: UUID | None = None
+    cell_morphology_protocol_id: UUID
     repair_pipeline_state: RepairPipelineType | None = None
     published_in: str | None = None
     # Merged over DEFAULT_SINGLE_POINT_SOMA_BY_EXT.

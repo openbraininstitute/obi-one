@@ -66,11 +66,6 @@ def build_morphology(
     resolved fails the request early. Unless a name is given, the morphology is named after the
     file.
     """
-    protocol_id = metadata.cell_morphology_protocol_id
-    if protocol_id is None:
-        msg = "cell_morphology_protocol_id is required."
-        raise invalid_config_error(msg)
-
     return CellMorphology(
         name=(
             metadata.name
@@ -81,7 +76,10 @@ def build_morphology(
         authorized_public=metadata.authorized_public,
         location=metadata.brain_location,
         cell_morphology_protocol=_find_reference(
-            client, CellMorphologyProtocol, protocol_id, "cell_morphology_protocol_id"
+            client,
+            CellMorphologyProtocol,
+            metadata.cell_morphology_protocol_id,
+            "cell_morphology_protocol_id",
         ),
         subject=_find_optional_reference(client, Subject, metadata.subject_id, "subject_id"),
         brain_region=_find_optional_reference(
