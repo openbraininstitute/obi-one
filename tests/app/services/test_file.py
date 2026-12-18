@@ -40,21 +40,20 @@ def test_save_upload_file_with_output_stem(tmp_path, make_upload_file):
     assert output.read_bytes() == b"morphology-bytes"
 
 
-class _ReverseOrderSet(set[str]):
-    """A set iterating in reverse sorted order, whatever the hash seed."""
-
-    def __iter__(self):
-        return iter(sorted(set.__iter__(self), reverse=True))
-
-
 def test_save_upload_file_rejects_disallowed_extension(tmp_path, make_upload_file):
+    class ReverseOrderSet(set[str]):
+        """A set iterating in reverse sorted order, whatever the hash seed."""
+
+        def __iter__(self):
+            return iter(sorted(set.__iter__(self), reverse=True))
+
     upload = make_upload_file("input.txt", b"data")
     with pytest.raises(ApiError) as exc:
         test_module.save_upload_file(
             upload,
             tmp_path,
             output_stem="cell",
-            allowed_extensions=_ReverseOrderSet({".swc", ".h5"}),
+            allowed_extensions=ReverseOrderSet({".swc", ".h5"}),
             force_lower_case=True,
         )
     assert exc.value.http_status_code == HTTPStatus.BAD_REQUEST
