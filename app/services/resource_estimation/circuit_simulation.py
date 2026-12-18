@@ -22,6 +22,7 @@ class MemoryModel(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    neurodamus_version: str = "4.3.0"
     per_rank_gb: float = 34.9 * MIB
     per_replay_spike_per_rank_gb: float = 41.4 * BYTE
     per_rank_with_lfp_gb: float = 6.5 * MIB
