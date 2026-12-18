@@ -61,10 +61,9 @@ def _validate_file_size(size: float | None, max_file_size: float) -> None:
 def upload_base_name(filename: str | None) -> str:
     """Return the base name of an uploaded file, whether the client sent a POSIX or a Windows path.
 
-    Raises:
-        HTTPException: when there is no file name, or when its base name has no usable stem
-            (e.g. ``..swc``, ``dir/.swc``), is longer than a file name can be
-            (``MAX_FILE_NAME_BYTES`` in UTF-8) or contains a control character.
+    A 400 rejects a missing file name, and a base name without a usable stem (e.g. ``..swc``,
+    ``dir/.swc``), longer than a file name can be (``MAX_FILE_NAME_BYTES`` in UTF-8) or with a
+    control character.
     """
     base_name = re.split(r"[/\\]", filename or "")[-1]
     stem = PurePosixPath(base_name).stem
@@ -74,12 +73,11 @@ def upload_base_name(filename: str | None) -> str:
         or len(base_name.encode()) > MAX_FILE_NAME_BYTES
         or any(unicodedata.category(char) == "Cc" for char in base_name)
     ):
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail={
-                "code": ApiErrorCode.INVALID_REQUEST,
-                "detail": f"Invalid file name: {filename!r}",
-            },
+        msg = f"Invalid file name: {filename!r}"
+        raise ApiError(
+            message=msg,
+            error_code=ApiErrorCode.INVALID_REQUEST,
+            http_status_code=HTTPStatus.BAD_REQUEST,
         )
     return base_name
 

@@ -403,6 +403,8 @@ def test_invalid_request_registers_nothing(
     assert response.status_code == status
     assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
     assert response.json()["message"].startswith(message)
+    if status == HTTPStatus.BAD_REQUEST:
+        assert response.json()["details"] is None
     assert sdk.registered == []
     assert sdk.content_uploads == []
     assert list(temp_root.iterdir()) == []
@@ -607,6 +609,12 @@ def test_only_the_base_name_of_the_upload_is_used(client, sdk, filename):
     assert response.json()["morphology_name"] == "cell.swc"
     assert sdk.content_uploads == [("cell.swc", content)]
     assert sdk.uploaded_names == {"cell.h5", "cell.asc"}
+
+
+def test_extensions_are_listed_in_order(client, sdk):
+    response = post(client, "cell.txt", b"content")
+
+    assert response.json()["message"] == "Invalid file extension. Must be one of .asc, .h5, .swc"
 
 
 def test_longest_file_name_is_accepted(client, sdk, temp_root):
