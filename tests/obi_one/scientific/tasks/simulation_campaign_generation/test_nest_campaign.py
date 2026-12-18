@@ -175,6 +175,7 @@ class TestOfferedBlocks:
             "SinusoidalPoissonSpikeStimulus",
             "InterSpikeIntervalDistributionSpikeStimulus",
             "SpikeTimeDistributionSpikeStimulus",
+            "SpikeFileStimulus",
         }
 
     def test_recordings(self):
