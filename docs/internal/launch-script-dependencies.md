@@ -64,13 +64,16 @@ Some executor images ship a build that is not published on any index, such as th
 neuron==9.1.0.dev0+g1a6d545679d19d5223e3f0158186f41a315e5f6f
 neurodamus==4.4.1
 h5py==3.16.0
-libsonata==0.3.0
+libsonata==0.3.1
 mpi4py==4.1.2
 ```
 
 **`*.override` files are owned by the maintainers of the launch-system images** and are updated when the image changes; task developers only edit the `*.in`. Only a task whose `image_type` provides the build may have one, and an `*.override` without a matching `*.in` is an error.
 
-Compiling excludes those packages from the resolver output and writes the `*.override` requirements into the `*.txt` in their place, so editing one makes its `*.txt` stale. The rest of the closure is still resolved against the version on the index, which suits a dev build of an already-resolvable package (NEURON dev builds share the dependencies of the matching release).
+Compiling excludes those packages from the resolver output and writes the `*.override` requirements into the `*.txt` in their place, so editing one makes its `*.txt` stale.
+The rest of the closure is still resolved against the version on the index, which suits a dev build of an already-resolvable package (NEURON dev builds share the dependencies of the matching release).
+Every override requirement except dev (`.devN`) and local (`+...`) builds is also passed to the resolver as a constraint, so a pin that conflicts with obi-one's requirements (e.g. `libsonata==0.3.0` while obi-one needs `libsonata>=0.3.1`) fails `compile-launch-deps` and `check-launch-deps` instead of the launch-system image build.
+Dev and local builds are not on any index, so they are not constrained.
 
 ## Checking
 

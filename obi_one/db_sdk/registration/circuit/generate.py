@@ -14,6 +14,7 @@ from obi_one.db_sdk.registration.circuit.assets import (
     add_connectivity_matrix_asset,
     add_image_assets,
 )
+from obi_one.utils.benchmark import BenchmarkTracker
 
 L = logging.getLogger(__name__)
 
@@ -152,35 +153,21 @@ def generate_overview_image_asset(
         )
 
 
-def generate_sim_designer_image_asset(
-    plot_dir: Path | None,
+def add_sim_designer_image_asset(
+    image_path: Path,
     output_dir: Path,
     *,
-    image_path: Path | None = None,
     client: Client | None = None,
     circuit_entity: models.Circuit | None = None,
 ) -> None:
-    """Generate the simulation designer image and optionally register it as an asset.
+    """Copy a user-provided simulation designer image and optionally register it as an asset.
 
-    If ``image_path`` is provided, it is used directly and generation is skipped.
-    Accepted format: .png.
+    The simulation designer image is never generated. Accepted format: .png.
     """
-    if image_path is not None:
-        L.info(f"Using provided sim designer image: {image_path}")
-        output_dir.mkdir(parents=True, exist_ok=True)
-        expected_name = SIM_DESIGNER_IMAGE_NAME + image_path.suffix
-        viz_path = output_dir / expected_name
-        shutil.copy(image_path, viz_path)
-    else:
-        from obi_one.utils import circuit as circuit_utils  # ruff: ignore[import-outside-top-level]
-
-        viz_path = circuit_utils.generate_overview_figure(
-            plot_dir, output_dir / f"{SIM_DESIGNER_IMAGE_NAME}.png"
-        )
-
-    if viz_path is None:
-        L.info("No sim designer image generated; skipping registration.")
-        return
+    L.info(f"Using provided sim designer image: {image_path}")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    viz_path = output_dir / (SIM_DESIGNER_IMAGE_NAME + image_path.suffix)
+    shutil.copy(image_path, viz_path)
 
     if client and circuit_entity:
         add_image_assets(
@@ -211,7 +198,11 @@ def _generate_overview_images(
     circuit_entity: models.Circuit | None,
     force: bool,
 ) -> None:
-    """Generate and register the overview and sim-designer images, skipping present ones."""
+    """Generate the overview image and register it and a provided sim-designer image.
+
+    Images already present as an asset are skipped unless ``force`` is set. The sim-designer
+    image is only registered when ``sim_designer_image_path`` is given, never generated.
+    """
     if force or not _entity_has_asset(circuit_entity, AssetLabel.circuit_visualization):
         try:
             generate_overview_image_asset(
@@ -229,22 +220,24 @@ def _generate_overview_images(
             getattr(circuit_entity, "id", None),
         )
 
-    if force or not _entity_has_asset(circuit_entity, AssetLabel.simulation_designer_image):
-        try:
-            generate_sim_designer_image_asset(
-                plot_dir=plot_dir,
-                output_dir=viz_dir,
-                image_path=sim_designer_image_path,
-                client=client,
-                circuit_entity=circuit_entity,
+    # The sim-designer image is never generated, only registered when provided
+    if sim_designer_image_path is not None:
+        if force or not _entity_has_asset(circuit_entity, AssetLabel.simulation_designer_image):
+            try:
+                add_sim_designer_image_asset(
+                    image_path=sim_designer_image_path,
+                    output_dir=viz_dir,
+                    client=client,
+                    circuit_entity=circuit_entity,
+                )
+            except Exception as e:  # ruff: ignore[blind-except]
+                L.warning(f"Sim designer image asset registration failed: {e}")
+        else:
+            L.info(
+                "simulation_designer_image already present on circuit %s"
+                " — skipping sim-designer image",
+                getattr(circuit_entity, "id", None),
             )
-        except Exception as e:  # ruff: ignore[blind-except]
-            L.warning(f"Sim designer image asset generation/registration failed: {e}")
-    else:
-        L.info(
-            "simulation_designer_image already present on circuit %s — skipping sim-designer image",
-            getattr(circuit_entity, "id", None),
-        )
 
 
 def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-many-branches]
@@ -265,8 +258,9 @@ def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-m
     Generates connectivity matrices and their derived connectivity plots (the plots are always
     (re)generated together with the matrix, to keep them in sync), and — when
     ``include_compressed`` is True (default) — the compressed circuit archive. When
-    ``include_overview_images`` is True (default), also generates the overview and sim-designer
-    images, skipping either that is already present as an asset (e.g. a user-uploaded image).
+    ``include_overview_images`` is True (default), also generates the overview image and
+    registers a provided sim-designer image, skipping either that is already present as an
+    asset (e.g. a user-uploaded image). The sim-designer image is never generated.
     Each step is independent — failures are logged as warnings without aborting the remaining
     steps.
 
@@ -281,8 +275,8 @@ def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-m
             and connectivity plots (optional).
         overview_image_path: Path to a pre-existing overview image file (.png or .webp).
             If provided, generation is skipped and this file is registered directly (optional).
-        sim_designer_image_path: Path to a pre-existing simulation designer image file (.png).
-            If provided, generation is skipped and this file is registered directly (optional).
+        sim_designer_image_path: Path to a pre-existing simulation designer image file (.png),
+            registered directly. Without it, no sim-designer image is registered (optional).
         client: The entitycore SDK client (optional).
         circuit_entity: The registered circuit entity to attach assets to (optional).
         force: If True, regenerate and re-upload compressed/matrices even when they
@@ -291,8 +285,9 @@ def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-m
             archive. Set False when the circuit folder is staged as symlinks (circuit
             customization), where compression would archive dangling links — the
             post-validation asset job creates that asset from a fully staged copy.
-        include_overview_images: If True (default), also generate the overview and
-            sim-designer images (skipping any already present as an asset). Set False to
+        include_overview_images: If True (default), also generate the overview image and
+            register a provided sim-designer image (skipping any already present as an
+            asset). Set False to
             produce only compressed + connectivity matrices + connectivity plots. Note this
             does NOT gate the connectivity plots, which are always regenerated with the matrix.
     """
@@ -307,7 +302,7 @@ def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-m
 
     # Clean up existing output directories for idempotent reruns
     # plot_dir is cleaned with matrix_dir: connectivity plots are coupled to the matrix. viz_dir
-    # (overview / sim-designer images) is cleaned only when those images are (re)generated.
+    # (overview / sim-designer images) is cleaned only when those images are (re)registered.
     dirs_to_clean = [matrix_dir, plot_dir]
     if include_compressed:
         dirs_to_clean.append(compressed_dir)
@@ -330,13 +325,14 @@ def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-m
         )
     elif edge_population is not None:
         try:
-            _, matrix_config, edge_population = generate_connectivity_matrix_asset(
-                circuit_path=circuit_path,
-                output_dir=matrix_dir,
-                edge_population=edge_population,
-                client=client,
-                circuit_entity=circuit_entity,
-            )
+            with BenchmarkTracker.section("connectivity_matrix"):
+                _, matrix_config, edge_population = generate_connectivity_matrix_asset(
+                    circuit_path=circuit_path,
+                    output_dir=matrix_dir,
+                    edge_population=edge_population,
+                    client=client,
+                    circuit_entity=circuit_entity,
+                )
         except Exception as e:  # ruff: ignore[blind-except]
             L.warning(f"Connectivity matrix asset generation/registration failed: {e}")
             matrix_config = None
@@ -346,29 +342,31 @@ def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-m
     # skipped as already present (matrix_config is None), the plots are left in place too.
     if matrix_config is not None and edge_population is not None:
         try:
-            generate_connectivity_plot_assets(
-                matrix_config=matrix_config,
-                edge_population=edge_population,
-                output_dir=plot_dir,
-                client=client,
-                circuit_entity=circuit_entity,
-            )
+            with BenchmarkTracker.section("connectivity_plots"):
+                generate_connectivity_plot_assets(
+                    matrix_config=matrix_config,
+                    edge_population=edge_population,
+                    output_dir=plot_dir,
+                    client=client,
+                    circuit_entity=circuit_entity,
+                )
         except Exception as e:  # ruff: ignore[blind-except]
             L.warning(f"Connectivity plot assets generation/registration failed: {e}")
 
-    # Only the auto-generated overview / sim-designer images are gated by this flag. They are
+    # Only the overview / sim-designer images are gated by this flag. They are
     # skipped when already present (e.g. a user-uploaded image attached at registration time),
     # so the async job never overwrites an image the user supplied.
     if include_overview_images:
-        _generate_overview_images(
-            plot_dir=plot_dir,
-            viz_dir=viz_dir,
-            overview_image_path=overview_image_path,
-            sim_designer_image_path=sim_designer_image_path,
-            client=client,
-            circuit_entity=circuit_entity,
-            force=force,
-        )
+        with BenchmarkTracker.section("overview_images"):
+            _generate_overview_images(
+                plot_dir=plot_dir,
+                viz_dir=viz_dir,
+                overview_image_path=overview_image_path,
+                sim_designer_image_path=sim_designer_image_path,
+                client=client,
+                circuit_entity=circuit_entity,
+                force=force,
+            )
 
     if not include_compressed:
         L.info(
@@ -382,11 +380,12 @@ def generate_additional_circuit_assets(  # ruff: ignore[complex-structure, too-m
         )
     else:
         try:
-            generate_compressed_circuit_asset(
-                circuit_path=circuit_path_compressed or circuit_path,
-                output_dir=compressed_dir,
-                client=client,
-                circuit_entity=circuit_entity,
-            )
+            with BenchmarkTracker.section("compressed_circuit"):
+                generate_compressed_circuit_asset(
+                    circuit_path=circuit_path_compressed or circuit_path,
+                    output_dir=compressed_dir,
+                    client=client,
+                    circuit_entity=circuit_entity,
+                )
         except Exception as e:  # ruff: ignore[blind-except]
             L.warning(f"Compressed circuit asset generation/registration failed: {e}")

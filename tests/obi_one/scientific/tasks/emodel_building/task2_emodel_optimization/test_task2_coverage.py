@@ -1,7 +1,12 @@
+import contextlib
 import json
+import os
+import threading
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 import morphio
@@ -23,6 +28,7 @@ from obi_one.scientific.library import memodel_calibration_validation as calibra
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization import (
     registration,
     staging,
+    task as task_module,
     utils,
 )
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.blocks import (
@@ -48,6 +54,7 @@ from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.registra
 )
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.task import (
     EModelOptimizationTask,
+    create_entitycore_access_point,
 )
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.utils import (
     optimization_artifact_input_from_config,
@@ -474,8 +481,13 @@ def _install_registration_helpers(monkeypatch, calls):
         calls["memodel"] = kwargs
         return SimpleNamespace(id="memodel-id")
 
+    def register_validation_results(**kwargs):
+        calls["emodel_validation"] = kwargs
+        return ["efeature-vr"]
+
     monkeypatch.setattr(registration, "register_emodel", register_emodel)
     monkeypatch.setattr(registration, "register_memodel", register_memodel)
+    monkeypatch.setattr(registration, "register_validation_results", register_validation_results)
 
 
 def _registration_fixture(tmp_path, *, complete=True):
@@ -570,7 +582,8 @@ def test_register_output_entities_registers_all_outputs_and_updates_activity(tmp
     assert calls["emodel"]["score"] == pytest.approx(2.5)
     assert calls["emodel"]["iteration"] == "4"
     assert calls["emodel"]["electrical_cell_recording_ids"] == ["trace-1"]
-    assert calls["emodel"]["validation_result_status"] is False
+    # analysis figures are not tests
+    assert calls["emodel"]["validation_result_status"] is True
     assert calls["memodel"]["emodel"].id == "emodel-id"
     assert calls["memodel"]["validation_status"] == ValidationStatus.created
     assert calls["emodel"]["lifecycle_status"] == EntityLifecycleStatus.active
@@ -603,11 +616,11 @@ def test_register_output_entities_registers_calibration_and_validation(tmp_path,
     _install_registration_helpers(monkeypatch, calls)
     config, db_client, _, _, _, _ = _registration_fixture(tmp_path)
     cal = Mock(return_value=SimpleNamespace(id="cal-1"))
-    thumb = Mock(return_value=SimpleNamespace(id="thumb-1"))
-    reg_val = Mock(return_value=[SimpleNamespace(id="vr-1")])
+    reg_val = Mock(side_effect=lambda **kw: [SimpleNamespace(id=f"vr-{kw['memodel_id']}")])
+    thumbnail = Mock(return_value=SimpleNamespace(id="em-thumbnail"))
     monkeypatch.setattr(registration, "register_memodel_calibration_result", cal)
-    monkeypatch.setattr(registration, "register_validation_result", thumb)
     monkeypatch.setattr(registration, "register_memodel_validation_results", reg_val)
+    monkeypatch.setattr(registration, "register_validation_result", thumbnail)
 
     outputs = registration.register_output_entities(
         config,
@@ -617,6 +630,11 @@ def test_register_output_entities_registers_calibration_and_validation(tmp_path,
             calibration={"holding_current": -0.1, "rheobase": 0.2, "rin": 50.0},
             memodel_validation={
                 "spike_test": {"name": "SpikeTest", "passed": True},
+                "ais_test": {
+                    "name": "AisTest",
+                    "passed": True,
+                    "validation_details": "Validation skipped: Cell does not have an axon section.",
+                },
                 "thumbnail_test": {
                     "name": "thumbnail",
                     "passed": True,
@@ -632,21 +650,114 @@ def test_register_output_entities_registers_calibration_and_validation(tmp_path,
     cal.assert_called_once()
     assert cal.call_args.kwargs["calibrated_entity_id"] == "memodel-id"
     assert cal.call_args.kwargs["threshold_current"] == pytest.approx(0.2)
-    # thumbnail generation expects a "thumbnail" ValidationResult on the EModel
-    thumb.assert_called_once()
-    assert thumb.call_args.kwargs["name"] == "thumbnail"
-    assert thumb.call_args.kwargs["validated_entity_id"] == "emodel-id"
-    assert thumb.call_args.kwargs["figure_files"] == [Path("t.png")]
+    # the bluecellulab validations (with their thumbnail) go on the MEModel only;
+    # skipped checks are not registered
     reg_val.assert_called_once()
     assert reg_val.call_args.kwargs["memodel_id"] == "memodel-id"
+    assert reg_val.call_args.kwargs["validation_dict"] == {
+        "spike_test": {"name": "SpikeTest", "passed": True},
+        "thumbnail_test": {"name": "thumbnail", "passed": True, "figures": ["t.png"]},
+    }
+    # BluePyEModel made no thumbnail here, so the EModel gets bluecellulab's
+    thumbnail.assert_called_once()
+    assert thumbnail.call_args.kwargs["name"] == "thumbnail"
+    assert thumbnail.call_args.kwargs["validated_entity_id"] == "emodel-id"
+    assert thumbnail.call_args.kwargs["figure_files"] == [Path("t.png")]
     assert outputs.generated_ids == [
         "task-result-id",
         "emodel-id",
         "memodel-id",
         "cal-1",
-        "thumb-1",
-        "vr-1",
+        "em-thumbnail",
+        "vr-memodel-id",
     ]
+
+
+def test_thumbnail_fallback_only_without_a_bluepyemodel_thumbnail():
+    validation = {"thumbnail_test": {"name": "thumbnail", "passed": True, "figures": ["t.png"]}}
+    client = object()
+    register = Mock(return_value=SimpleNamespace(id="em-thumbnail"))
+    with patch.object(registration, "register_validation_result", register):
+        own = [Path("figures/emodel=test__seed=7__thumbnail.png")]
+        assert (
+            registration.register_thumbnail_fallback(
+                client=client,
+                validation=validation,
+                emodel_figures=own,
+                emodel_id="emodel-id",
+                authorized_public=False,
+            )
+            == []
+        )
+        register.assert_not_called()
+
+        assert (
+            registration.register_thumbnail_fallback(
+                client=client,
+                validation={"spike_test": {"name": "SpikeTest", "passed": True}},
+                emodel_figures=[],
+                emodel_id="emodel-id",
+                authorized_public=False,
+            )
+            == []
+        )
+        register.assert_not_called()
+
+        assert registration.register_thumbnail_fallback(
+            client=client,
+            validation=validation,
+            emodel_figures=[Path("figures/emodel=test__seed=7__traces.png")],
+            emodel_id="emodel-id",
+            authorized_public=True,
+        ) == ["em-thumbnail"]
+        assert register.call_args.kwargs["authorized_public"] is True
+
+
+@pytest.mark.parametrize("emodel_passed", [True, False])
+def test_register_output_entities_figure_results_are_not_verdicts(
+    tmp_path, monkeypatch, emodel_passed
+):
+    """Figures pass whatever the verdict; the e-feature verdict gets its own results."""
+    calls = {}
+    _install_registration_helpers(monkeypatch, calls)
+    config, db_client, _, _, _, _ = _registration_fixture(tmp_path)
+    reg_results = Mock(return_value=[])
+    monkeypatch.setattr(registration, "register_validation_results", reg_results)
+
+    registration.register_output_entities(
+        config,
+        tmp_path,
+        db_client,
+        pipeline_results=_pipeline_results(
+            emodel_validation={
+                "passed": emodel_passed,
+                "score": 1.0,
+                "settings": {},
+                "protocols": {},
+            }
+        ),
+    )
+
+    assert calls["emodel"]["validation_result_status"] is True
+    reg_results.assert_called_once()
+    assert reg_results.call_args.kwargs["validated_entity_id"] == "emodel-id"
+    assert reg_results.call_args.kwargs["summary"]["passed"] is emodel_passed
+
+
+def test_register_output_entities_without_e_feature_validation_registers_none(
+    tmp_path, monkeypatch
+):
+    """No e-feature validation ran: nothing is registered, which means not validated."""
+    calls = {}
+    _install_registration_helpers(monkeypatch, calls)
+    config, db_client, _, _, _, _ = _registration_fixture(tmp_path)
+
+    outputs = registration.register_output_entities(
+        config, tmp_path, db_client, pipeline_results=_pipeline_results()
+    )
+
+    assert "emodel_validation" not in calls
+    assert "efeature-vr" not in outputs.generated_ids
 
 
 def test_register_output_entities_raises_when_checkpoint_missing(tmp_path, monkeypatch):
@@ -705,6 +816,8 @@ def test_register_output_entities_collects_nested_figure_paths(tmp_path, monkeyp
     (tmp_path / "figures" / "nested" / "validation.pdf").write_text("pdf", encoding="utf-8")
     traces = tmp_path / "figures" / "nested" / "emodel=test__seed=7__traces.pdf"
     traces.write_text("pdf", encoding="utf-8")
+    thumbnail = tmp_path / "figures" / "nested" / "emodel=test__seed=7__thumbnail.png"
+    thumbnail.write_text("png", encoding="utf-8")
     (tmp_path / "final.json").write_text(json.dumps({"test": [{"fitness": 1.0}]}), encoding="utf-8")
 
     registration.register_output_entities(
@@ -713,8 +826,9 @@ def test_register_output_entities_collects_nested_figure_paths(tmp_path, monkeyp
 
     figure_paths = db_client.upload_directory.call_args.kwargs["paths"]
     assert Path("nested/validation.pdf") in figure_paths
-    # only recognised BluePyEModel figure kinds go to entitysdk's register_emodel
-    assert calls["emodel"]["validation_result_figure_files"] == [traces]
+    # only recognised BluePyEModel figure kinds, its thumbnail included, go to
+    # entitysdk's register_emodel
+    assert calls["emodel"]["validation_result_figure_files"] == [thumbnail, traces]
 
 
 def _config_data_for_selection(selection, distributions=None, **overrides):
@@ -891,6 +1005,157 @@ def test_morphology_preflight_ignores_unknown_section_types():
     assert morphology_preflight._available_physical_sections(morphology, AxonModifier.none) == ()
 
 
+def test_access_point_stays_in_the_working_directory_with_an_iteration(tmp_path, monkeypatch):
+    """Backfilled EModels carry an iteration; BluePyEModel must not move to ./run/<iteration>."""
+    created = []
+    monkeypatch.setattr(
+        "bluepyemodel.access_point.local.LocalAccessPoint.__init__",
+        lambda _self, **kwargs: created.append(kwargs),
+    )
+    monkeypatch.chdir(tmp_path)
+
+    create_entitycore_access_point(
+        normalized_models={},
+        emodel="EM__thalamoreticular__dNAD_ltb__0",
+        etype=None,
+        mtype=None,
+        species=None,
+        brain_region=None,
+        iteration_tag="thalamoreticular",
+    )
+
+    assert created[0]["emodel_dir"] == str(tmp_path)
+    assert created[0]["iteration_tag"] == "thalamoreticular"
+
+
+def _run_pipeline_with_fake_mapper(tmp_path, monkeypatch, *, offspring_size, cpus):
+    """Run ``run_optimization_pipeline`` until just past the optimisation."""
+    used = []
+
+    @contextmanager
+    def fake_candidate_mapper(n_processes):
+        used.append(n_processes)
+        yield map
+
+    monkeypatch.setattr(task_module, "candidate_mapper", fake_candidate_mapper)
+    setup_and_run = Mock()
+    monkeypatch.setattr("bluepyemodel.optimisation.setup_and_run_optimisation", setup_and_run)
+    monkeypatch.setattr("bluepyemodel.optimisation.store_best_model", Mock())
+    # The first step after the optimisation: stop there.
+    monkeypatch.setattr(
+        task_module, "run_inline_validation", Mock(side_effect=RuntimeError("stop"))
+    )
+    monkeypatch.setattr(task_module, "create_entitycore_access_point", Mock())
+    monkeypatch.setattr(task_module, "available_cpu_count", Mock(return_value=cpus))
+
+    with pytest.raises(RuntimeError, match="stop"):
+        task_module.run_optimization_pipeline(
+            config=SimpleNamespace(
+                initialize=SimpleNamespace(emodel="test"),
+                optimization_settings=SimpleNamespace(
+                    seed=0, offspring_size=offspring_size, max_ngen=5
+                ),
+            ),
+            coord_root=tmp_path,
+            normalized_models={},
+            mtype=None,
+            etype="cADpyr",
+            species="Mus musculus",
+            brain_region="SSCx",
+            morphology_path=tmp_path / "morphology.swc",
+        )
+    return used, setup_and_run
+
+
+@pytest.mark.parametrize(
+    ("offspring_size", "cpus", "expected_processes"),
+    [(20, 192, 20), (20, 8, 8)],
+)
+def test_run_optimization_pipeline_evaluates_candidates_with_the_candidate_mapper(
+    tmp_path, monkeypatch, offspring_size, cpus, expected_processes
+):
+    used, setup_and_run = _run_pipeline_with_fake_mapper(
+        tmp_path, monkeypatch, offspring_size=offspring_size, cpus=cpus
+    )
+
+    assert used == [expected_processes]
+    assert setup_and_run.call_args.kwargs["mapper"] is map
+
+
+class _OptimisationFailedError(Exception):
+    pass
+
+
+class _FakeExecutor:
+    def __init__(self, max_workers, mp_context):
+        self.max_workers = max_workers
+        self.start_method = mp_context.get_start_method()
+        self.shutdown_calls = []
+
+    def map(self, func, iterable):
+        return map(func, iterable)
+
+    def shutdown(self, **kwargs):
+        self.shutdown_calls.append(kwargs)
+
+
+@pytest.mark.parametrize(
+    ("fails", "expected_shutdown"),
+    [(False, {}), (True, {"wait": False, "cancel_futures": True})],
+)
+def test_candidate_mapper_shuts_the_executor_down(monkeypatch, fails, expected_shutdown):
+    executors = []
+    monkeypatch.setattr(
+        task_module,
+        "ProcessPoolExecutor",
+        lambda **kwargs: executors.append(_FakeExecutor(**kwargs)) or executors[-1],
+    )
+
+    with contextlib.suppress(_OptimisationFailedError), task_module.candidate_mapper(3) as mapper:
+        assert mapper(abs, [-1, 2]) == [1, 2]
+        if fails:
+            raise _OptimisationFailedError
+
+    assert [(e.max_workers, e.start_method, e.shutdown_calls) for e in executors] == [
+        (3, "fork", [expected_shutdown])
+    ]
+
+
+def _exit_worker(_):
+    os._exit(1)
+
+
+def test_candidate_mapper_raises_when_a_worker_dies():
+    # Run in a thread with a bound: a regression to a pool that waits forever on a
+    # dead worker must fail this test, not stall the CI job.
+    raised = []
+
+    def run():
+        try:
+            with task_module.candidate_mapper(2) as mapper:
+                mapper(_exit_worker, range(4))
+        except BrokenProcessPool as error:
+            raised.append(error)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout=30)
+
+    assert not thread.is_alive(), "candidate_mapper hung after a worker died"
+    assert len(raised) == 1
+
+
+def test_available_cpu_count_uses_affinity_mask(monkeypatch):
+    monkeypatch.setattr(task_module.os, "sched_getaffinity", lambda _pid: {0, 1, 2}, raising=False)
+    assert task_module.available_cpu_count() == 3
+
+
+def test_available_cpu_count_falls_back_to_cpu_count(monkeypatch):
+    monkeypatch.delattr(task_module.os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(task_module.os, "cpu_count", lambda: None)
+    assert task_module.available_cpu_count() == 1
+
+
 def test_execute_covers_local_access_point_hooks_and_registration_path(tmp_path, monkeypatch):
     access_points = []
 
@@ -939,6 +1204,11 @@ def test_execute_covers_local_access_point_hooks_and_registration_path(tmp_path,
     monkeypatch.setattr(staging, "stage_traces", Mock(return_value=["trace-1"]))
     artifacts = Mock()
     monkeypatch.setattr(staging, "build_artifacts", Mock(return_value=artifacts))
+    monkeypatch.setattr(
+        "obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.task."
+        "align_validation_protocols",
+        Mock(return_value=[]),
+    )
     register_outputs = Mock(
         return_value=RegisteredOptimizationOutputs(
             task_result_id="task-result-id",
@@ -963,14 +1233,15 @@ def test_execute_covers_local_access_point_hooks_and_registration_path(tmp_path,
     (tmp_path / "final.json").write_text(
         json.dumps(
             {
-                "test": [
-                    {
-                        "fitness": 1.5,
-                        "holding_current": -0.05,
-                        "threshold_current": 0.15,
-                        "iteration": 2,
-                    }
-                ]
+                "test__7": {
+                    "emodel": "test",
+                    "seed": 7,
+                    "score": 1.5,
+                    "fitness": {"IDrest_150.soma.v.mean_frequency": 1.5},
+                    "holding_current": -0.05,
+                    "threshold_current": 0.15,
+                    "iteration": 2,
+                }
             }
         ),
         encoding="utf-8",
@@ -989,7 +1260,7 @@ def test_execute_covers_local_access_point_hooks_and_registration_path(tmp_path,
         morphology=SimpleNamespace(cell_morphology=morphology),
         morphology_settings=SimpleNamespace(axon_modifier="none"),
         parameters_selection=SimpleNamespace(ion_channel_model_references=()),
-        optimization_settings=SimpleNamespace(seed=7),
+        optimization_settings=SimpleNamespace(seed=7, offspring_size=20, max_ngen=2),
     )
     task = EModelOptimizationTask.model_construct(config=config)
     db_client = object()

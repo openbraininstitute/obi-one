@@ -11,6 +11,18 @@ class SimulationBackend(StrEnum):
     neurodamus = auto()
 
 
+class ScanType(StrEnum):
+    """How the parameters of a scan that hold several values are combined into coordinates.
+
+    `grid`: every combination of their values. `coupled`: their values are paired by position,
+    the first value of each in the first coordinate and so on, so they must all hold the same
+    number of values.
+    """
+
+    grid = auto()
+    coupled = auto()
+
+
 class TaskType(StrEnum):
     """Task type identifiers."""
 

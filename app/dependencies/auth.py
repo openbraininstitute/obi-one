@@ -216,6 +216,18 @@ def user_verified(
                     http_status_code=401,
                 )
 
+    # Log the subject only (no email), enough to trace a request to a user.
+    L.info(
+        "Authenticated request: %(method)s %(path)s user=%(user)s "
+        "virtual-lab-id=%(virtual_lab_id)s project-id=%(project_id)s",
+        {
+            "method": request.method,
+            "path": request.url.path,
+            "user": user_context.subject,
+            "virtual_lab_id": user_context.virtual_lab_id,
+            "project_id": user_context.project_id,
+        },
+    )
     return user_context
 
 

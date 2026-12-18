@@ -95,6 +95,30 @@ def test_user_verified_ok(httpx_mock, request_mock, is_admin, is_token_jwt, proj
     )
 
 
+@pytest.mark.usefixtures("freezer")
+def test_user_verified_logs_user_id(httpx_mock, request_mock, caplog):
+    request_mock.method = "POST"
+    request_mock.url.path = "/declared/test-neuron-file"
+    token = HTTPAuthorizationCredentials(scheme="Bearer", credentials="random-ascii-token")
+    httpx_mock.add_response(
+        method="GET",
+        url=test_module.KEYCLOAK_GROUPS_URL,
+        json={"sub": TEST_USER_SUB, "name": TEST_USER_NAME, "email": TEST_USER_EMAIL, "groups": []},
+    )
+    project_context = OptionalProjectContext(virtual_lab_id=None, project_id=None)
+
+    with caplog.at_level("INFO", logger="obi-one"):
+        test_module.user_verified(
+            project_context=project_context, token=token, request=request_mock
+        )
+
+    messages = [r.getMessage() for r in caplog.records if r.name == "obi-one"]
+    assert any(
+        "POST /declared/test-neuron-file" in m and f"user={TEST_USER_SUB}" in m for m in messages
+    )
+    assert not any(TEST_USER_EMAIL in m for m in messages)
+
+
 @pytest.mark.parametrize("project_context", PROJECT_CONTEXTS)
 def test_user_verified_ok_when_auth_is_disabled(monkeypatch, request_mock, project_context):
     monkeypatch.setattr(settings, "APP_DISABLE_AUTH", True)

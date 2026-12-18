@@ -9,7 +9,8 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
-from entitysdk.types import DerivationType
+from entitysdk import models
+from entitysdk.types import DerivationType, PublicationType
 
 from obi_one.db_sdk.registration.circuit import (
     check_hierarchy_species,
@@ -39,16 +40,17 @@ from obi_one.db_sdk.registration.circuit.assets import (
     _check_required_contents,
 )
 from obi_one.db_sdk.registration.circuit.generate import (
+    add_sim_designer_image_asset,
     generate_additional_circuit_assets,
     generate_compressed_circuit_asset,
     generate_overview_image_asset,
-    generate_sim_designer_image_asset,
 )
 from obi_one.db_sdk.registration.circuit.register import (
     _get_biophysical_model_templates,
     _register_parent_emodel_derivations,
     _resolve_target_simulator,
 )
+from obi_one.db_sdk.registration.circuit.resolve import get_source_publications
 
 from tests.utils import CIRCUIT_DIR
 
@@ -546,6 +548,55 @@ def test_get_publications_not_found():
         get_publications(client, {"10.1234/test": {"type": "entity_source"}})
 
 
+# --- get_source_publications ---
+
+
+def _publication_link(doi, publication_type):
+    return SimpleNamespace(
+        publication=SimpleNamespace(id=uuid4(), DOI=doi), publication_type=publication_type
+    )
+
+
+def test_get_source_publications_become_component_sources():
+    """Entity and component sources of the source are component sources of the artifact."""
+    links = [
+        _publication_link("10.1234/entity", PublicationType.entity_source),
+        _publication_link("10.1234/component", PublicationType.component_source),
+    ]
+    client = _mock_client_search(links)
+    source_id = uuid4()
+
+    result = get_source_publications(client, source_id)
+
+    assert result == {
+        link.publication.DOI: {"entity": link.publication, "type": PublicationType.component_source}
+        for link in links
+    }
+    client.search_entity.assert_called_once_with(
+        entity_type=models.ScientificArtifactPublicationLink,
+        query={"scientific_artifact__id": source_id},
+    )
+
+
+def test_get_source_publications_skips_applications():
+    """Papers that only apply the source are not linked to the artifact."""
+    links = [
+        _publication_link("10.1234/entity", PublicationType.entity_source),
+        _publication_link("10.1234/application", PublicationType.application),
+    ]
+    client = _mock_client_search(links)
+
+    result = get_source_publications(client, uuid4())
+
+    assert list(result) == ["10.1234/entity"]
+
+
+def test_get_source_publications_without_links():
+    """A source without publications gives none."""
+    client = _mock_client_search([])
+    assert get_source_publications(client, uuid4()) == {}
+
+
 # --- register_derivation ---
 
 
@@ -899,6 +950,7 @@ def test_register_circuit_dry_run():
             target_simulator="NEURON",
             skip_additional_assets=True,
             dry_run=True,
+            skip_validation=True,
         )
 
     assert result is not None
@@ -932,6 +984,7 @@ def test_register_circuit_registers_entity():
             subject=subject,
             target_simulator="NEURON",
             dry_run=False,
+            skip_validation=True,
         )
 
     assert result is registered
@@ -1077,7 +1130,7 @@ def test_register_circuit_attaches_uploaded_image_even_when_skipping_generated_a
             "obi_one.db_sdk.registration.circuit.register.generate_overview_image_asset"
         ) as mock_overview,
         patch(
-            "obi_one.db_sdk.registration.circuit.register.generate_sim_designer_image_asset"
+            "obi_one.db_sdk.registration.circuit.register.add_sim_designer_image_asset"
         ) as mock_sim,
         patch("obi_one.utils.circuit_validation.run_validation"),
     ):
@@ -1175,7 +1228,7 @@ def test_register_circuit_attaches_only_sim_designer_image(tmp_path):
             "obi_one.db_sdk.registration.circuit.register.generate_overview_image_asset"
         ) as mock_overview,
         patch(
-            "obi_one.db_sdk.registration.circuit.register.generate_sim_designer_image_asset"
+            "obi_one.db_sdk.registration.circuit.register.add_sim_designer_image_asset"
         ) as mock_sim,
         patch("obi_one.utils.circuit_validation.run_validation"),
     ):
@@ -1214,7 +1267,7 @@ def test_register_circuit_dry_run_skips_uploaded_image(tmp_path):
             "obi_one.db_sdk.registration.circuit.register.generate_overview_image_asset"
         ) as mock_overview,
         patch(
-            "obi_one.db_sdk.registration.circuit.register.generate_sim_designer_image_asset"
+            "obi_one.db_sdk.registration.circuit.register.add_sim_designer_image_asset"
         ) as mock_sim,
         patch("obi_one.utils.circuit_validation.run_validation"),
     ):
@@ -1273,6 +1326,7 @@ def test_register_circuit_with_derivation():
             parent=parent,
             derivation_type="circuit_extraction",
             dry_run=False,
+            skip_validation=True,
         )
 
     mock_derivation.assert_called_once()
@@ -1306,6 +1360,7 @@ def test_register_circuit_skip_additional_assets():
             target_simulator="NEURON",
             skip_additional_assets=True,
             dry_run=False,
+            skip_validation=True,
         )
 
     mock_gen.assert_not_called()
@@ -1483,6 +1538,7 @@ def test_register_circuit_from_compressed_gz_dry_run(tmp_path):
             target_simulator="NEURON",
             skip_additional_assets=True,
             dry_run=True,
+            skip_validation=True,
         )
 
     assert result is not None
@@ -1597,8 +1653,8 @@ def test_generate_overview_image_asset_with_provided_image(tmp_path):
     )
 
 
-def test_generate_sim_designer_image_asset_with_provided_image(tmp_path):
-    """Test that generate_sim_designer_image_asset uses provided image and skips generation."""
+def test_add_sim_designer_image_asset_copies_and_registers(tmp_path):
+    """The provided image is copied under the expected name and registered."""
     image_file = tmp_path / "my_sim_image.png"
     image_file.write_bytes(b"fake png data")
     output_dir = tmp_path / "output"
@@ -1608,10 +1664,9 @@ def test_generate_sim_designer_image_asset_with_provided_image(tmp_path):
     circuit_entity = MagicMock()
 
     with patch("obi_one.db_sdk.registration.circuit.generate.add_image_assets") as mock_add:
-        generate_sim_designer_image_asset(
-            plot_dir=None,
-            output_dir=output_dir,
+        add_sim_designer_image_asset(
             image_path=image_file,
+            output_dir=output_dir,
             client=client,
             circuit_entity=circuit_entity,
         )
@@ -1626,28 +1681,17 @@ def test_generate_sim_designer_image_asset_with_provided_image(tmp_path):
     )
 
 
-def test_generate_sim_designer_image_asset_skips_when_no_figure(tmp_path):
-    """When no figure can be generated, registration is skipped (no template fallback)."""
+def test_add_sim_designer_image_asset_without_client_only_copies(tmp_path):
+    """Without a client, the provided image is copied but not registered."""
+    image_file = tmp_path / "my_sim_image.png"
+    image_file.write_bytes(b"fake png data")
     output_dir = tmp_path / "output"
-    output_dir.mkdir()
 
-    client = MagicMock()
-    circuit_entity = MagicMock()
+    with patch("obi_one.db_sdk.registration.circuit.generate.add_image_assets") as mock_add:
+        add_sim_designer_image_asset(image_path=image_file, output_dir=output_dir)
 
-    with (
-        patch("obi_one.utils.circuit.generate_overview_figure", return_value=None) as mock_figure,
-        patch("obi_one.db_sdk.registration.circuit.generate.add_image_assets") as mock_add,
-    ):
-        generate_sim_designer_image_asset(
-            plot_dir=tmp_path / "empty_plots",
-            output_dir=output_dir,
-            client=client,
-            circuit_entity=circuit_entity,
-        )
-
-    mock_figure.assert_called_once()
+    assert (output_dir / "simulation_designer_image.png").read_bytes() == b"fake png data"
     mock_add.assert_not_called()
-    assert not (output_dir / "simulation_designer_image.png").exists()
 
 
 def test_generate_overview_image_asset_webp_format(tmp_path):
@@ -2077,7 +2121,7 @@ def test_generate_additional_generates_plots_but_skips_overview_images(tmp_path)
             "obi_one.db_sdk.registration.circuit.generate.generate_overview_image_asset"
         ) as mock_overview,
         patch(
-            "obi_one.db_sdk.registration.circuit.generate.generate_sim_designer_image_asset"
+            "obi_one.db_sdk.registration.circuit.generate.add_sim_designer_image_asset"
         ) as mock_sim,
     ):
         generate_additional_circuit_assets(
@@ -2183,7 +2227,7 @@ def test_generate_additional_skips_an_image_already_present(tmp_path):
             "obi_one.db_sdk.registration.circuit.generate.generate_overview_image_asset"
         ) as mock_overview,
         patch(
-            "obi_one.db_sdk.registration.circuit.generate.generate_sim_designer_image_asset"
+            "obi_one.db_sdk.registration.circuit.generate.add_sim_designer_image_asset"
         ) as mock_sim,
     ):
         generate_additional_circuit_assets(
@@ -2194,9 +2238,91 @@ def test_generate_additional_skips_an_image_already_present(tmp_path):
             include_overview_images=True,
         )
 
-    # The overview image is already present, so it is skipped; the sim-designer image is not.
+    # The overview image is already present, so it is skipped. Without a provided
+    # sim-designer image, none is registered.
     mock_overview.assert_not_called()
-    mock_sim.assert_called_once()
+    mock_sim.assert_not_called()
+
+
+def test_generate_additional_records_a_benchmark_section_per_asset(tmp_path):
+    """Each asset is timed on its own, so a job killed mid-way still logs the finished ones."""
+    from obi_one.utils.benchmark import BenchmarkTracker  # ruff: ignore[import-outside-top-level]
+
+    circuit_dir = tmp_path / "my_circuit"
+    circuit_dir.mkdir()
+    config = circuit_dir / "circuit_config.json"
+    config.write_text("{}")
+    circuit_entity = MagicMock()
+    circuit_entity.id = "circuit-1"
+    circuit_entity.assets = []
+    circuit_entity.name = "my_circuit"
+    was_enabled = BenchmarkTracker.is_enabled()
+    BenchmarkTracker.reset()
+    BenchmarkTracker.enable()
+    BenchmarkTracker.start_tracking()
+    try:
+        with (
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_compressed_circuit_asset"),
+            patch(
+                "obi_one.db_sdk.registration.circuit.generate.generate_connectivity_matrix_asset",
+                return_value=(MagicMock(), MagicMock(), "edges"),
+            ),
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_connectivity_plot_assets"),
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_overview_image_asset"),
+        ):
+            generate_additional_circuit_assets(
+                circuit_path=config,
+                edge_population="edges",
+                circuit_entity=circuit_entity,
+                force=True,
+                include_overview_images=True,
+            )
+        assert set(BenchmarkTracker._benchmarks) == {
+            "connectivity_matrix",
+            "connectivity_plots",
+            "overview_images",
+            "compressed_circuit",
+        }
+    finally:
+        BenchmarkTracker.reset()
+        if not was_enabled:
+            BenchmarkTracker.disable()
+
+
+def test_generate_additional_records_nothing_without_a_tracking_session(tmp_path):
+    """In the API, register_circuit runs in request threads and no job started tracking."""
+    from obi_one.utils.benchmark import BenchmarkTracker  # ruff: ignore[import-outside-top-level]
+
+    circuit_dir = tmp_path / "my_circuit"
+    circuit_dir.mkdir()
+    config = circuit_dir / "circuit_config.json"
+    config.write_text("{}")
+    circuit_entity = MagicMock()
+    circuit_entity.id = "circuit-1"
+    circuit_entity.assets = []
+    circuit_entity.name = "my_circuit"
+    BenchmarkTracker.reset()
+    BenchmarkTracker.enable()
+    try:
+        with (
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_compressed_circuit_asset"),
+            patch(
+                "obi_one.db_sdk.registration.circuit.generate.generate_connectivity_matrix_asset",
+                return_value=(MagicMock(), MagicMock(), "edges"),
+            ),
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_connectivity_plot_assets"),
+            patch("obi_one.db_sdk.registration.circuit.generate.generate_overview_image_asset"),
+        ):
+            generate_additional_circuit_assets(
+                circuit_path=config,
+                edge_population="edges",
+                circuit_entity=circuit_entity,
+                force=True,
+                include_overview_images=True,
+            )
+        assert BenchmarkTracker._benchmarks == {}
+    finally:
+        BenchmarkTracker.reset()
 
 
 def test_generate_additional_image_failures_do_not_abort(tmp_path):
@@ -2223,13 +2349,14 @@ def test_generate_additional_image_failures_do_not_abort(tmp_path):
             side_effect=RuntimeError("overview boom"),
         ) as mock_overview,
         patch(
-            "obi_one.db_sdk.registration.circuit.generate.generate_sim_designer_image_asset",
+            "obi_one.db_sdk.registration.circuit.generate.add_sim_designer_image_asset",
             side_effect=RuntimeError("sim boom"),
         ) as mock_sim,
     ):
         # Should not raise despite both image helpers failing.
         generate_additional_circuit_assets(
             circuit_path=config,
+            sim_designer_image_path=tmp_path / "sim.png",
             edge_population="edges",
             circuit_entity=circuit_entity,
             force=True,
@@ -2240,8 +2367,42 @@ def test_generate_additional_image_failures_do_not_abort(tmp_path):
     mock_sim.assert_called_once()
 
 
+def test_generate_additional_never_generates_sim_designer_image(tmp_path):
+    """Without a provided image, no sim-designer image is registered, even with force."""
+    circuit_dir = tmp_path / "my_circuit"
+    circuit_dir.mkdir()
+    config = circuit_dir / "circuit_config.json"
+    config.write_text("{}")
+    circuit_entity = MagicMock()
+    circuit_entity.id = "circuit-1"
+    circuit_entity.assets = []
+    circuit_entity.name = "my_circuit"
+    with (
+        patch("obi_one.db_sdk.registration.circuit.generate.generate_compressed_circuit_asset"),
+        patch(
+            "obi_one.db_sdk.registration.circuit.generate.generate_connectivity_matrix_asset",
+            return_value=(MagicMock(), MagicMock(), "edges"),
+        ),
+        patch("obi_one.db_sdk.registration.circuit.generate.generate_connectivity_plot_assets"),
+        patch(
+            "obi_one.db_sdk.registration.circuit.generate.generate_overview_image_asset"
+        ) as mock_overview,
+        patch("obi_one.db_sdk.registration.circuit.generate.add_image_assets") as mock_add,
+    ):
+        generate_additional_circuit_assets(
+            circuit_path=config,
+            edge_population="edges",
+            circuit_entity=circuit_entity,
+            client=MagicMock(),
+            force=True,
+            include_overview_images=True,
+        )
+    mock_overview.assert_called_once()
+    mock_add.assert_not_called()
+
+
 def test_generate_additional_skips_sim_designer_image_already_present(tmp_path):
-    """A sim-designer image already attached is not regenerated; the overview one still is."""
+    """A provided sim-designer image is skipped when one is attached; the overview still runs."""
     circuit_dir = tmp_path / "my_circuit"
     circuit_dir.mkdir()
     config = circuit_dir / "circuit_config.json"
@@ -2265,11 +2426,12 @@ def test_generate_additional_skips_sim_designer_image_already_present(tmp_path):
             "obi_one.db_sdk.registration.circuit.generate.generate_overview_image_asset"
         ) as mock_overview,
         patch(
-            "obi_one.db_sdk.registration.circuit.generate.generate_sim_designer_image_asset"
+            "obi_one.db_sdk.registration.circuit.generate.add_sim_designer_image_asset"
         ) as mock_sim,
     ):
         generate_additional_circuit_assets(
             circuit_path=config,
+            sim_designer_image_path=tmp_path / "sim.png",
             edge_population="edges",
             circuit_entity=circuit_entity,
             force=False,
@@ -2375,7 +2537,7 @@ def test_generate_additional_step_failure_does_not_abort_remaining_steps(tmp_pat
             "obi_one.db_sdk.registration.circuit.generate.generate_overview_image_asset"
         ) as mock_overview,
         patch(
-            "obi_one.db_sdk.registration.circuit.generate.generate_sim_designer_image_asset"
+            "obi_one.db_sdk.registration.circuit.generate.add_sim_designer_image_asset"
         ) as mock_sim,
     ):
         generate_additional_circuit_assets(
@@ -2388,7 +2550,8 @@ def test_generate_additional_step_failure_does_not_abort_remaining_steps(tmp_pat
 
     mock_compress.assert_called_once()
     mock_overview.assert_called_once()
-    mock_sim.assert_called_once()
+    # No sim-designer image was provided, so none is registered.
+    mock_sim.assert_not_called()
 
 
 def test_generate_overview_image_asset_generates_figure_when_no_image_provided(tmp_path):
@@ -2488,6 +2651,7 @@ def test_register_circuit_preserves_parent_and_inherited_emodel_derivations():
             parent=parent,
             derivation_type="circuit_extraction",
             skip_additional_assets=True,
+            skip_validation=True,
         )
 
     assert mock_derivation.call_count == 2
@@ -2529,6 +2693,7 @@ def test_register_circuit_dry_run_with_parent_queries_inherited_derivations():
             derivation_type="circuit_extraction",
             skip_additional_assets=True,
             dry_run=True,
+            skip_validation=True,
         )
 
     mock_derivation.assert_called_once()
@@ -2575,6 +2740,7 @@ def test_register_circuit_ignores_parent_derivation_without_source():
             parent=parent,
             derivation_type="circuit_extraction",
             skip_additional_assets=True,
+            skip_validation=True,
         )
 
     mock_derivation.assert_called_once()
@@ -2617,6 +2783,7 @@ def test_register_circuit_registers_explicit_derivation_source():
             derived_from_emodel=emodel,
             derivation_label="hoc:cADpyr_L5TPC",
             skip_additional_assets=True,
+            skip_validation=True,
         )
 
     mock_derivation.assert_called_once()
@@ -2661,6 +2828,7 @@ def test_register_circuit_registers_multiple_emodel_derivations():
             derived_from_emodel=[emodel_a, emodel_b],
             derivation_label=["hoc:mdl_a", "hoc:mdl_b"],
             skip_additional_assets=True,
+            skip_validation=True,
         )
 
     assert mock_derivation.call_count == 2

@@ -9,16 +9,18 @@ Handles:
 """
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
 from uuid import UUID
 
-import httpx
 from bluecellulab.validation.base import TestResult
 from entitysdk import Client
+from entitysdk.exception import EntitySDKError
 from entitysdk.models import ValidationResult
 from entitysdk.types import AssetLabel, ContentType
+from entitysdk.utils.http import HTTPStatusError
 
 logger = logging.getLogger(__name__)
 
@@ -36,9 +38,19 @@ class ValidationResultPermissionError(PermissionError):
     """
 
 
-def _is_forbidden(exc: httpx.HTTPStatusError) -> bool:
-    """Return True if the HTTP error is a 403 Forbidden."""
-    return exc.response.status_code == HTTPStatus.FORBIDDEN
+def _write_refusal_status(exc: EntitySDKError) -> int | None:
+    """Return the HTTP status if the server refused a write the caller may not make, else None.
+
+    entitycore answers 404 when updating an entity of another project, and 403 when deleting
+    one of its assets. A 404 can also mean the entity or asset is really gone.
+    """
+    cause = exc.__cause__
+    if isinstance(cause, HTTPStatusError) and cause.response.status_code in {
+        HTTPStatus.FORBIDDEN,
+        HTTPStatus.NOT_FOUND,
+    }:
+        return cause.response.status_code
+    return None
 
 
 @dataclass
@@ -179,26 +191,30 @@ def _update_existing(
     test_result: TestResult,
     validated_entity_id: UUID,
     out_dir: Path | None,
+    description: str | None,
 ) -> UUID:
     """Update a result in place and replace its validation artifacts.
 
     Raises:
         ValidationResultPermissionError: If the existing result or its assets are
-            owned by another user and cannot be updated/replaced (HTTP 403).
+            owned by another user and cannot be updated/replaced (HTTP 403 or 404).
     """
     entity_id = _result_id(existing)
+    # The details text is persisted separately as an asset via _upload_details below,
+    # so it is not sent here; the update endpoint rejects unknown fields with a 422.
+    attrs: dict[str, object] = {
+        "name": test_result.name,
+        "passed": test_result.passed,
+        "validated_entity_id": validated_entity_id,
+    }
+    # Without a new description the existing one is kept rather than cleared.
+    if description is not None:
+        attrs["description"] = description
     try:
-        # ValidationResult only carries name/passed/validated_entity_id. The details
-        # text is persisted separately as an asset via _upload_details below, so it is
-        # not sent here; the update endpoint rejects unknown fields with a 422.
         client.update_entity(
             entity_id=entity_id,
             entity_type=ValidationResult,
-            attrs_or_entity={
-                "name": test_result.name,
-                "passed": test_result.passed,
-                "validated_entity_id": validated_entity_id,
-            },
+            attrs_or_entity=attrs,
         )
 
         # Asset replacement is intentionally explicit. The EntitySDK update operation
@@ -207,13 +223,13 @@ def _update_existing(
         _upload_figures(client, entity_id, test_result.figures)
         if out_dir:
             _upload_details(client, entity_id, test_result.name, test_result.details, out_dir)
-    except httpx.HTTPStatusError as exc:
-        if _is_forbidden(exc):
+    except EntitySDKError as exc:
+        if (status := _write_refusal_status(exc)) is not None:
             msg = (
                 f"Not authorized to overwrite ValidationResult '{test_result.name}' "
-                f"(id={entity_id}). It is likely owned by another user or a service "
-                f"account. Ask the owner to update it, or register the result under an "
-                f"entity you own."
+                f"(id={entity_id}), or it was not found (HTTP {status}). It is likely owned "
+                f"by another user or a service account, or was deleted in the meantime. "
+                f"Ask the owner to update it, or register the result under an entity you own."
             )
             raise ValidationResultPermissionError(msg) from exc
         raise
@@ -227,6 +243,7 @@ def register_outcome(
     *,
     out_dir: Path | None = None,
     overwrite_existing: bool = False,
+    description: str | None = None,
 ) -> RegisteredResult:
     """Register or optionally update a single TestResult.
 
@@ -237,6 +254,9 @@ def register_outcome(
         out_dir: Directory for writing temporary detail files.
         overwrite_existing: If False, skip a matching result. If True, update the
             matching result in place while preserving its platform ID.
+        description: Plain-text description of what the test ran. When None, a new
+            result gets an empty description and an updated one keeps its existing
+            description.
 
     Returns:
         A RegisteredResult indicating whether the result was created, updated, or skipped.
@@ -269,6 +289,7 @@ def register_outcome(
             test_result,
             validated_entity_uuid,
             out_dir,
+            description,
         )
         logger.info(
             "Updated ValidationResult '%s' (id=%s, passed=%s)",
@@ -285,7 +306,8 @@ def register_outcome(
     # Details are persisted as an asset via _upload_details, not as an entity field.
     validation_result = ValidationResult(
         name=test_result.name,
-        description="",
+        # entitycore rejects a null description on create.
+        description=description or "",
         passed=test_result.passed,
         validated_entity_id=validated_entity_uuid,
     )
@@ -313,6 +335,7 @@ def register_outcomes(
     *,
     out_dir: Path | None = None,
     overwrite_existing: bool = False,
+    descriptions: Mapping[str, str] | None = None,
 ) -> list[RegisteredResult]:
     """Register multiple test results using one overwrite policy.
 
@@ -323,6 +346,9 @@ def register_outcomes(
         out_dir: Directory for writing temporary detail files.
         overwrite_existing: If False, skip matching results. If True, update matching
             results in place while preserving their platform IDs.
+        descriptions: Plain-text descriptions keyed by test result name. A new result
+            without an entry gets an empty description; an updated one keeps its
+            existing description.
 
     Returns:
         List of RegisteredResult objects.
@@ -339,6 +365,7 @@ def register_outcomes(
                 validated_entity_id,
                 out_dir=out_dir,
                 overwrite_existing=overwrite_existing,
+                description=(descriptions or {}).get(test_result.name),
             )
             results.append(result)
         except ValidationResultAlreadyExistsError:

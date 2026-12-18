@@ -27,11 +27,14 @@ with contextlib.suppress(ImportError):  # Connectivity helpers (optional)
     from obi_one.scientific.library.basic_connectivity_plots_helpers import (
         CANONICAL_EXC,
         CANONICAL_INH,
+        POSITIONS_2D,
+        POSITIONS_3D,
         assemble_property_colormapping,
         compute_global_connectivity,
         connection_probability_pathway,
         connection_probability_within_pathway,
         find_canonical_synapse_classes,
+        has_columns,
         in_out_degree,
         plot_connection_probability_pathway_stats,
         plot_connection_probability_stats,
@@ -102,9 +105,11 @@ class BasicConnectivityPlotsTask(Task):
         ]
         for grouping_prop in grouping_props:
             conn_probs["full"][grouping_prop] = connection_probability_pathway(conn, grouping_prop)
-            conn_probs["within"][grouping_prop] = connection_probability_within_pathway(
-                conn, grouping_prop, max_dist=100
-            )
+            # Distances need node positions, which point-neuron circuits may not have.
+            if has_columns(conn, POSITIONS_3D):
+                conn_probs["within"][grouping_prop] = connection_probability_within_pathway(
+                    conn, grouping_prop, max_dist=100
+                )
         # Plot network metrics
         fig_network_pathway = plot_connection_probability_pathway_stats(
             full_width,
@@ -133,12 +138,19 @@ class BasicConnectivityPlotsTask(Task):
         # Global connection probabilities
         global_conn_probs = {"full": None, "within": None}
         global_conn_probs["full"] = compute_global_connectivity(adj, adj_er, connection_type="full")
-        global_conn_probs["within"] = compute_global_connectivity(
-            adj, adj_er, v=conn.vertices, connection_type="within", max_dist=100, cols=["x", "y"]
-        )
+        # Distances need node positions, which point-neuron circuits may not have.
+        if has_columns(conn, POSITIONS_2D):
+            global_conn_probs["within"] = compute_global_connectivity(
+                adj,
+                adj_er,
+                v=conn.vertices,
+                connection_type="within",
+                max_dist=100,
+                cols=list(POSITIONS_2D),
+            )
 
         # Plot network metrics
-        fig_network_global = plot_connection_probability_stats(full_width, global_conn_probs)  # ty:ignore[invalid-argument-type]
+        fig_network_global = plot_connection_probability_stats(full_width, global_conn_probs)
         for fmt in plot_formats:
             output_file = Path(dir_path) / f"network_global_stats.{fmt}"
             fig_network_global.savefig(output_file, dpi=dpi, bbox_inches="tight")
@@ -181,6 +193,8 @@ class BasicConnectivityPlotsTask(Task):
     ) -> None:
         if size[0] > n_max_2d_plot:
             L.warning("Your network is too large for these plots.")
+        elif not has_columns(conn, POSITIONS_2D):
+            L.warning("The nodes have no x-y positions: skipping the x-y network plot.")
         else:
             cmap = mcolors.LinearSegmentedColormap.from_list("RedBlue", ["C0", "C3"])
             fig_network_in_2d = plot_smallMC(conn, cmap, full_width, textsize=14)
@@ -335,6 +349,18 @@ class BasicConnectivityPlotsTask(Task):
                 output_file = Path(dir_path) / f"property_table_extra.{fmt}"
                 fig_property_table.savefig(output_file, dpi=dpi, bbox_inches="tight")
 
+    @staticmethod
+    def load_matrix(path: str | Path) -> ConnectivityMatrix:
+        """Load a matrix, giving its nodes a synapse_class of "N/A" where it has none.
+
+        The plots group and colour neurons by synapse class. Point-neuron circuits may lack it,
+        and the SONATA extension has readers treat a missing text field as "N/A".
+        """
+        conn = ConnectivityMatrix.from_h5(path)
+        if "synapse_class" not in conn.vertex_properties:
+            conn.add_vertex_property("synapse_class", np.full(len(conn), "N/A"))
+        return conn
+
     def execute(
         self,
         *,
@@ -364,7 +390,7 @@ class BasicConnectivityPlotsTask(Task):
 
         # Load matrix
         L.info(f"Info: Loading matrix '{self.config.initialize.matrix_path}'")
-        conn = ConnectivityMatrix.from_h5(self.config.initialize.matrix_path.path)  # ty:ignore[unresolved-attribute]
+        conn = self.load_matrix(self.config.initialize.matrix_path.path)  # ty:ignore[unresolved-attribute]
 
         # Size metrics
         size = np.array([len(conn.vertices), conn.matrix.nnz, conn.matrix.sum()])

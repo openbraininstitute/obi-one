@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
-from app.services.validator import run_grid_scan_validation
+from app.services.validator import run_scan_validation
 from obi_one.scientific.tasks.build_synaptome.config import (
     MEModelSynapticModelPlacementScanConfig,
 )
@@ -169,7 +169,7 @@ async def validate_config(
         loop.run_in_executor(
             None,
             partial(
-                run_grid_scan_validation,
+                run_scan_validation,
                 config,
                 db_client,
                 execute_single_config_task=execute_task,

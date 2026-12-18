@@ -3,9 +3,13 @@
 import logging
 from uuid import UUID
 
+import entitysdk
 import httpx
 
 from app.config import settings
+from app.services.resource_estimation.circuit_registration_jobs import (
+    estimate_asset_job_resources,
+)
 from obi_one.db_sdk.registration.circuit.launch_jobs import (
     submit_circuit_asset_generation_job,
     submit_circuit_validation_job,
@@ -25,6 +29,9 @@ def trigger_validation_task(
     generate_assets_on_success: bool = True,
 ) -> UUID | None:
     """Submit a circuit validation job to the launch-system.
+
+    The job uses fixed resources (``VALIDATION_JOB_RESOURCES``), which are sufficient for
+    most circuits.
 
     Args:
         ls_client: Launch-system HTTP client.
@@ -56,16 +63,18 @@ def trigger_validation_task(
 def trigger_asset_generation_task(
     *,
     ls_client: httpx.Client,
+    db_client: entitysdk.Client,
     circuit_id: UUID,
     project_id: UUID,
     virtual_lab_id: UUID,
     compute_cell: str,
     force: bool = False,
 ) -> UUID | None:
-    """Submit an asset generation job to the launch-system.
+    """Submit an asset generation job to the launch-system, sized for the circuit.
 
     Args:
         ls_client: Launch-system HTTP client.
+        db_client: Entitysdk client, used to count the circuit's synapses for the job size.
         circuit_id: Circuit entity ID to generate assets for.
         project_id: Project ID for the job.
         virtual_lab_id: Virtual lab ID for the job.
@@ -84,4 +93,5 @@ def trigger_asset_generation_task(
         obi_one_repo=settings.OBI_ONE_REPO,
         app_version=settings.APP_VERSION,
         force=force,
+        resources=estimate_asset_job_resources(db_client, circuit_id),
     )

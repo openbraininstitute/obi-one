@@ -1,6 +1,23 @@
 import shutil
 from pathlib import Path
 
+import h5py
+
+from obi_one.core.info import Info
+from obi_one.scientific.from_id.electrical_cell_recording_from_id import (
+    ElectricalCellRecordingFromID,
+)
+from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.blocks.initialize import (
+    ExtractionInitialize,
+)
+from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.blocks.protocol_and_feature_selection import (  # ruff: ignore[line-too-long]
+    ProtocolAndFeatureSelection,
+    SelectEFeaturesByProtocol,
+)
+from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.config import (
+    EModelEFeatureExtractionScanConfig,
+)
+
 DATA_DIR = Path(__file__).parent / "test_data"
 EXAMPLES_DIR = Path(__file__).parents[1] / "examples"
 CIRCUIT_DIR = EXAMPLES_DIR / "data" / "tiny_circuits"
@@ -56,3 +73,76 @@ def stage_circuit_without_edges(source_dir: Path, dest_dir: Path) -> Path:
         (dest_dir / nodes_file.parent.name).mkdir()
         shutil.copy(nodes_file, dest_dir / nodes_file.parent.name)
     return dest_dir / "circuit_config.json"
+
+
+def copy_circuit_without_model_template(source_dir: Path, dest_dir: Path) -> Path:
+    """Copy a circuit and remove model_template, and its @library entry, from every population.
+
+    Returns the copied config path.
+    """
+    shutil.copytree(source_dir, dest_dir, dirs_exist_ok=True)
+    for h5_file in dest_dir.rglob("*.h5"):
+        with h5py.File(h5_file, "r+") as h5:
+            for population in h5.get("nodes", {}).values():
+                group = population["0"]
+                for parent in (group, group.get("@library", {})):
+                    if "model_template" in parent:
+                        del parent["model_template"]
+    return dest_dir / "circuit_config.json"
+
+
+def stage_circuit_with_etypes(dest_dir: Path, etypes: list[str | None] | None) -> Path:
+    """Copy the nodes of the tiny circuit N_10__top_nodes_dim6 with other e-types.
+
+    ``etypes`` gives the e-type of each of its 10 biophysical neurons, in node order, None for
+    an enumerated index of -1, which names no e-type; None drops the e-type property. Returns
+    the copied config path.
+    """
+    config_path = stage_circuit_without_edges(CIRCUIT_DIR / "N_10__top_nodes_dim6", dest_dir)
+    with h5py.File(dest_dir / "S1nonbarrel_neurons" / "nodes.h5", "r+") as nodes:
+        group = nodes["nodes/S1nonbarrel_neurons/0"]
+        del group["etype"], group["@library/etype"]
+        if etypes is not None:
+            library = sorted({e for e in etypes if e is not None})
+            indices = [library.index(e) if e is not None else -1 for e in etypes]
+            group["@library"].create_dataset("etype", data=library, dtype=h5py.string_dtype())
+            dtype = "int32" if None in etypes else "uint32"
+            group.create_dataset("etype", data=indices, dtype=dtype)
+    return config_path
+
+
+def make_efeature_extraction_config(*protocols) -> EModelEFeatureExtractionScanConfig:
+    """An e-feature extraction scan config on one placeholder recording, with ``protocols``."""
+    return EModelEFeatureExtractionScanConfig(
+        info=Info(campaign_name="e-features", campaign_description="From traces."),
+        initialize=ExtractionInitialize(
+            electrical_cell_recording=(
+                ElectricalCellRecordingFromID(id_str="00000000-0000-0000-0000-000000000000"),
+            )
+        ),
+        efeatures_by_protocol=ProtocolAndFeatureSelection(
+            selection=SelectEFeaturesByProtocol(protocols=protocols)
+        ),
+    )
+
+
+def emodel_optimisation_scan_data(**optimization_settings) -> dict:
+    """A valid ``EModelOptimizationScanConfig`` JSON, scanning ``optimization_settings``."""
+    ion_channel_model = {"id_str": "00000000-0000-0000-0000-000000000004"}
+    return {
+        "type": "EModelOptimizationScanConfig",
+        "info": {"campaign_name": "c", "campaign_description": "d"},
+        "initialize": {
+            "emodel": "L5PC",
+            "etype": {"id_str": "00000000-0000-0000-0000-000000000001"},
+        },
+        "target_efeatures": {"task_result": {"id_str": "00000000-0000-0000-0000-000000000002"}},
+        "morphology": {"cell_morphology": {"id_str": "00000000-0000-0000-0000-000000000003"}},
+        "emodel_optimisation_parameters": {
+            "mechanisms": {
+                "ion_channel_models": [ion_channel_model],
+                "mechanism_regions": {"somatic": [{"ion_channel_model": ion_channel_model}]},
+            }
+        },
+        "optimization_settings": optimization_settings,
+    }

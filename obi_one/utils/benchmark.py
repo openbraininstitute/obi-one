@@ -26,9 +26,21 @@ def log_timing(stage: str) -> Generator[None, None, None]:
 
 
 class BenchmarkTracker:
-    """Tracks benchmarks across multiple sections and outputs summary to stdout."""
+    """Tracks benchmarks across multiple sections and outputs summary to stdout.
+
+    Sections are only recorded after ``start_tracking()``, which a process that runs a single
+    job and reports on it calls at its start (the launch scripts and tasks). Anywhere else, for
+    example in the API, ``section()`` does nothing, since its state and the memory it reads are
+    process-wide.
+
+    A section opened inside another one is recorded under its path (``outer/inner``) with
+    its ``parent``, and only top-level sections count towards the summary's benchmarked
+    time, so nested time is not counted twice. Sections must be opened one after another,
+    not from parallel threads, since the open sections are tracked process-wide.
+    """
 
     _benchmarks: ClassVar[dict] = {}
+    _open_sections: ClassVar[list[str]] = []
     _process = psutil.Process()
     _start_time: ClassVar[float | None] = None
     _enabled: ClassVar[bool] = True  # Global flag to enable/disable benchmarking
@@ -62,6 +74,7 @@ class BenchmarkTracker:
     def reset(cls) -> None:
         """Reset all benchmark data."""
         cls._benchmarks = {}
+        cls._open_sections = []
         cls._start_time = None
 
     @classmethod
@@ -78,6 +91,7 @@ class BenchmarkTracker:
         """Context manager for benchmarking a code section.
 
         Memory counts the processes the section starts too, such as an MPI job's processes.
+        Does nothing unless benchmarking is enabled and ``start_tracking()`` was called.
 
         Args:
             name: Name of the section being benchmarked
@@ -88,10 +102,13 @@ class BenchmarkTracker:
                 # code to benchmark
                 process_data()
         """
-        # If benchmarking is disabled, just yield without doing anything
-        if not cls._enabled:
+        # Without an enabled and started tracking session, just yield without doing anything
+        if not cls._enabled or cls._start_time is None:
             yield
             return
+
+        parent = cls._open_sections[-1] if cls._open_sections else None
+        key = f"{parent}/{name}" if parent else name
 
         mem_before_mb = cls._rss_mb()
 
@@ -115,9 +132,11 @@ class BenchmarkTracker:
         monitor_thread = threading.Thread(target=monitor_memory, daemon=True)
         monitor_thread.start()
 
+        cls._open_sections.append(key)
         try:
             yield
         finally:
+            cls._open_sections.pop()
             # Stop monitoring
             stop_monitoring.set()
             monitor_thread.join(timeout=1.0)
@@ -133,16 +152,18 @@ class BenchmarkTracker:
             peak_mem_mb = max(peak_mem_mb, mem_after_mb)
 
             # Store benchmark data
-            cls._benchmarks[name] = {
+            cls._benchmarks[key] = {
                 "duration_s": round(duration, 2),
                 "mem_before_mb": round(mem_before_mb, 2),
                 "mem_after_mb": round(mem_after_mb, 2),
                 "mem_delta_mb": round(mem_delta_mb, 2),
                 "peak_mem_mb": round(peak_mem_mb, 2),
             }
+            if parent is not None:
+                cls._benchmarks[key]["parent"] = parent
 
             # Log individual benchmark as JSON
-            benchmark_json = json.dumps({name: cls._benchmarks[name]})
+            benchmark_json = json.dumps({key: cls._benchmarks[key]})
             L.info(f"[BENCHMARK] {benchmark_json}")
 
     @classmethod
@@ -165,8 +186,10 @@ class BenchmarkTracker:
         else:
             total_execution_time = None
 
-        # Calculate sum of benchmarked sections
-        benchmarked_time = sum(b["duration_s"] for b in cls._benchmarks.values())
+        # Calculate sum of benchmarked sections. Nested sections are part of their parent's time.
+        benchmarked_time = sum(
+            b["duration_s"] for b in cls._benchmarks.values() if "parent" not in b
+        )
 
         # Calculate unbenchmarked time
         if total_execution_time is not None:

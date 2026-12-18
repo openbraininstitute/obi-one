@@ -33,18 +33,21 @@ def run_simulation(
     parameters: SimulationParameters,
     results_dir: Path,
     simulation_backend: SimulationBackend,
+    cpus: int,
 ) -> SimulationResults:
-    """Run simulation and collect outputs."""
+    """Run simulation on the given CPUs and collect outputs."""
     L.info("Running executable process...")
     match simulation_backend:
         case SimulationBackend.bluecellulab:
             _run_bluecellulab_simulation(
                 parameters=cast("BluecellulabSimulationParameters", parameters),
                 simulation_entrypoint_path=ENTRYPOINT_PATH,
+                cpus=cpus,
             )
         case SimulationBackend.neurodamus:
             _run_neurodamus_simulation(
                 parameters=cast("NeurodamusSimulationParameters", parameters),
+                cpus=cpus,
             )
     return _collect_simulation_outputs(results_dir=results_dir, config_file=parameters.config_file)
 
@@ -52,8 +55,9 @@ def run_simulation(
 def _run_bluecellulab_simulation(
     parameters: BluecellulabSimulationParameters,
     simulation_entrypoint_path: Path,
+    cpus: int,
 ) -> None:
-    number_of_mpi_processes = _get_number_of_mpi_processes(parameters.number_of_cells)
+    number_of_mpi_processes = _get_number_of_mpi_processes(parameters.number_of_cells, cpus)
 
     run_and_log(
         [
@@ -75,8 +79,9 @@ def _run_bluecellulab_simulation(
 
 def _run_neurodamus_simulation(
     parameters: NeurodamusSimulationParameters,
+    cpus: int,
 ) -> None:
-    number_of_mpi_processes = _get_number_of_mpi_processes(parameters.number_of_cells)
+    number_of_mpi_processes = _get_number_of_mpi_processes(parameters.number_of_cells, cpus)
 
     neurodamus_python = os.environ["NEURODAMUS_PYTHON"]
 
@@ -100,9 +105,8 @@ def _run_neurodamus_simulation(
     )
 
 
-def _get_number_of_mpi_processes(num_cells: int) -> int:
-    # Clamp between 1 and 4
-    return min(max(math.floor(num_cells / 2), 1), 4)
+def _get_number_of_mpi_processes(number_of_cells: int, cpus: int) -> int:
+    return min(max(math.floor(number_of_cells / 2), 1), cpus)
 
 
 def _lfp_report_file_names(config_file: Path) -> set[str]:

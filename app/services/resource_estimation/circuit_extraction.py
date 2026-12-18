@@ -24,6 +24,7 @@ CPU_MEMORY_COMBINATIONS: dict[int, set[int]] = {
     4: {8, 16, 24, 30},
     8: {16, 32, 48, 60},
     16: {32, 64, 96, 120},
+    32: {60, 120, 244},
 }
 MAX_MEMORY_GB = max(max(memory) for memory in CPU_MEMORY_COMBINATIONS.values())
 DEFAULT_DISK_SPACE_LIMIT_GB = 20
@@ -86,6 +87,11 @@ def estimate_registration_resources(output_synapses: float) -> tuple[float, floa
     memory_gb = 1.2 * (2 + 0.044e-6 * output_synapses)
     time_h = 2 * 10.5e-9 * output_synapses
     return memory_gb, time_h
+
+
+def estimate_registration_storage_gb(output_synapses: float) -> float:
+    """Disk space (GB) to register a circuit with output_synapses, including its assets."""
+    return 1 + output_synapses * 3.9e-7
 
 
 def estimate_task_resources(  # ruff: ignore[too-many-locals]
@@ -209,7 +215,7 @@ def estimate_task_resources(  # ruff: ignore[too-many-locals]
         )
 
     # Estimate storage space based on the number of output synapses
-    output_size_gb = 1 + output_size_synapses * 3.9e-7
+    output_size_gb = estimate_registration_storage_gb(output_size_synapses)
     # Extra storage is requested in steps of 50 GB
     requested_gb = (
         math.ceil(output_size_gb / 50) * 50

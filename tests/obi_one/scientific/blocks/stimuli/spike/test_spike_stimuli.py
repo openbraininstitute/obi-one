@@ -14,15 +14,16 @@ from obi_one.scientific.blocks.neuron_sets.id import (
     BiophysicalPopulationIDNeuronSet,
     VirtualPopulationIDNeuronSet,
 )
+from obi_one.scientific.blocks.stimuli.spike import base as spike_base
 from obi_one.scientific.blocks.stimuli.spike.base import SpikeStimulus
 from obi_one.scientific.blocks.stimuli.spike.fully_synchronous import FullySynchronousSpikeStimulus
 from obi_one.scientific.blocks.stimuli.spike.poisson import PoissonSpikeStimulus
 from obi_one.scientific.blocks.stimuli.spike.sinusoidal_poisson import (
     SinusoidalPoissonSpikeStimulus,
-    _draw_inhomogeneous_poisson_interval_ms,
 )
 from obi_one.scientific.blocks.timestamps.regular import RegularTimestamps
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
+from obi_one.scientific.library import spike_trains
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit import (
     CircuitSimulationScanConfig,
@@ -165,6 +166,52 @@ class TestPoissonSpikeStimulus:
         with pytest.raises(OBIONEError, match="maximum allowed"):
             stim.generate_spikes_by_gid(list(range(100)))
 
+    def test_limit_allows_exactly_max_spikes(self):
+        # 1 s at 50 Hz: 50 expected spikes per source, so 1M sources give exactly the
+        # 50M-spike limit. Checked before any drawing.
+        stim = PoissonSpikeStimulus(duration=1000.0, frequency=50.0)
+        stim.spike_chunks(1_000_000)
+        with pytest.raises(OBIONEError, match="maximum allowed"):
+            stim.spike_chunks(1_000_001)
+
+    def test_spike_trains_are_sorted_with_expected_rate(self):
+        gids = list(range(1000))
+        stim = PoissonSpikeStimulus(duration=1000.0, frequency=20.0, random_seed=3)
+        result = stim.generate_spikes_by_gid(gids)
+        counts = np.array([len(result[gid]) for gid in gids])
+        assert counts.mean() == pytest.approx(20.0, rel=0.05)
+        assert counts.var() / counts.mean() == pytest.approx(1.0, rel=0.15)  # Poisson: Fano = 1
+        assert all(np.all(np.diff(result[gid]) > 0) for gid in gids)
+
+    def test_overlapping_windows_give_sorted_trains(self):
+        ts_ref = _make_timestamps_ref(
+            RegularTimestamps(start_time=0.0, number_of_repetitions=2, interval=50.0)
+        )
+        stim = PoissonSpikeStimulus(
+            duration=200.0, frequency=50.0, random_seed=0, timestamps=ts_ref
+        )
+        result = stim.generate_spikes_by_gid(list(range(100)))
+        assert all(np.all(np.diff(spike_times) > 0) for spike_times in result.values())
+
+    def test_write_spikes_streams_chunks_to_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(spike_trains, "MAX_SPIKES_PER_CHUNK", 100)
+
+        def fail(*_args, **_kwargs):
+            msg = "write_spikes must not collect all spike trains in memory"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(spike_base, "add_spike_trains", fail)
+        stim = PoissonSpikeStimulus(duration=1000.0, frequency=20.0, random_seed=0)
+        spike_file = tmp_path / "spikes.h5"
+        stim.write_spikes({"A": [3, 4], "B": [3, 4, 5]}, spike_file)
+
+        for population, gids in (("A", {3, 4}), ("B", {3, 4, 5})):
+            node_ids, timestamps = _read_spike_file(spike_file, population)
+            assert set(node_ids) == gids
+            assert np.all(np.diff(timestamps) >= 0)
+            assert np.all((timestamps >= 0) & (timestamps < 1000))
+            assert len(timestamps) == pytest.approx(20 * len(gids), rel=0.5)
+
     def test_multiple_timestamps_produce_spikes_in_each_window(self):
         ts_ref = _make_timestamps_ref(
             RegularTimestamps(start_time=0.0, number_of_repetitions=3, interval=500.0)
@@ -249,8 +296,50 @@ class TestSinusoidalPoissonSpikeStimulus:
             random_seed=0,
             timestamps=ts_ref,
         )
-        with pytest.raises(ValueError, match="maximum allowed"):
-            stim.generate_spikes_by_gid(list(range(1000)))
+        with pytest.raises(ConfigValidationError, match="maximum allowed"):
+            stim.generate_spikes_by_gid(list(range(10_000)))
+
+    def test_limit_allows_exactly_max_spikes(self):
+        # 1 s at a 50 Hz maximum rate: 50 expected spikes per source, so 1M sources give exactly the
+        # 50M-spike limit. Checked before any drawing.
+        stim = SinusoidalPoissonSpikeStimulus(duration=1000.0, minimum_rate=1.0, maximum_rate=50.0)
+        stim.spike_chunks(1_000_000)
+        with pytest.raises(ConfigValidationError, match="maximum allowed"):
+            stim.spike_chunks(1_000_001)
+
+    def test_spike_trains_are_sorted_and_follow_the_sinusoid(self):
+        gids = list(range(1000))
+        stim = SinusoidalPoissonSpikeStimulus(
+            duration=1000.0,
+            minimum_rate=1.0,
+            maximum_rate=40.0,
+            modulation_frequency_hz=1.0,
+            phase_degrees=90.0,
+            random_seed=3,
+        )
+        result = stim.generate_spikes_by_gid(gids)
+        times = np.concatenate([result[gid] for gid in gids])
+        # Mean of the rate over one full period is (min + max) / 2
+        assert times.size / len(gids) == pytest.approx(20.5, rel=0.05)
+        # Peak at 0 ms and 1000 ms, trough at 500 ms
+        assert np.sum(np.abs(times - 500.0) < 100.0) < np.sum(times < 100.0)
+        assert all(np.all(np.diff(result[gid]) > 0) for gid in gids)
+
+    def test_sinusoid_phase_restarts_at_each_window_start(self):
+        ts_ref = _make_timestamps_ref(SingleTimestamp(start_time=250.0))
+        stim = SinusoidalPoissonSpikeStimulus(
+            duration=1000.0,
+            minimum_rate=1.0,
+            maximum_rate=40.0,
+            modulation_frequency_hz=1.0,
+            phase_degrees=90.0,
+            random_seed=3,
+            timestamps=ts_ref,
+        )
+        result = stim.generate_spikes_by_gid(list(range(1000)))
+        relative_times = np.concatenate(list(result.values())) - 250.0
+        # Peak at 0 ms after the window start, trough at 500 ms
+        assert np.sum(np.abs(relative_times - 500.0) < 100.0) < np.sum(relative_times < 100.0)
 
     def test_lambda_t_ms_peak_and_trough(self):
         # At the peak of the sinusoid, lambda should be close to maximum_rate
@@ -286,24 +375,6 @@ class TestSinusoidalPoissonSpikeStimulus:
         result = stim.generate_spikes_by_gid([0])
         for t in result[0]:
             assert 100.0 <= t <= 300.0
-
-
-class TestDrawInhomogeneousPoissonIntervalMs:
-    def test_zero_rate_raises(self):
-        rng = np.random.default_rng(0)
-        with pytest.raises(ValueError, match="Maximum lambda must be positive"):
-            _draw_inhomogeneous_poisson_interval_ms(rng, 0.0)
-
-    def test_negative_rate_raises(self):
-        rng = np.random.default_rng(0)
-        with pytest.raises(ValueError, match="Maximum lambda must be positive"):
-            _draw_inhomogeneous_poisson_interval_ms(rng, -5.0)
-
-    def test_returns_positive_value(self):
-        rng = np.random.default_rng(42)
-        for _ in range(100):
-            val = _draw_inhomogeneous_poisson_interval_ms(rng, 10.0)
-            assert val > 0.0
 
 
 # ---------------------------------------------------------------------------

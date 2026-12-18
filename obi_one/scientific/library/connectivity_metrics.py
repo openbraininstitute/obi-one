@@ -8,9 +8,9 @@ import numpy as np
 import pandas as pd
 from connectome_manipulator.connectome_comparison import connectivity
 from entitysdk.client import Client
+from entitysdk.exception import EntitySDKError
 from entitysdk.models import Asset, Circuit as EntityCircuitModel
 from entitysdk.types import FetchFileStrategy
-from httpx import HTTPStatusError
 from pydantic import BaseModel, Field
 from pydantic.types import PositiveFloat
 
@@ -157,7 +157,7 @@ class TemporaryPartialCircuit:
                 nodes_path = self._get_nodes_path(c, npop)
                 rel_path = Path(nodes_path).relative_to(Path(self.temp_dir.name).resolve())
                 self._fetch_file(rel_path)
-        except HTTPStatusError:
+        except EntitySDKError:
             self.temp_dir.__exit__(None, None, None)
             raise
         return circuit_config_file

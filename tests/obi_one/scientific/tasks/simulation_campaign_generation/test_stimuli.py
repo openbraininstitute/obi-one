@@ -159,28 +159,16 @@ class TestUnionCoverage:
 
 class TestContinuousStimuli:
     @pytest.mark.parametrize(("name", "expected"), sorted(CONTINUOUS_STIMULI.items()))
-    def test_module_and_input_type(self, name, expected, circuit, tmp_path):
+    def test_module_and_input_type(self, name, expected, untargeted_stimulus):
         module, input_type = expected
-        config = build_config(
-            CircuitSimulationSingleConfig,
-            circuit=circuit,
-            blocks={"Stim": union_block_class(name, CircuitStimulusUnion)()},
-        )
-
-        result = generate(config, tmp_path)
+        _, result = untargeted_stimulus(name)
 
         assert result.inputs["Stim_0"]["module"] == module
         assert result.inputs["Stim_0"]["input_type"] == input_type
 
     @pytest.mark.parametrize("name", sorted(CONTINUOUS_STIMULI))
-    def test_common_fields_are_always_present(self, name, circuit, tmp_path):
-        config = build_config(
-            CircuitSimulationSingleConfig,
-            circuit=circuit,
-            blocks={"Stim": union_block_class(name, CircuitStimulusUnion)()},
-        )
-
-        result = generate(config, tmp_path)
+    def test_common_fields_are_always_present(self, name, untargeted_stimulus):
+        _, result = untargeted_stimulus(name)
 
         entry = result.inputs["Stim_0"]
         assert entry["delay"] == pytest.approx(0.0)
@@ -320,11 +308,23 @@ class TestSpikeStimuli:
         blocks["Spikes"] = _stimulus
         return build_config(CircuitSimulationSingleConfig, circuit=circuit, blocks=blocks)
 
-    @pytest.mark.parametrize("name", SPIKE_STIMULI)
-    def test_spike_stimulus_emits_a_synapse_replay_input(self, name, circuit, tmp_path):
-        config = self._spike_config(circuit, name)
+    @pytest.fixture
+    def replay_from_the_virtual_source(self, generated_once, circuit):
+        """The shared generation of ``_spike_config`` for the spike stimulus ``name``."""
 
-        result = generate(config, tmp_path)
+        def get(name):
+            return generated_once(
+                ("spike stimulus from 20 virtual neurons", name),
+                lambda: self._spike_config(circuit, name),
+            )
+
+        return get
+
+    @pytest.mark.parametrize("name", SPIKE_STIMULI)
+    def test_spike_stimulus_emits_a_synapse_replay_input(
+        self, name, replay_from_the_virtual_source
+    ):
+        _, result = replay_from_the_virtual_source(name)
 
         assert result.inputs["Spikes"] == {
             "delay": 0.0,
@@ -336,10 +336,8 @@ class TestSpikeStimuli:
         }
 
     @pytest.mark.parametrize("name", SPIKE_STIMULI)
-    def test_spike_file_is_written_next_to_the_config(self, name, circuit, tmp_path):
-        config = self._spike_config(circuit, name)
-
-        result = generate(config, tmp_path)
+    def test_spike_file_is_written_next_to_the_config(self, name, replay_from_the_virtual_source):
+        _, result = replay_from_the_virtual_source(name)
 
         spike_file = result.directory / "Spikes_spikes.h5"
         assert spike_file.exists()

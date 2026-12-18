@@ -112,7 +112,9 @@ make install-all
 
 Circuit extraction execution needs the optional `circuit-extraction` extra (`brainbuilder`); config generation and service submission do not. Launch-system jobs install it via `launch_scripts/launch_task_for_single_config_asset/dependencies/circuit_extraction.txt`.
 
-Connectivity plots and topology helpers need the optional `connectivity` extra (`connectome-analysis`, `networkx`). Workers that run those tasks pin it in their launch-script dependency files.
+Circuit extraction, circuit simplification and extracellular recording weights jobs are sized from the Fargate CPU/memory pairs of `CPU_MEMORY_COMBINATIONS` (`app/services/resource_estimation/circuit_extraction.py`), up to 32 vCPU and 244 GB. Jobs above 16 vCPU or 120 GB need launch-system and its compute cell definitions to allow them (openbraininstitute/launch-system#256).
+
+Connectivity plots, topology helpers, morphology-location path distances and the connectivity-metrics API need the optional `connectivity` extra (`connectome-utilities`, `connectome-manipulator`, `connectome-analysis`, `networkx`). The `service` extra installs only `connectome-utilities` and `connectome-manipulator`, and launch workers list only the packages they use in their launch-script dependency files.
 
 ## Technical Overview / Glossary
 

@@ -3,6 +3,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from obi_one.core.exception import OBIONEError
+from obi_one.scientific.blocks.ion_channel_model.ion_channel_model import (
+    IonChannelModelWithConductance,
+    IonChannelModelWithMaxPermeability,
+    IonChannelModelWithoutConductance,
+)
+from obi_one.scientific.from_id.ion_channel_model_from_id import IonChannelModelFromID
 from obi_one.scientific.from_id.memodel_from_id import MEModelFromID
 from obi_one.scientific.library.simulation.neuron import staging as test_module
 from obi_one.scientific.library.simulation.neuron.schemas import (
@@ -14,6 +20,8 @@ from obi_one.scientific.library.simulation.neuron.schemas import (
 from obi_one.types import SimulationBackend
 
 from tests.obi_one.scientific.library.simulation.neuron._fakes import make_fake_resolution
+
+_ION_CHANNEL_MODEL_ID = "00000000-0000-0000-0000-000000000001"
 
 
 def _touch(path):
@@ -85,7 +93,7 @@ def test_stage_ion_channel_models_as_circuit(monkeypatch, tmp_path):
     mock_me_model = MagicMock()
 
     monkeypatch.setattr(
-        "obi_one.scientific.library.simulation.neuron.staging.stage_sonata_from_config",
+        "obi_one.scientific.library.ion_channel_model_circuit.stage_sonata_from_config",
         mock_stage_sonata,
     )
     monkeypatch.setattr(
@@ -103,10 +111,6 @@ def test_stage_ion_channel_models_as_circuit(monkeypatch, tmp_path):
         def has_conductance(db_client):  # ruff: ignore[unused-static-method-argument]
             return True
 
-        @staticmethod
-        def get_conductance_name(db_client):  # ruff: ignore[unused-static-method-argument]
-            return "gbar"
-
     class MockICData:
         ion_channel_model = MockIonChannel()
         conductance = 1.23
@@ -122,10 +126,71 @@ def test_stage_ion_channel_models_as_circuit(monkeypatch, tmp_path):
     )
 
     assert circuit == mock_instance
-    mock_stage_sonata.assert_called_once()
+    mock_stage_sonata.assert_called_once_with(
+        client=mock_client,
+        ion_channel_model_data={"ic1": {"id": "ic1", "conductance": 1.23}},
+        output_dir=mock_output_dir,
+        radius=12.6157 / 2,
+    )
     mock_me_model.assert_called_once_with(
         name="single_cell", path=str(mock_output_dir / "circuit.json")
     )
+
+
+def _stage_cell_hoc(
+    block, output_dir, *, nmodl_suffix, conductance_name=None, max_permeability_name=None
+):
+    """Stage one ion channel model with the real entitysdk staging and return its cell.hoc."""
+    client = MagicMock()
+    client.get_entity.return_value = MagicMock(
+        nmodl_suffix=nmodl_suffix,
+        conductance_name=conductance_name,
+        max_permeability_name=max_permeability_name,
+    )
+    test_module.stage_ion_channel_models_as_circuit(
+        client=client, ion_channel_models={"ic1": block}, output_dir=output_dir
+    )
+    return (output_dir / "hocs" / "cell.hoc").read_text()
+
+
+def test_stage_ion_channel_models_as_circuit_sets_conductance(tmp_path):
+    hoc = _stage_cell_hoc(
+        IonChannelModelWithConductance(
+            ion_channel_model=IonChannelModelFromID(id_str=_ION_CHANNEL_MODEL_ID),
+            conductance=0.001,
+        ),
+        tmp_path,
+        nmodl_suffix="Kv1_1_0001",
+        conductance_name="gKv1_1bar",
+    )
+    assert "insert Kv1_1_0001\n" in hoc
+    assert "gKv1_1bar_Kv1_1_0001 = 0.001\n" in hoc
+
+
+def test_stage_ion_channel_models_as_circuit_sets_max_permeability(tmp_path):
+    hoc = _stage_cell_hoc(
+        IonChannelModelWithMaxPermeability(
+            ion_channel_model=IonChannelModelFromID(id_str=_ION_CHANNEL_MODEL_ID),
+            max_permeability=0.002,
+        ),
+        tmp_path,
+        nmodl_suffix="Cav1_2",
+        max_permeability_name="pCav1_2bar",
+    )
+    assert "insert Cav1_2\n" in hoc
+    assert "pCav1_2bar_Cav1_2 = 0.002\n" in hoc
+
+
+def test_stage_ion_channel_models_as_circuit_without_conductance(tmp_path):
+    hoc = _stage_cell_hoc(
+        IonChannelModelWithoutConductance(
+            ion_channel_model=IonChannelModelFromID(id_str=_ION_CHANNEL_MODEL_ID)
+        ),
+        tmp_path,
+        nmodl_suffix="CaDynamics_DC0",
+    )
+    assert "insert CaDynamics_DC0\n" in hoc
+    assert "_CaDynamics_DC0 =" not in hoc
 
 
 def test_stage_memodel_as_circuit_from_id(monkeypatch, tmp_path):

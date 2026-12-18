@@ -11,7 +11,9 @@ from entitysdk.types import ValidationStatus
 from obi_one.core.task import Task
 from obi_one.scientific.library.memodel_calibration_validation import (
     compute_calibration_in_subprocess,
+    registrable_validation_results,
     run_validations_in_subprocess,
+    validation_passed,
 )
 from obi_one.scientific.library.simulation.neuron.process import compile_mechanisms
 from obi_one.scientific.tasks.memodel_build import registration
@@ -161,11 +163,14 @@ def validate_memodel(
     register_memodel_validation_results(
         client=db_client,
         memodel_id=memodel.id,
-        validation_dict=validation,
+        validation_dict=registrable_validation_results(validation),
         authorized_public=authorized_public,
     )
+    # done only when every real test passed; the thumbnail and skipped checks don't count
     registration.set_validation_status(
         db_client=db_client,
         memodel_id=memodel.id,
-        validation_status=ValidationStatus.done,
+        validation_status=(
+            ValidationStatus.done if validation_passed(validation) else ValidationStatus.created
+        ),
     )

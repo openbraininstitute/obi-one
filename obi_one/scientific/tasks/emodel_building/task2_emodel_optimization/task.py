@@ -19,7 +19,12 @@ compute, no database access).
 
 import json
 import logging
+import os
 import re
+from collections.abc import Callable, Generator, Iterable
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
@@ -170,6 +175,8 @@ def create_entitycore_access_point(
 
     Must be called from inside the staged working directory: the access point resolves
     ``recipes_path``, ``final.json`` and the compiled mechanisms relative to the cwd.
+    ``emodel_dir`` is pinned to the cwd because, given an ``iteration_tag`` (e.g. the
+    iteration of a backfilled EModel), BluePyEModel would look in ``./run/<iteration>``.
     """
     from bluepyemodel.access_point.local import (  # ruff: ignore[import-outside-top-level]
         LocalAccessPoint,
@@ -196,6 +203,7 @@ def create_entitycore_access_point(
         species=species,
         brain_region=brain_region,
         iteration_tag=iteration_tag,
+        emodel_dir=str(Path.cwd()),
         recipes_path=recipes_path,
     )
 
@@ -240,19 +248,83 @@ def locate_hoc(coord_root: Path, seed: int) -> Path:
     return hoc_path
 
 
+def align_validation_protocols(
+    config: EModelOptimizationSingleConfig, coord_root: Path, recipes: dict
+) -> list[str]:
+    """Make the recipe and the staged features agree on the validation protocols.
+
+    BluePyEModel skips protocols flagged ``validation`` in the features file but drops
+    their e-features only when they are listed in the recipe's ``validation_protocols``;
+    a mismatch fails with "Could not find protocol". The configured list wins, falling
+    back to the protocols Task 1 flagged.
+    """
+    features_path = coord_root / "config" / "features" / f"{config.initialize.emodel}.json"
+    flagged = validation_scoring.flagged_validation_protocols(features_path)
+    protocols = list(config.optimization_settings.validation_protocols) or flagged
+    if dropped := [p for p in flagged if p not in protocols]:
+        L.warning(
+            "Protocols Task 1 held out for validation are not in the configured "
+            "validation_protocols and become optimisation targets: %s",
+            ", ".join(dropped),
+        )
+    validation_scoring.mark_validation_protocols(features_path, protocols)
+    recipes[config.initialize.emodel].setdefault("pipeline_settings", {})[
+        "validation_protocols"
+    ] = protocols
+    return protocols
+
+
 def validation_status_from_results(validation_dict: dict) -> ValidationStatus:
     """Map a bluecellulab validation result dict to a MEModel ``ValidationStatus``.
 
-    ``done`` only when at least one test ran and every test passed; otherwise the
-    status stays ``created``. (A crash in calibration/validation is reported as
-    ``error`` by the caller.)
+    ``done`` only when at least one real test ran and every one passed (the
+    ``thumbnail`` figure and skipped checks do not count); otherwise the status
+    stays ``created``. A crash in calibration/validation is reported as ``error``
+    by the caller.
     """
-    tests = [
-        value for value in validation_dict.values() if isinstance(value, dict) and "passed" in value
-    ]
-    if tests and all(bool(value["passed"]) for value in tests):
+    if calibration_validation.validation_passed(validation_dict):
         return ValidationStatus.done
     return ValidationStatus.created
+
+
+def available_cpu_count() -> int:
+    """Return the number of CPUs this process may run on.
+
+    Uses the CPU affinity mask where available, so a Slurm/cpuset CPU binding is
+    respected; ``os.cpu_count()`` would report every core of the node. A CPU quota
+    (cgroup ``cpu.max``, Docker ``--cpus``, a Kubernetes CPU limit) does not change the
+    mask and is not taken into account.
+    """
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
+@contextmanager
+def candidate_mapper(
+    n_processes: int,
+) -> Generator[Callable[[Callable, Iterable], list]]:
+    """Yield a ``map`` that evaluates optimisation candidates in ``n_processes`` processes.
+
+    Uses ``ProcessPoolExecutor`` rather than a ``multiprocessing.Pool``: if a worker dies
+    (OOM kill, a segfault in a C extension), the executor raises ``BrokenProcessPool``
+    and stops the other workers, where ``Pool.map`` would wait forever. Its workers are
+    not daemonic, so they can start the child process BluePyOpt runs each protocol in.
+    ``fork`` matches BluePyOpt's protocol children and keeps the loaded mechanisms.
+
+    If the optimisation fails, queued candidates are cancelled and the ones already
+    running finish before the processes exit. If a worker dies, the protocol child
+    processes BluePyOpt has already started keep running until their protocol ends;
+    on the cluster, Slurm stops them when the job ends.
+    """
+    executor = ProcessPoolExecutor(max_workers=n_processes, mp_context=get_context("fork"))
+    try:
+        yield lambda func, iterable: list(executor.map(func, iterable))
+    except BaseException:
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise
+    else:
+        executor.shutdown()
 
 
 def run_optimization_pipeline(
@@ -306,9 +378,17 @@ def run_optimization_pipeline(
     with chdir(coord_root):
         access_point = create_entitycore_access_point(**access_point_kwargs)
 
-        mapper = map
-        seeds = [config.optimization_settings.seed]
-        for seed in seeds:
+        # A single config optimises one seed (scans sweep the seed across configs).
+        seed = cast("int", config.optimization_settings.seed)
+        seeds = [seed]
+        # Evaluate each generation's candidates in parallel (see candidate_mapper).
+        n_processes = emodel_building_utils.determine_core_count(
+            offspring_size=cast("int", config.optimization_settings.offspring_size),
+            max_ngen=cast("int", config.optimization_settings.max_ngen),
+            max_cpus=available_cpu_count(),
+        )
+        L.info("Evaluating optimisation candidates with %d processes", n_processes)
+        with candidate_mapper(n_processes) as mapper:
             setup_and_run_optimisation(
                 access_point,
                 seed=seed,
@@ -334,13 +414,14 @@ def run_optimization_pipeline(
             access_point=access_point,
             access_point_kwargs=access_point_kwargs,
             coord_root=coord_root,
-            seed=cast("int", seeds[0]),
+            seed=seed,
         )
 
+        # Plotting and export handle the few final models only, so they stay serial.
         emodel_building_utils.run_plot_models(
             access_point=access_point,
-            mapper=mapper,
-            seeds=seeds,  # ty:ignore[invalid-argument-type]
+            mapper=map,
+            seeds=seeds,
             figures_dir=Path("./figures") / emodel,
             only_validated=False,
         )
@@ -351,21 +432,21 @@ def run_optimization_pipeline(
             access_point=access_point,
             only_best=False,
             seeds=seeds,
-            map_function=mapper,
+            map_function=map,
         )
 
     # --- MEModel calibration + bluecellulab validation (subprocesses, local files) ---
     # final.json is written by store_best_model above; parse once here and reuse
     # for registration. Validation figures land outside ``figures/`` so they are
     # not swept into the EModel optimisation-figure ValidationResults.
-    em_metrics = registration.parse_final_json(coord_root / "final.json", emodel)
+    em_metrics = registration.parse_final_json(coord_root / "final.json", emodel, seed=seed)
     calibration_dict: dict | None = None
     validation_dict: dict | None = None
     validation_status = ValidationStatus.created
     try:
         cv_results = calibration_validation.compute_calibration_and_validation(
             coord_root,
-            locate_hoc(coord_root, cast("int", seeds[0])),
+            locate_hoc(coord_root, seed),
             morphology_path,
             cell_name=emodel,
             holding_current=em_metrics["holding_current"] or 0.0,
@@ -474,6 +555,7 @@ class EModelOptimizationTask(Task):
             morphology_capabilities=morphology_capabilities,
             normalized_models=normalized_models,
         )
+        align_validation_protocols(self.config, coord_root, artifacts.recipes)
         artifacts.write(coord_root)
 
         # --- 6. Compile mechanisms ---

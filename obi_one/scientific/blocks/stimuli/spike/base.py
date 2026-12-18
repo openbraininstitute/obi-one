@@ -1,4 +1,6 @@
 from abc import abstractmethod
+from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 
 import h5py
@@ -15,6 +17,7 @@ from obi_one.scientific.blocks.stimuli.stimulus import (
 from obi_one.scientific.blocks.timestamps.single import SingleTimestamp
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.library.constants import SONATA
+from obi_one.scientific.library.spike_trains import add_spike_trains
 from obi_one.scientific.unions_and_references.combined_neuron_sets import (
     ALL_NEURON_SETS_REFERENCE_TYPES,
     ALL_NEURON_SETS_REFERENCE_UNION,
@@ -26,6 +29,7 @@ from obi_one.scientific.unions_and_references.reference_tags import ReferenceTag
 from obi_one.scientific.unions_and_references.timestamps import (
     TimestampsReference,
 )
+from obi_one.utils.sonata import write_spike_chunks
 
 
 class SpikeStimulus(StimulusWithTimestamps):
@@ -148,24 +152,21 @@ class SpikeStimulus(StimulusWithTimestamps):
             raise ConfigValidationError(msg)
         neuron_ids = source_neuron_set.get_neuron_ids(circuit)
 
-        # Generate spikes
-        if len(populations) == 1:
-            (population,) = populations
-            spikes_by_population = {
-                population: self.generate_spikes_by_gid(source_gids=neuron_ids[population])
-            }
-        else:
-            spikes_by_population = self._generate_spikes_by_population(
-                {population: neuron_ids[population] for population in populations}
-            )
-
-        # Write spikes to file
         spike_file = f"{self.block_name}_spikes.h5"
-        spike_file_relative_path = Path(spike_file)
-        spike_file_absolute_path = spike_file_directory / spike_file
-        self.write_spike_file(spikes_by_population, spike_file_absolute_path)
+        self.write_spikes(
+            {population: neuron_ids[population] for population in populations},
+            spike_file_directory / spike_file,
+        )
+        return Path(spike_file)
 
-        return spike_file_relative_path
+    def write_spikes(self, gids_by_population: dict[str, list[int]], spike_file: Path) -> None:
+        """Generate the spikes of the given source neurons and write them to ``spike_file``."""
+        if len(gids_by_population) == 1:
+            ((population, gids),) = gids_by_population.items()
+            spikes_by_population = {population: self.generate_spikes_by_gid(source_gids=gids)}
+        else:
+            spikes_by_population = self._generate_spikes_by_population(gids_by_population)
+        self.write_spike_file(spikes_by_population, spike_file)
 
     def _generate_spikes_by_population(
         self, gids_by_population: dict[str, list[int]]
@@ -240,3 +241,26 @@ class SpikeStimulus(StimulusWithTimestamps):
                 ts = pop.create_dataset("timestamps", data=sorted_times)
                 pop.create_dataset("node_ids", data=sorted_gids)
                 ts.attrs["units"] = "ms"
+
+
+class ChunkedSpikeStimulus(SpikeStimulus):
+    """Spike stimulus that generates its spikes in time-ordered chunks of bounded size.
+
+    The chunks are written to the spike file as they are generated, so memory use does not grow
+    with the number of spikes.
+    """
+
+    @abstractmethod
+    def spike_chunks(self, n_sources: int) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        """Spike times and source indices (``0..n_sources - 1``), sorted by time across chunks."""
+
+    def generate_spikes_by_gid(self, source_gids: list[int]) -> dict[int, list[float]]:
+        spikes_by_gid: dict[int, list[float]] = defaultdict(list)
+        for times, sources in self.spike_chunks(len(source_gids)):
+            by_source = np.argsort(sources, kind="stable")
+            add_spike_trains(spikes_by_gid, source_gids, times[by_source], sources[by_source])
+        return spikes_by_gid
+
+    def write_spikes(self, gids_by_population: dict[str, list[int]], spike_file: Path) -> None:
+        n_sources = sum(len(gids) for gids in gids_by_population.values())
+        write_spike_chunks(gids_by_population, self.spike_chunks(n_sources), spike_file)

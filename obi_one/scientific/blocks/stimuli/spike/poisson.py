@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections.abc import Iterator
 from typing import Annotated, ClassVar
 
 import numpy as np
@@ -7,16 +7,17 @@ from pydantic import Field, NonNegativeFloat
 from obi_one.core.exception import ConfigValidationError
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.units import Units
-from obi_one.scientific.blocks.stimuli.spike.base import SpikeStimulus
+from obi_one.scientific.blocks.stimuli.spike.base import ChunkedSpikeStimulus
 from obi_one.scientific.library.constants import (
     DEFAULT_STIMULUS_LENGTH_MILLISECONDS,
     MAX_POISSON_SPIKE_LIMIT,
     MAX_SIMULATION_LENGTH_MILLISECONDS,
     MIN_NON_NEGATIVE_FLOAT_VALUE,
 )
+from obi_one.scientific.library.spike_trains import poisson_spike_chunks
 
 
-class PoissonSpikeStimulus(SpikeStimulus):
+class PoissonSpikeStimulus(ChunkedSpikeStimulus):
     """Spike times drawn from a Poisson process with a given frequency.
 
     Sent from all neurons in the source neuron set to efferently connected
@@ -62,35 +63,25 @@ class PoissonSpikeStimulus(SpikeStimulus):
         },
     )
 
-    def generate_spikes_by_gid(self, source_gids: list[int]) -> dict[int, list[float]]:
-        rng = np.random.default_rng(self.random_seed)
-
+    def spike_chunks(self, n_sources: int) -> Iterator[tuple[np.ndarray, np.ndarray]]:
         if (
             self.duration
             * 1e-3  # ty:ignore[unsupported-operator]
-            * len(source_gids)
+            * n_sources
             * self.frequency
             * len(self._offset_timestamps())
             > MAX_POISSON_SPIKE_LIMIT
         ):
             msg = (
-                f"Poisson input exceeds maximum allowed nunmber of spikes "
+                f"Poisson input exceeds maximum allowed number of spikes "
                 f"({MAX_POISSON_SPIKE_LIMIT})!"
             )
             raise ConfigValidationError(msg)
 
-        spikes_by_gid: dict[int, list[float]] = defaultdict(list)
-        for offset_timestamp in self._offset_timestamps():
-            start_time = offset_timestamp
-            end_time = start_time + self.duration  # ty:ignore[unsupported-operator]
-            for gid in source_gids:
-                t = start_time
-                while t < end_time:
-                    # Draw next spike time from exponential distribution
-                    interval = (
-                        rng.exponential(1.0 / self.frequency) * 1000  # ty:ignore[unsupported-operator]
-                    )  # convert s → ms
-                    t += interval
-                    if t < end_time:
-                        spikes_by_gid[gid].append(t)
-        return spikes_by_gid
+        return poisson_spike_chunks(
+            np.random.default_rng(self.random_seed),
+            n_sources,
+            rate_hz=self.frequency,  # ty:ignore[invalid-argument-type]
+            window_starts=self._offset_timestamps(),
+            duration=self.duration,  # ty:ignore[invalid-argument-type]
+        )

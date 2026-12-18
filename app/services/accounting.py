@@ -11,7 +11,7 @@ from obp_accounting_sdk.errors import BaseAccountingError, InsufficientFundsErro
 from obp_accounting_sdk.utils import get_current_timestamp
 
 from app.config import settings
-from app.errors import ApiError, ApiErrorCode
+from app.errors import ApiError, ApiErrorCode, invalid_config_error
 from app.logger import L
 from app.schemas.accounting import AccountingParameters
 from app.schemas.auth import UserContext
@@ -22,6 +22,7 @@ from app.services.resource_estimation.circuit_simplification_accounting import (
 )
 from app.types import CallBackAction, CallBackEvent, TaskType
 from app.utils.http import make_http_request
+from obi_one.core.exception import ConfigValidationError
 from obi_one.db_sdk.db_sdk import select_json_asset_content
 from obi_one.scientific.tasks.circuit_extraction.estimate import estimate_circuit_extraction_count
 from obi_one.scientific.tasks.circuit_simplification.estimate import (
@@ -137,9 +138,12 @@ def _evaluate_accounting_parameters(  # ruff: ignore[complex-structure, too-many
             single_config = load_circuit_simplification_single_config(
                 db_client=db_client, config_id=config_id
             )
-            count = estimate_circuit_simplification_count_from_config(
-                db_client=db_client, single_config=single_config
-            )
+            try:
+                count = estimate_circuit_simplification_count_from_config(
+                    db_client=db_client, single_config=single_config
+                )
+            except ConfigValidationError as e:
+                raise invalid_config_error(str(e)) from e
             service_subtype = service_subtype_for_algorithm_block(single_config.algorithm)
         case (
             TaskType.circuit_simulation_neuron

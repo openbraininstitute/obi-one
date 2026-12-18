@@ -58,7 +58,7 @@ The core uses a **block-based compositional pattern**:
 - **`ScanConfig`** (`scan_config.py`) - Abstract configuration composed of Blocks. Defines a modeling use case (e.g., `CircuitSimulationScanConfig`). Has class variables `name` and `description`. The SingleConfig it expands into comes from its `TaskSpec` in `config_task_map.TASK_SPECS`, via the `single_config_class` property.
 - **`SingleConfigMixin`** (`single.py`) - Enforces that all parameters are single values (no lists). Used for execution-ready configs after scan expansion.
 - **`Task`** (`task.py`) - Abstract execution unit with an `execute()` method.
-- **`ScanGenerationTask`** (`scan_generation.py`) - Expands a ScanConfig into SingleConfigs via Cartesian product of multi-value parameters, then runs each.
+- **`ScanGenerationTask`** (`scan_generation.py`) - Expands a ScanConfig into SingleConfigs from its multi-value parameters, then runs each: `GridScanGenerationTask` takes their Cartesian product, `CoupledScanGenerationTask` pairs their values by position. The config's `scan_type` picks one through `ScanGenerationTask.from_config` (see `docs/scan-types.md`).
 
 **Data flow:** `ScanConfig` (with list params) -> `ScanGenerationTask` -> multiple `SingleConfig` instances -> `Task.execute()` per config.
 
@@ -111,6 +111,7 @@ When registering a new **`TaskType`**:
 ## Code Conventions
 
 - Never add imports in `obi_one/**/__init__.py`. Import from the defining module.
+- Optional-extra packages: import at top level in modules only loaded with the extra (e.g. tasks gated by `requires_package`); elsewhere use `obi_one.utils.lazy_import.import_optional` at the call site.
 - Before adding any new function/helper, search `obi_one/utils/`, `obi_one/db_sdk/`, `obi_one/scientific/library/`, and entitysdk (`Client` methods, `entitysdk.registration`). Reuse; do not duplicate. If reusable DB/registration logic is missing from entitysdk, flag it for entitysdk instead of building a parallel version in obi-one.
 - Put generic helpers (filesystem, format I/O, serialization, etc.) in `obi_one/utils/`; keep them task-agnostic.
 - Put database-related (entitysdk) helpers in `obi_one/db_sdk/`, not in task modules or `obi_one/utils/`.
@@ -157,8 +158,8 @@ Read [`docs/gui-definition-spec/gui-definition.md`](docs/gui-definition-spec/gui
 
 - Package manager: **uv** (>=0.9.22)
 - entitysdk is always kept at latest version (`make compile-deps` enforces this)
-- Key scientific deps: bluepysnap, neurom, bluepyefe, connectome-utilities, caveclient
-- Optional scientific extras include `bluecellulab` (BlueCelluLab simulation / MEModel validation), `brian2` (Brian2 SONATA simulation runner), `circuit-extraction` (brainbuilder subcircuit extraction), `emodel` (bluepyemodel + bluecellulab), `simplification` (sonata-simplify; brings bluecellulab transitively), `meshing`, `connectivity`, and `bluerecording`. The `service` extra also pulls `emodel`.
+- Key scientific deps: bluepysnap, neurom, bluepyefe, caveclient
+- Optional scientific extras include `bluecellulab` (BlueCelluLab simulation / MEModel validation), `brian2` (Brian2 SONATA simulation runner), `circuit-extraction` (brainbuilder subcircuit extraction), `emodel` (bluepyemodel + bluecellulab), `simplification` (sonata-simplify; brings bluecellulab transitively), `meshing`, `connectivity`, and `bluerecording`. The `service` extra also pulls `emodel`, `connectome-utilities` and `connectome-manipulator`.
 
 ## CI/CD
 

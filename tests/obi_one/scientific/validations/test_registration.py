@@ -2,10 +2,13 @@
 
 from unittest.mock import MagicMock
 
-import httpx
+import httpx2
 import pytest
 from bluecellulab.validation.base import TestResult
+from entitysdk.exception import EntitySDKError
+from entitysdk.token_manager import TokenFromValue
 from entitysdk.types import AssetLabel, ContentType
+from entitysdk.utils.http import HTTPClient, make_db_api_request
 
 from obi_one.scientific.validations.registration import (
     ValidationResultAlreadyExistsError,
@@ -15,10 +18,20 @@ from obi_one.scientific.validations.registration import (
 )
 
 
-def _forbidden_error():
-    request = httpx.Request("PATCH", "https://example.test/validation-result")
-    response = httpx.Response(status_code=403, request=request)
-    return httpx.HTTPStatusError("forbidden", request=request, response=response)
+def _entitysdk_error(status_code):
+    """Return the error entitysdk raises when the server answers with ``status_code``."""
+    transport = httpx2.MockTransport(lambda _: httpx2.Response(status_code))
+    with (
+        HTTPClient(transport=transport) as http_client,
+        pytest.raises(EntitySDKError) as exc_info,
+    ):
+        make_db_api_request(
+            "https://example.test/validation-result",
+            method="PATCH",
+            token_manager=TokenFromValue("token"),
+            http_client=http_client,
+        )
+    return exc_info.value
 
 
 @pytest.fixture
@@ -231,13 +244,19 @@ class TestOverwriteExisting:
         # New figure + details are re-uploaded.
         assert mock_client.upload_file.call_count >= 1
 
-    def test_permission_error_on_forbidden_update(self, mock_client, sample_test_result, tmp_path):
+    @pytest.mark.parametrize("status_code", [403, 404])
+    def test_permission_error_on_forbidden_update(
+        self, mock_client, sample_test_result, tmp_path, status_code
+    ):
         search_iter = MagicMock()
         search_iter.all.return_value = [self._existing()]
         mock_client.search_entity.return_value = search_iter
-        mock_client.update_entity.side_effect = _forbidden_error()
+        mock_client.update_entity.side_effect = _entitysdk_error(status_code)
 
-        with pytest.raises(ValidationResultPermissionError, match="Not authorized"):
+        with pytest.raises(
+            ValidationResultPermissionError,
+            match=rf"Not authorized .* not found \(HTTP {status_code}\)",
+        ):
             register_outcome(
                 client=mock_client,
                 test_result=sample_test_result,
@@ -250,13 +269,9 @@ class TestOverwriteExisting:
         search_iter = MagicMock()
         search_iter.all.return_value = [self._existing()]
         mock_client.search_entity.return_value = search_iter
-        request = httpx.Request("PATCH", "https://example.test/x")
-        server_error = httpx.HTTPStatusError(
-            "boom", request=request, response=httpx.Response(500, request=request)
-        )
-        mock_client.update_entity.side_effect = server_error
+        mock_client.update_entity.side_effect = _entitysdk_error(500)
 
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(EntitySDKError, match="500"):
             register_outcome(
                 client=mock_client,
                 test_result=sample_test_result,
@@ -267,6 +282,33 @@ class TestOverwriteExisting:
 
 
 class TestAssetUpload:
+    def test_thumbnail_is_registered_as_a_png_figure(self, mock_client, tmp_path):
+        # The platform's thumbnail generation looks up ValidationResult(name="thumbnail")
+        # and its figure asset, as written by the legacy validation.
+        thumbnail = tmp_path / "thumbnail.png"
+        thumbnail.write_text("fake png")
+        test_result = TestResult(name="thumbnail", passed=True, details="", figures=[thumbnail])
+        search_iter = MagicMock()
+        search_iter.all.return_value = []
+        mock_client.search_entity.return_value = search_iter
+        mock_client.register_entity.return_value = MagicMock(id="thumb-id")
+
+        register_outcome(
+            client=mock_client,
+            test_result=test_result,
+            validated_entity_id="3f4e8f5e-2a6e-4b40-9a1d-1f4e5f6a7b8c",
+            out_dir=tmp_path,
+        )
+
+        registered = mock_client.register_entity.call_args.kwargs["entity"]
+        assert registered.name == "thumbnail"
+        assert registered.passed is True
+        # Only the figure is uploaded; empty details produce no details asset.
+        mock_client.upload_file.assert_called_once()
+        kwargs = mock_client.upload_file.call_args.kwargs
+        assert kwargs["file_content_type"] == ContentType.image_png
+        assert kwargs["asset_label"] == AssetLabel.validation_result_figure
+
     def test_png_figure_uses_image_content_type(self, mock_client, tmp_path):
         png = tmp_path / "trace.png"
         png.write_text("fake png")
@@ -305,3 +347,120 @@ class TestAssetUpload:
         )
 
         mock_client.upload_file.assert_not_called()
+
+
+class TestDescription:
+    validated_entity_id = "3f4e8f5e-2a6e-4b40-9a1d-1f4e5f6a7b8c"
+
+    def _search_returns(self, mock_client, matches):
+        search_iter = MagicMock()
+        search_iter.all.return_value = matches
+        mock_client.search_entity.return_value = search_iter
+
+    def test_new_result_carries_the_description(self, mock_client, sample_test_result, tmp_path):
+        self._search_returns(mock_client, [])
+        mock_client.register_entity.return_value = MagicMock(id="new-id")
+
+        register_outcome(
+            client=mock_client,
+            test_result=sample_test_result,
+            validated_entity_id=self.validated_entity_id,
+            out_dir=tmp_path,
+            description="Injects a step.",
+        )
+
+        entity = mock_client.register_entity.call_args.kwargs["entity"]
+        assert entity.description == "Injects a step."
+
+    def test_update_sends_the_description(self, mock_client, sample_test_result, tmp_path):
+        self._search_returns(mock_client, [MagicMock(id="existing-id")])
+        mock_client.get_entity_assets.return_value.all.return_value = []
+
+        register_outcome(
+            client=mock_client,
+            test_result=sample_test_result,
+            validated_entity_id=self.validated_entity_id,
+            out_dir=tmp_path,
+            overwrite_existing=True,
+            description="Injects a step.",
+        )
+
+        attrs = mock_client.update_entity.call_args.kwargs["attrs_or_entity"]
+        assert attrs["description"] == "Injects a step."
+
+    def test_new_result_without_description_never_sends_null(
+        self, mock_client, sample_test_result, tmp_path
+    ):
+        # entitycore rejects a null description.
+        self._search_returns(mock_client, [])
+        mock_client.register_entity.return_value = MagicMock(id="new-id")
+
+        register_outcome(
+            client=mock_client,
+            test_result=sample_test_result,
+            validated_entity_id=self.validated_entity_id,
+            out_dir=tmp_path,
+        )
+
+        entity = mock_client.register_entity.call_args.kwargs["entity"]
+        assert isinstance(entity.description, str)
+        assert not entity.description
+
+    def test_update_without_description_keeps_the_existing_one(
+        self, mock_client, sample_test_result, tmp_path
+    ):
+        self._search_returns(mock_client, [MagicMock(id="existing-id")])
+        mock_client.get_entity_assets.return_value.all.return_value = []
+
+        register_outcome(
+            client=mock_client,
+            test_result=sample_test_result,
+            validated_entity_id=self.validated_entity_id,
+            out_dir=tmp_path,
+            overwrite_existing=True,
+        )
+
+        attrs = mock_client.update_entity.call_args.kwargs["attrs_or_entity"]
+        assert "description" not in attrs
+
+    def test_batch_update_only_sends_known_descriptions(self, mock_client, tmp_path):
+        self._search_returns(mock_client, [MagicMock(id="existing-id")])
+        mock_client.get_entity_assets.return_value.all.return_value = []
+        test_results = [
+            TestResult(name="A", passed=True, details=""),
+            TestResult(name="B", passed=False, details=""),
+        ]
+
+        register_outcomes(
+            client=mock_client,
+            test_results=test_results,
+            validated_entity_id=self.validated_entity_id,
+            out_dir=tmp_path,
+            overwrite_existing=True,
+            descriptions={"A": "Describes A."},
+        )
+
+        updates = [
+            call.kwargs["attrs_or_entity"] for call in mock_client.update_entity.call_args_list
+        ]
+        assert updates[0]["description"] == "Describes A."
+        assert "description" not in updates[1]
+
+    def test_descriptions_are_matched_by_result_name(self, mock_client, tmp_path):
+        self._search_returns(mock_client, [])
+        mock_client.register_entity.return_value = MagicMock(id="new-id")
+        test_results = [
+            TestResult(name="A", passed=True, details=""),
+            TestResult(name="B", passed=False, details=""),
+        ]
+
+        register_outcomes(
+            client=mock_client,
+            test_results=test_results,
+            validated_entity_id=self.validated_entity_id,
+            out_dir=tmp_path,
+            descriptions={"A": "Describes A."},
+        )
+
+        entities = [call.kwargs["entity"] for call in mock_client.register_entity.call_args_list]
+        assert [entity.description for entity in entities] == ["Describes A.", ""]

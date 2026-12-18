@@ -117,7 +117,21 @@ def test_keys_that_nest_ignores_are_reported(circuit, caplog):
     ):
         assert f"'{key}' is ignored by NEST" in caplog.text
     assert "'conditions.v_init' is ignored by NEST" not in caplog.text
-    assert "Input 'input_spikes': 'represents_physical_electrode' is ignored" in caplog.text
+    assert (
+        "'represents_physical_electrode' is ignored by NEST (inputs ['input_spikes'])"
+        in caplog.text
+    )
+
+
+def test_represents_physical_electrode_is_reported_once_for_all_inputs(circuit, caplog):
+    config = load_json(circuit.simulation_config)
+    spikes = {**config["inputs"]["input_spikes"], "represents_physical_electrode": False}
+    config["inputs"] = {"b": spikes, "a": spikes}
+    write_json(config, circuit.simulation_config)
+    with caplog.at_level(logging.WARNING):
+        NestSonataNetwork(circuit.simulation_config)
+    reports = [r.getMessage() for r in caplog.records if "represents_physical" in r.getMessage()]
+    assert reports == ["'represents_physical_electrode' is ignored by NEST (inputs ['a', 'b'])."]
 
 
 def test_node_set_warns_only_when_it_is_a_subset(tmp_path, caplog):

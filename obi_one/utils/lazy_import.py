@@ -1,11 +1,8 @@
-"""Resolve ``(module path, class name)`` references to classes on first use.
-
-Declaring a class by reference instead of importing it lets registries be plain data:
-the module holding the class is imported only when the class itself is needed.
-"""
+"""Import classes and optional-dependency modules only when they are first used."""
 
 from functools import cache
 from importlib import import_module
+from types import ModuleType
 
 type ClassRef = tuple[str, str]
 """A reference to a class as ``(module path, class name)``."""
@@ -29,3 +26,20 @@ def import_class(class_ref: ClassRef) -> type:
     """
     module, name = class_ref
     return getattr(import_module(module), name)
+
+
+def import_optional(module: str, *, extra: str) -> ModuleType:
+    """Import ``module``, which is provided by the obi-one ``extra``.
+
+    Raises:
+        ImportError: If the module is not installed. The message names the extra to install.
+    """
+    try:
+        return import_module(module)
+    except ImportError as err:
+        package = module.split(".", maxsplit=1)[0]
+        msg = (
+            f"This feature requires '{package}', which is not installed. "
+            f"Install the 'obi-one[{extra}]' extra."
+        )
+        raise ImportError(msg) from err

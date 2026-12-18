@@ -1,0 +1,79 @@
+{
+  "params": {
+    "model": [
+      "dv/dt = (g_L * (E_L - v) + g_L * Delta_T * exp((v - V_th) / Delta_T) - w_adapt + I_syn + I_inj) / C_m : volt (unless refractory)",
+      "dw_adapt/dt = (a * (v - E_L) - w_adapt) / tau_w : amp",
+      "dg_ex/dt = -g_ex / tau_syn_ex : siemens",
+      "dg_in/dt = -g_in / tau_syn_in : siemens",
+      "I_syn = g_ex * (E_ex - v) + g_in * (E_in - v) : amp",
+      "I_inj : amp",
+      "refractory_period : second",
+      "C_m : farad (constant)",
+      "g_L : siemens (constant)",
+      "E_L : volt (constant)",
+      "V_th : volt (constant)",
+      "V_reset : volt (constant)",
+      "a : siemens (constant)",
+      "b : amp (constant)",
+      "tau_w : second (constant)"
+    ],
+    "method": "euler",
+    "threshold": "v > V_peak",
+    "reset": "v = V_reset; w_adapt += b",
+    "refractory": "refractory_period"
+  },
+  "namespace": {
+    "Delta_T": [
+      2.0,
+      "mV"
+    ],
+    "V_peak": [
+      0.0,
+      "mV"
+    ],
+    "E_ex": [
+      0.0,
+      "mV"
+    ],
+    "E_in": [
+      -80.0,
+      "mV"
+    ],
+    "tau_syn_ex": [
+      1.739954948425293,
+      "ms"
+    ],
+    "tau_syn_in": [
+      6.0,
+      "ms"
+    ]
+  },
+  "dynamics_params": {
+    "C_m": "pF",
+    "g_L": "nS",
+    "E_L": "mV",
+    "V_th": "mV",
+    "V_reset": "mV",
+    "a": "nS",
+    "b": "pA",
+    "tau_w": "ms"
+  },
+  "initial": {
+    "w_adapt": [
+      0.0,
+      "pA"
+    ],
+    "g_ex": [
+      0.0,
+      "nS"
+    ],
+    "g_in": [
+      0.0,
+      "nS"
+    ],
+    "refractory_period": [
+      2.0,
+      "ms"
+    ]
+  }
+}

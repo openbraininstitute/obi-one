@@ -24,7 +24,7 @@ from tests.ui_schema.validate_block import (
     validate_hidden_refs_not_required,
     validate_type,
 )
-from tests.ui_schema.validators.shared import validate_string
+from tests.ui_schema.validators.shared import accepts_null, validate_string
 
 L = logging.getLogger()
 
@@ -83,10 +83,12 @@ def validate_config(form: dict, config_ref: str) -> None:
             }
 
         if root_element_schema.get(SchemaKey.UI_HIDDEN):
-            if "default" not in root_element_schema:
+            # The OpenAPI schema is dumped without `None` values, so a `null` default never
+            # appears in it: a nullable hidden element defaults to null.
+            if "default" not in root_element_schema and not accepts_null(root_element_schema):
                 msg = (
                     f"Validation error at {config_ref} {root_element}: hidden root elements"
-                    f" ('{SchemaKey.UI_HIDDEN}' is True) must have a 'default'."
+                    f" ('{SchemaKey.UI_HIDDEN}' is True) must have a 'default' or be nullable."
                 )
                 raise ValueError(msg)
             continue

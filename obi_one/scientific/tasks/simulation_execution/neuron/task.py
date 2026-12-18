@@ -1,4 +1,5 @@
 import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast, override
 
@@ -26,6 +27,7 @@ from obi_one.scientific.tasks.simulation_execution.task import SimulationExecuti
 from obi_one.types import SimulationBackend
 from obi_one.utils.benchmark import log_timing
 from obi_one.utils.filesystem import create_dir
+from obi_one.utils.process import visible_cpus
 
 if TYPE_CHECKING:
     from obi_one.scientific.library.memodel_circuit import MEModelCircuit
@@ -72,6 +74,7 @@ class NeuronSimulationExecutionTask(SimulationExecutionTask):
             parameters=simulation_parameters,
             results_dir=results_dir,
             simulation_backend=self.simulation_backend,
+            cpus=int(os.environ.get("JOB_CPUS") or 0) or visible_cpus(),
         )
 
 
