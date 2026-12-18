@@ -153,6 +153,17 @@ def _node_ids(simulation: bluepysnap.Simulation, node_set: str, population: str)
     return np.asarray(ids, dtype=np.int64)
 
 
+def _window(delay: float, duration: float, dt: float, n_total: int) -> tuple[int, int, int]:
+    """The steps of ``[delay, delay + duration)``: the first, the end and the end past the run.
+
+    Times are rounded to the nearest step, as by the NEST runner and the report writer, and not
+    ceiled, since e.g. ``(0.1 + 0.2) / 0.1 == 3.0000000000000004`` would end a step late.
+    """
+    first = round(delay / dt)
+    end = round((delay + duration) / dt)
+    return first, min(end, n_total), end
+
+
 class CurrentStimulator(ABC):
     def __init__(self, config: libsonata.SimulationConfig.InputBase) -> None:
         """Ibid."""
@@ -181,23 +192,21 @@ class CurrentStimulator(ABC):
 
 
 class Linear(CurrentStimulator):
-    """A continuous linear injection of current."""
+    """A continuous linear injection of current.
+
+    It is on over ``[delay, delay + duration)``, the window of `Pulse` and of the NEST runner,
+    and ramps from ``amp_start`` at ``delay`` towards ``amp_end`` at ``delay + duration``.
+    """
 
     def _get_currents(self, dt: float, simulation_length: float) -> np.ndarray:
         n_total = math.ceil(simulation_length / dt) + 1
         ret = np.zeros(n_total, dtype=np.float32)
-        n_delay = math.ceil(self.config.delay / dt)
-        if self.config.delay + self.config.duration <= simulation_length:
-            n_ramp = math.ceil((self.config.delay + self.config.duration) / dt) + 1
-            amp_end = self.config.amp_end
-        else:
-            n_ramp = math.ceil((simulation_length - self.config.delay) / dt) + 1
-            amp_end = self.config.amp_start + (
-                simulation_length - self.config.delay
-            ) / self.config.duration * (self.config.amp_end - self.config.amp_start)
-
-        n_ramp = min(n_ramp, n_total - n_delay)
-        ret[n_delay : (n_delay + n_ramp)] = np.linspace(self.config.amp_start, amp_end, n_ramp)
+        n_delay, n_end, n_full_end = _window(self.config.delay, self.config.duration, dt, n_total)
+        # Over the whole window, as NEST's ramp, so that a run that ends early cuts it.
+        fraction = np.arange(n_end - n_delay) / max(n_full_end - n_delay, 1)
+        ret[n_delay:n_end] = (
+            self.config.amp_start + (self.config.amp_end - self.config.amp_start) * fraction
+        )
         return ret
 
 
@@ -208,15 +217,17 @@ class Pulse(CurrentStimulator):
         n_total = math.ceil(simulation_length / dt) + 1
         ret = np.zeros(n_total, dtype=np.float32)
 
-        n_delay = math.ceil(self.config.delay / dt)
-        n_end = min(math.ceil((self.config.delay + self.config.duration) / dt), n_total)
-        pulse_samples = math.ceil(self.config.width / dt)
+        n_delay, n_end, _ = _window(self.config.delay, self.config.duration, dt, n_total)
+        pulse_samples = max(1, round(self.config.width / dt))
         # `frequency` is in hertz, so a pulse train repeats every 1000 / frequency milliseconds.
-        period_samples = math.ceil(MILLISECONDS_PER_SECOND / (self.config.frequency * dt))
+        period = MILLISECONDS_PER_SECOND / self.config.frequency
 
-        for start in range(n_delay, n_end, period_samples):
-            end = min(start + pulse_samples, n_end)
-            ret[start:end] = self.config.amp_start
+        # Each pulse starts at the step nearest its own time, so that a period which is not a
+        # multiple of `dt` does not drift, as in the NEST runner.
+        k = 0
+        while (start := max(round((self.config.delay + k * period) / dt), n_delay)) < n_end:
+            ret[start : min(start + pulse_samples, n_end)] = self.config.amp_start
+            k += 1
 
         return ret
 
@@ -230,8 +241,7 @@ class Sinusoidal(CurrentStimulator):
         n_total = math.ceil(simulation_length / dt) + 1
         ret = np.zeros(n_total, dtype=np.float32)
 
-        n_delay = math.ceil(self.config.delay / dt)
-        n_end = min(math.ceil((self.config.delay + self.config.duration) / dt), n_total)
+        n_delay, n_end, _ = _window(self.config.delay, self.config.duration, dt, n_total)
 
         # `frequency` is in hertz, so the time axis has to be seconds rather than milliseconds.
         t_seconds = np.arange(n_end - n_delay) * dt / MILLISECONDS_PER_SECOND
