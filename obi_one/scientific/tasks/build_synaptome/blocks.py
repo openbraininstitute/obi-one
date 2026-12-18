@@ -16,40 +16,45 @@ from obi_one.scientific.unions_and_references.synaptic_models import (
 
 
 class BlockGroup(StrEnum):
-    """Block groups for the Synapse Placement form."""
+    """Block groups for the Build Synaptome form."""
 
     INFO = "Info"
     POSTSYNAPTIC_NEURON = "Postsynaptic neuron"
+    SYNAPTOME_ASSEMBLY = "Synaptome assembly"
+    SYNAPSE_PLACEMENT = "Synapse placement"
     SYNAPTIC_PHYSIOLOGY = "Synaptic physiology"
-    SYNAPSE_GROUPS = "Synapse groups"
 
 
 class SynapticModelPlacer(Block):
-    """Places synapses with a given synaptic model on a single-cell morphology."""
+    """Choose where to place synapses and which synaptic model to use. Locations and models can be reused across groups."""  # ruff: ignore[line-too-long]
 
-    title: ClassVar[str] = "Synaptic model placer"
+    title: ClassVar[str] = "Synapse group"
 
-    synaptic_model: SynapticModelReference = Field(
-        title="Synaptic model",
-        description="Synaptic physiology model assigned to this incoming synapse group.",
-        json_schema_extra={
-            SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
-            SchemaKey.REFERENCE_TYPES: [SynapticModelReference.__name__],
-        },
-    )
     placement_strategy: MorphologyLocationsReference = Field(
-        title="Placement strategy",
+        title="Place synapses at",
         description=(
-            "Existing morphology-location block used to place this group's incoming synapses. "
-            "The number of locations corresponds to the number of synapses. Each location group "
-            "becomes a distinct presynaptic neuron, so a strategy with a group count (e.g. "
-            "Random Grouped Morphology Locations) sets how many presynaptic neurons the synapses "
-            "come from; strategies without one place every synapse from a single presynaptic "
-            "neuron."
+            "Morphology locations block that decides where this group's synapses go. One "
+            "synapse is placed at each location, so the number of synapses equals the block's "
+            "number of locations (or its number of explicit points). Locations on the soma are "
+            "not supported. Each location group becomes one presynaptic neuron. Grouped blocks "
+            "(for example Random grouped morphology locations) use their number of groups for "
+            "this. All other blocks give a single presynaptic neuron."
         ),
         json_schema_extra={
             SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
             SchemaKey.REFERENCE_TYPES: [MorphologyLocationsReference.__name__],
+        },
+    )
+    synaptic_model: SynapticModelReference = Field(
+        title="Using synaptic model",
+        description=(
+            "Synaptic model that sets the physiology of every synapse in this group (for "
+            "example conductance, delay and short-term plasticity). Defined in the Synaptic "
+            "models block."
+        ),
+        json_schema_extra={
+            SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
+            SchemaKey.REFERENCE_TYPES: [SynapticModelReference.__name__],
         },
     )
 

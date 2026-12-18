@@ -153,11 +153,12 @@ class ExplicitMorphologyLocations(MorphologyLocationsBlock):
         default=None,
         title="Explicit locations",
         description=(
-            "The exact points on the neuron to target. Click anywhere on the neuron in the 3D "
-            "view to add one, or type it in by hand. Each row is a single point: which branch "
-            "of the neuron it sits on, and how far along that branch it is — 0 is the start of "
-            "the branch, 1 is the end, 0.5 is halfway. Branch 0 is always the soma. At least "
-            "one point is required."
+            "The exact points on the neuron to target. Hover over the neuron in the 3D view to "
+            "preview the section and offset, then click to add a location, or type it in by "
+            "hand. While editing this block, click one of its own markers to remove that "
+            "location. Each row is a single point: which branch of the neuron it sits on, and "
+            "how far along that branch it is — 0 is the start of the branch, 1 is the end, 0.5 "
+            "is halfway. Branch 0 is always the soma. At least one point is required."
         ),
         json_schema_extra={
             SchemaKey.UI_ELEMENT: UIElement.MORPHOLOGY_LOCATION_SELECTION,

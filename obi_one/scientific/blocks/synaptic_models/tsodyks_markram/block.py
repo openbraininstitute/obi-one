@@ -76,11 +76,7 @@ class TsodyksMarkramSynapticModel(SynapticModelBase, abc.ABC):
     conductance_scale_factor_distribution: AllDistributionsReference | None = Field(
         default=None,
         title="Conductance scale factor distribution",
-        description=(
-            "Distribution of the conductance scale factor that multiplies the synaptic "
-            "conductance (g_syn) to allow for fitting of synaptic conductance values that are "
-            "outside of the range of the conductance distribution."
-        ),
+        description="Distribution of the conductance scale factor.",
         json_schema_extra={
             SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
             SchemaKey.REFERENCE_TYPES: [AllDistributionsReference.__name__],
@@ -317,6 +313,12 @@ class ExcitatoryTsodyksMarkramSynapticModel(TsodyksMarkramSynapticModel):
     # moment-matched from the notebook's mean/std (scale = std**2 / mean, shape = mean / scale);
     # truncated normals map onto NormalDistribution's mean/std/min/max.
     # https://github.com/openbraininstitute/connectome-manipulator/blob/main/examples/wire_connectome/WireConnectomeExample.ipynb
+    _field_descriptions: ClassVar[dict[str, str]] = {
+        "conductance_scale_factor_distribution": (
+            "Controls the NMDA component relative to AMPA. The value is the ratio of the "
+            "NMDA to the AMPA synaptic weight."
+        ),
+    }
     _parameter_defaults: ClassVar[dict[ReferenceTag, tuple[str, DistributionDefault]]] = {
         ReferenceTag.EXCITATORY_U_HILL_COEFFICIENT_DISTRIBUTION: (
             "u_hill_coefficient_distribution",
@@ -396,6 +398,13 @@ class InhibitoryTsodyksMarkramSynapticModel(TsodyksMarkramSynapticModel):
     # connectome-manipulator's WireConnectomeExample notebook, translated the same way (gamma
     # moment-matched from mean/std, truncated normals mapped onto NormalDistribution).
     # https://github.com/openbraininstitute/connectome-manipulator/blob/main/examples/wire_connectome/WireConnectomeExample.ipynb
+    _field_descriptions: ClassVar[dict[str, str]] = {
+        "conductance_scale_factor_distribution": (
+            "Controls the GABA-B component relative to GABA-A. A value of 0 disables the "
+            "GABA-B component, leaving GABA-A active. The value is the ratio of the GABA-B "
+            "to the GABA-A synaptic weight."
+        ),
+    }
     _parameter_defaults: ClassVar[dict[ReferenceTag, tuple[str, DistributionDefault]]] = {
         ReferenceTag.INHIBITORY_U_HILL_COEFFICIENT_DISTRIBUTION: (
             "u_hill_coefficient_distribution",

@@ -14,6 +14,7 @@ from obi_one.scientific.blocks.distributions.defaults import (
     DistributionDefault,
     resolve_distribution,
 )
+from obi_one.scientific.blocks.synaptic_models.default_text import describe_default_for_tooltip
 from obi_one.scientific.blocks.synaptic_models.domains import (
     ParameterDomain,
     clip_parameter_samples,
@@ -133,6 +134,10 @@ class SynapticModelBase(Block):
     # holds a factory and would not serialize.
     _parameter_defaults: ClassVar[dict[ReferenceTag, tuple[str, DistributionDefault]]] = {}
 
+    # Per-class replacement for a field's shared description, keyed by field name, for fields
+    # whose meaning differs between models. The "Model default: ..." line is appended after it.
+    _field_descriptions: ClassVar[dict[str, str]] = {}
+
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs) -> None:  # ruff: ignore[bad-dunder-method-name]
         """Stamp each field this model declares a default for with the tag that names it.
@@ -158,8 +163,14 @@ class SynapticModelBase(Block):
         super().__pydantic_init_subclass__(**kwargs)
         if not cls._parameter_defaults:
             return
-        for tag, (field_name, _default) in cls._parameter_defaults.items():
+        for tag, (field_name, default) in cls._parameter_defaults.items():
             field = cls.model_fields[field_name]
+            units = (field.json_schema_extra or {}).get(SchemaKey.UNITS)
+            # A new description string on this subclass's own FieldInfo: the parent's text is
+            # shared by every subclass, and each subclass has its own default.
+            default_text = describe_default_for_tooltip(default.create(), units)
+            description = cls._field_descriptions.get(field_name, field.description)
+            field.description = f"{description}\n\n{default_text}"
             field.json_schema_extra = {
                 **(field.json_schema_extra or {}),
                 SchemaKey.REFERENCE_TAG: tag,
