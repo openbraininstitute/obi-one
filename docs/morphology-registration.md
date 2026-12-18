@@ -55,7 +55,7 @@ Callers must read `lifecycle_status` rather than treating any 2xx as a valid mor
 The flag applies when the failure is a property of the file (a 422): it cannot be parsed, converted or analysed.
 Everything else is still an error regardless of the flag:
 
-- empty uploads, files over the size limit, unsupported file extensions and unusable file names → 400 `INVALID_REQUEST`, bad requests rather than bad morphologies; with `details` `null`
+- empty uploads, files over the size limit, unsupported file extensions and unusable file names → 400 `INVALID_REQUEST`, bad requests rather than bad morphologies, with `details` `null`; the 422s and other server errors have a list of `{type, loc, msg}` as `details`, except for a `DATABASE_CLIENT_ERROR`, which has no `details` or the `entity_id` described below
 - invalid metadata or an unknown referenced entity → 422
 - system errors during conversion or analysis → 500 (507 for a full disk), since these are server problems rather than anything wrong with the uploaded file
 
