@@ -1,6 +1,7 @@
 """Tests for app.services.doi_metadata — DOI metadata fetching."""
 
 import json
+import sys
 from http import HTTPStatus
 from unittest.mock import MagicMock
 
@@ -323,8 +324,12 @@ class TestStripJatsMarkup:
             "One.\n\nTwo and three."
         )
 
-    def test_text_without_markup_only_has_its_whitespace_collapsed(self):
-        assert strip_jats_markup("One.\n\nTwo &amp; three.  ") == "One. Two & three."
+    def test_plain_text_keeps_its_paragraphs(self):
+        assert strip_jats_markup("Line one.\n\nLine two.") == "Line one.\n\nLine two."
+        assert strip_jats_markup("A.\r\n  \r\nB.\n\n\n\nC.") == "A.\n\nB.\n\nC."
+
+    def test_plain_text_collapses_single_line_breaks_and_decodes_references(self):
+        assert strip_jats_markup("One.\nTwo &amp; three.  ") == "One. Two & three."
 
     def test_a_spaced_hyphen_after_a_marker_keeps_its_spaces(self):
         text = "<jats:p>worms<jats:sup>1</jats:sup> - sea<jats:sup>2</jats:sup> -3 units</jats:p>"
@@ -372,3 +377,265 @@ class TestStripJatsMarkup:
     )
     def test_no_text_returns_none(self, text):
         assert strip_jats_markup(text) is None
+
+
+MML = 'xmlns:mml="http://www.w3.org/1998/Math/MathML"'
+
+# As Springer deposits a formula: TeX first, then indented MathML (3.150 with a degree sign)
+SPRINGER_FORMULA = (
+    "<jats:inline-formula><jats:alternatives>"
+    "<jats:tex-math>$$3.150^\\circ $$</jats:tex-math>"
+    f"<mml:math {MML}>\n"
+    "  <mml:mrow>\n    <mml:mn>3.150</mml:mn>\n"
+    "    <mml:msup>\n      <mml:mrow/>\n      <mml:mo>\u2218</mml:mo>\n    </mml:msup>\n"
+    "  </mml:mrow>\n"
+    "</mml:math></jats:alternatives></jats:inline-formula>"
+)
+
+
+def _math(body: str) -> str:
+    return f"<jats:p><mml:math {MML}>{body}</mml:math></jats:p>"
+
+
+class TestStripFormulas:
+    def test_a_formula_with_tex_and_mathml_is_kept_once_as_tex(self):
+        text = f"<jats:p>decreased by {SPRINGER_FORMULA} versus</jats:p>"
+
+        assert strip_jats_markup(text) == "decreased by $$3.150^\\circ $$ versus"
+
+    def test_a_formula_without_an_alternatives_element_is_kept_once(self):
+        """IOP puts tex-math and math directly into inline-formula."""
+        text = (
+            "<jats:p>so <jats:inline-formula><jats:tex-math>$x^2$</jats:tex-math>"
+            f"<mml:math {MML}><mml:msup><mml:mi>x</mml:mi><mml:mn>2</mml:mn></mml:msup></mml:math>"
+            "<jats:inline-graphic xlink:href='x.gif'/></jats:inline-formula> holds</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "so $x^2$ holds"
+
+    def test_the_tex_is_kept_when_the_mathml_comes_first(self):
+        text = (
+            f"<jats:p><jats:alternatives><mml:math {MML}><mml:mi>x</mml:mi></mml:math>"
+            "<jats:tex-math>$y$</jats:tex-math></jats:alternatives></jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "$y$"
+
+    def test_the_mathml_is_kept_when_there_is_no_tex(self):
+        """PLOS gives a graphic and MathML."""
+        text = (
+            "<jats:p>of <jats:inline-formula><jats:alternatives>"
+            "<jats:graphic xlink:href='a.gif'/>"
+            f"<mml:math {MML}><mml:msub><mml:mi>H</mml:mi><mml:mn>2</mml:mn></mml:msub>"
+            "<mml:mi>O</mml:mi></mml:math></jats:alternatives></jats:inline-formula></jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "of H_2O"
+
+    def test_tex_without_mathml_is_kept(self):
+        text = (
+            "<jats:p>is <jats:inline-formula><jats:tex-math>$x$</jats:tex-math>"
+            "</jats:inline-formula>.</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "is $x$."
+
+    def test_empty_tex_falls_back_to_the_mathml(self):
+        text = (
+            "<jats:p><jats:alternatives><jats:tex-math> </jats:tex-math>"
+            f"<mml:math {MML}><mml:mi>y</mml:mi></mml:math></jats:alternatives></jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "y"
+
+    def test_a_formula_that_is_only_a_graphic_leaves_no_text(self):
+        text = (
+            "<jats:p>a <jats:inline-formula><jats:inline-graphic xlink:href='x'/>"
+            "</jats:inline-formula> b</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "a b"
+
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [
+            ("<mml:msup><mml:mi>x</mml:mi><mml:mn>2</mml:mn></mml:msup>", "x^2"),
+            ("<mml:msub><mml:mi>x</mml:mi><mml:mi>i</mml:mi></mml:msub>", "x_i"),
+            (
+                (
+                    "<mml:msup><mml:mi>x</mml:mi><mml:mrow><mml:mi>n</mml:mi><mml:mo>+</mml:mo>"
+                    "<mml:mn>1</mml:mn></mml:mrow></mml:msup>"
+                ),
+                "x^{n+1}",
+            ),
+            (
+                "<mml:msubsup><mml:mi>x</mml:mi><mml:mi>i</mml:mi><mml:mn>2</mml:mn></mml:msubsup>",
+                "x_i^2",
+            ),
+            ("<mml:mi>x</mml:mi><mml:mspace/><mml:mtext>for all</mml:mtext>", "x for all"),
+            ("<mml:mn>3</mml:mn><mml:mtext> cm</mml:mtext>", "3 cm"),
+            (
+                "<mml:mi>a</mml:mi><mml:mtext> and </mml:mtext><mml:mi>b</mml:mi>",
+                "a and b",
+            ),
+            ("<mml:mn>3</mml:mn><mml:mo>.</mml:mo><mml:mn>150</mml:mn>", "3.150"),
+            ("<mml:mstyle><mml:mi>x</mml:mi></mml:mstyle>", "x"),
+            ("<mml:msup><mml:mi>x</mml:mi></mml:msup>", "x"),
+            ("<mml:msup/>", ""),
+        ],
+        ids=[
+            "superscript",
+            "subscript",
+            "several_characters_in_braces",
+            "subsuperscript",
+            "space_between_tokens",
+            "mtext_keeps_its_edge_space",
+            "mtext_keeps_its_spaces_between_tokens",
+            "tokens_of_a_decimal_number",
+            "style_is_transparent",
+            "script_without_its_exponent",
+            "empty_script_element",
+        ],
+    )
+    def test_bare_mathml(self, body, expected):
+        assert strip_jats_markup(_math(body)) == (expected or None)
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "<mml:mfrac><mml:mn>1</mml:mn><mml:mn>2</mml:mn></mml:mfrac>",
+            "<mml:mfenced><mml:mn>1</mml:mn><mml:mn>2</mml:mn></mml:mfenced>",
+            "<mml:mroot><mml:mi>x</mml:mi><mml:mn>3</mml:mn></mml:mroot>",
+            "<mml:mover><mml:mi>V</mml:mi><mml:mo>\u02d9</mml:mo></mml:mover>",
+            "<mml:munderover><mml:mo>\u2211</mml:mo><mml:mi>i</mml:mi><mml:mi>n</mml:mi></mml:munderover>",
+            "<mml:mtable><mml:mtr><mml:mtd><mml:mn>1</mml:mn></mml:mtd></mml:mtr></mml:mtable>",
+            "<mml:semantics><mml:mi>x</mml:mi></mml:semantics>",
+            "<mml:mi>x</mml:mi><mml:mrow><mml:mfrac><mml:mn>1</mml:mn><mml:mn>2</mml:mn></mml:mfrac></mml:mrow>",
+        ],
+        ids=["fraction", "fences", "root", "accent", "limits", "table", "semantics", "nested"],
+    )
+    def test_mathml_with_an_unsupported_element_is_dropped(self, body):
+        assert strip_jats_markup(_math(body)) is None
+
+    def test_dropped_mathml_leaves_the_text_around_it(self):
+        text = (
+            f"<jats:p>a <mml:math {MML}><mml:mfrac><mml:mn>1</mml:mn><mml:mn>2</mml:mn>"
+            "</mml:mfrac></mml:math> b</jats:p>"
+        )
+        assert strip_jats_markup(text) == "a b"
+
+    def test_a_formula_keeps_its_tex_when_its_mathml_is_dropped(self):
+        text = (
+            "<jats:p><jats:alternatives><jats:tex-math>$\\frac{1}{2}$</jats:tex-math>"
+            f"<mml:math {MML}><mml:mfrac><mml:mn>1</mml:mn><mml:mn>2</mml:mn></mml:mfrac>"
+            "</mml:math></jats:alternatives></jats:p>"
+        )
+        assert strip_jats_markup(text) == "$\\frac{1}{2}$"
+
+    def test_an_unclosed_tex_ends_where_the_mathml_starts(self):
+        text = (
+            "<jats:p><jats:inline-formula><jats:tex-math>$x$"
+            f"<mml:math {MML}><mml:mi>y</mml:mi></mml:math></jats:inline-formula></jats:p>"
+        )
+        assert strip_jats_markup(text) == "$x$"
+
+    def test_less_than_sign_in_plain_text_keeps_the_paragraphs(self):
+        text = "p < 0.05 in A.\n\nSecond paragraph."
+        assert strip_jats_markup(text) == "p < 0.05 in A.\n\nSecond paragraph."
+
+    def test_mathml_tokens_are_joined_without_the_indentation_between_them(self):
+        body = "\n  <mml:mi>p</mml:mi>\n  <mml:mo>&lt;</mml:mo>\n  <mml:mn>0.05</mml:mn>\n"
+
+        assert strip_jats_markup(_math(body)) == "p<0.05"
+
+    def test_mathml_sits_in_the_text_around_it(self):
+        text = (
+            f"<jats:p>where <mml:math {MML}><mml:msup><mml:mi>x</mml:mi><mml:mn>2</mml:mn>"
+            "</mml:msup></mml:math> is large</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "where x^2 is large"
+
+    def test_a_superscript_in_a_formula_keeps_its_marker(self):
+        text = "<jats:p><jats:inline-formula>x<jats:sup>2</jats:sup></jats:inline-formula></jats:p>"
+
+        assert strip_jats_markup(text) == "x^2"
+
+    def test_a_formula_inside_a_superscript_is_part_of_it(self):
+        text = (
+            "<jats:p>10<jats:sup><jats:inline-formula><jats:tex-math>$-3$</jats:tex-math>"
+            "</jats:inline-formula></jats:sup> M</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "10^{$-3$} M"
+
+    def test_a_formula_in_a_dropped_title_is_dropped(self):
+        text = (
+            "<jats:title><jats:inline-formula><jats:tex-math>$x$</jats:tex-math>"
+            "</jats:inline-formula></jats:title><jats:p>Text.</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "Text."
+
+    def test_a_formula_in_a_section_title_is_kept(self):
+        text = (
+            "<jats:sec><jats:title>On <jats:inline-formula><jats:tex-math>$x$</jats:tex-math>"
+            "</jats:inline-formula></jats:title><jats:p>Text.</jats:p></jats:sec>"
+        )
+
+        assert strip_jats_markup(text) == "On $x$\n\nText."
+
+    def test_an_unclosed_formula_ends_with_its_paragraph(self):
+        text = "<jats:p>a <jats:inline-formula><jats:tex-math>$x$</jats:p><jats:p>next</jats:p>"
+
+        assert strip_jats_markup(text) == "a $x$\n\nnext"
+
+    def test_unclosed_mathml_is_written_as_far_as_it_goes(self):
+        text = (
+            f"<jats:p>a <jats:inline-formula><mml:math {MML}><mml:msup><mml:mi>x</mml:mi>"
+            "<mml:mn>2</mml:mn></jats:p><jats:p>b</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "a x^2\n\nb"
+
+    def test_a_closing_math_element_closes_the_elements_left_open_in_it(self):
+        text = _math("<mml:mrow><mml:mi>x</mml:mi><mml:mo>+</mml:mo><mml:mn>1")
+
+        assert strip_jats_markup(text) == "x+1"
+
+    def test_stray_closing_elements_in_and_after_a_formula_are_ignored(self):
+        text = (
+            "<jats:p>a</mml:mi></jats:inline-formula> <jats:inline-formula>"
+            f"<mml:math {MML}><mml:mi>x</mml:mi></mml:mn></mml:math>"
+            "</jats:inline-formula> b</jats:p>"
+        )
+
+        assert strip_jats_markup(text) == "a x b"
+
+    def test_deeply_nested_mathml_does_not_hit_the_recursion_limit(self):
+        depth = 1500
+        text = (
+            "<jats:p><math>"
+            + "<mrow>" * depth
+            + "<mi>x</mi>"
+            + "</mrow>" * depth
+            + "</math></jats:p>"
+        )
+        assert depth > sys.getrecursionlimit()
+        assert len(text) <= MAX_ABSTRACT_LENGTH
+
+        assert strip_jats_markup(text) == "x"
+
+    def test_a_formula_reaches_the_stored_abstract(self):
+        response = {
+            "message": {
+                **CROSSREF_RESPONSE_JSON["message"],
+                "abstract": f"<jats:p>decreased by {SPRINGER_FORMULA} versus</jats:p>",
+            }
+        }
+        http_client = MagicMock()
+        http_client.request.return_value = _make_response(200, response)
+
+        result = fetch_publication_metadata(doi=DOI, http_client=http_client)
+
+        assert result["abstract"] == "decreased by $$3.150^\\circ $$ versus"
