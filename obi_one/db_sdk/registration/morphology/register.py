@@ -1,12 +1,15 @@
 """Register cell morphologies with assets and morphometrics."""
 
 import logging
-import pathlib
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from entitysdk import Client
+from entitysdk.downloaders.cell_morphology import MORPHOLOGY_CONTENT_TYPES
+from entitysdk.exception import EntitySDKError
 from entitysdk.models import CellMorphology, MeasurementAnnotation
 from entitysdk.models.asset import Asset
 from entitysdk.models.measurement_annotation import MeasurementKind
@@ -17,9 +20,8 @@ from obi_one.scientific.library.morphology_measurement_annotation import compute
 L = logging.getLogger(__name__)
 
 EXTENSION_CONTENT_TYPE_MAP: dict[str, ContentType] = {
-    ".asc": ContentType.application_asc,
-    ".swc": ContentType.application_swc,
-    ".h5": ContentType.application_x_hdf5,
+    f".{file_format}": content_type
+    for file_format, content_type in MORPHOLOGY_CONTENT_TYPES.items()
 }
 
 
@@ -36,44 +38,54 @@ def upload_morphology_file(
     entity_id: UUID,
     file_path: Path,
     *,
+    file_name: str | None = None,
     asset_label: AssetLabel = AssetLabel.morphology,
 ) -> Asset:
-    """Upload a morphology file as an asset on the given entity."""
+    """Upload a morphology file as an asset on the given entity.
+
+    The asset is named ``file_name``, or after the file if it is not given. The content type is
+    taken from the extension of the file.
+    """
     content_type = _get_content_type(file_path.suffix)
     return client.upload_file(
         entity_id=entity_id,
         entity_type=CellMorphology,
         file_path=file_path,
         file_content_type=content_type,
+        file_name=file_name,
         asset_label=asset_label,
     )
 
 
-def upload_morphology_content(
+def upload_morphology_files(
     client: Client,
     entity_id: UUID,
-    file_name: str,
-    content: bytes,
+    file_paths: Iterable[Path],
     *,
+    file_stem: str | None = None,
     asset_label: AssetLabel = AssetLabel.morphology,
-) -> Asset:
-    """Upload morphology content (bytes) as an asset on the given entity."""
-    file_extension = pathlib.Path(file_name).suffix
-    content_type = _get_content_type(file_extension)
-    return client.upload_content(
-        entity_id=entity_id,
-        entity_type=CellMorphology,
-        file_content=content,
-        file_name=file_name,
-        file_content_type=content_type,
-        asset_label=asset_label,
-    )
+) -> list[Asset]:
+    """Upload several morphology files as assets on the given entity.
+
+    Each asset is named ``<file_stem><extension>``, or after its file if ``file_stem`` is not
+    given.
+    """
+    return [
+        upload_morphology_file(
+            client,
+            entity_id,
+            file_path,
+            file_name=None if file_stem is None else f"{file_stem}{file_path.suffix}",
+            asset_label=asset_label,
+        )
+        for file_path in file_paths
+    ]
 
 
 def register_morphometrics(
     client: Client,
     entity_id: UUID,
-    measurement_kinds: list[dict[str, Any]],
+    measurement_kinds: Iterable[MeasurementKind | dict[str, Any]],
 ) -> MeasurementAnnotation:
     """Register morphometric measurements for a CellMorphology entity."""
     measurement_annotation = MeasurementAnnotation(
@@ -87,6 +99,34 @@ def register_morphometrics(
     return client.register_entity(entity=measurement_annotation)
 
 
+class IncompleteMorphologyError(RuntimeError):
+    """A morphology left without all of its assets that could not be deleted either."""
+
+    def __init__(self, entity_id: UUID, error: Exception) -> None:
+        """Keep the id of the morphology to clean up and the error that left it incomplete."""
+        super().__init__(f"Registration failed and the entity was not removed: {error}")
+        self.entity_id = entity_id
+        self.error = error
+
+
+@contextmanager
+def delete_morphology_on_error(client: Client, entity_id: UUID) -> Generator[None]:
+    """Delete a registered morphology if the block fails, since it would be left incomplete.
+
+    The error of the block is re-raised. If the morphology cannot be deleted either, an
+    IncompleteMorphologyError with its id is raised instead, so that it can be cleaned up.
+    """
+    try:
+        yield
+    except Exception as err:
+        try:
+            client.delete_entity(entity_id=entity_id, entity_type=CellMorphology)
+        except EntitySDKError as delete_error:
+            L.exception("Could not remove morphology %s after a failed registration", entity_id)
+            raise IncompleteMorphologyError(entity_id, err) from delete_error
+        raise
+
+
 def register_morphology_with_assets_and_metrics(
     client: Client,
     morphology: CellMorphology,
@@ -95,26 +135,21 @@ def register_morphology_with_assets_and_metrics(
     metrics_source_path: Path | None = None,
     extra_assets: dict[AssetLabel, Path] | None = None,
 ) -> CellMorphology:
-    """Register a CellMorphology entity, upload assets, and compute metrics."""
+    """Register a CellMorphology entity, upload assets, and compute metrics.
+
+    The morphology is deleted again if an asset cannot be uploaded. A failure to compute or
+    register the morphometrics is only logged.
+    """
     registered_morphology = client.register_entity(entity=morphology)
     entity_id = registered_morphology.id
     if entity_id is None:
         msg = "Registered morphology entity has no id"
         raise RuntimeError(msg)
 
-    for file_path in morphology_files.values():
-        upload_morphology_file(client, entity_id, file_path)
-
-    if extra_assets:
-        for asset_label, file_path in extra_assets.items():
-            content_type = _get_content_type(file_path.suffix)
-            client.upload_file(
-                entity_id=entity_id,
-                entity_type=CellMorphology,
-                file_path=file_path,
-                file_content_type=content_type,
-                asset_label=asset_label,
-            )
+    with delete_morphology_on_error(client, entity_id):
+        upload_morphology_files(client, entity_id, morphology_files.values())
+        for asset_label, file_path in (extra_assets or {}).items():
+            upload_morphology_file(client, entity_id, file_path, asset_label=asset_label)
 
     analysis_path = metrics_source_path
     if analysis_path is None:

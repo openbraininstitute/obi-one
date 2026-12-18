@@ -1,18 +1,29 @@
+import re
 import shutil
+import unicodedata
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Set as AbstractSet
 from http import HTTPStatus
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from fastapi import UploadFile
 
 from app.errors import ApiError, ApiErrorCode
 
 MAX_FILE_SIZE = 128 * 1024 * 1024  # bytes
+# The longest file name most file systems accept.
+MAX_FILE_NAME_BYTES = 255
+# Characters a file name may not contain: control characters, line and paragraph separators, and
+# format characters, which are invisible and include the bidirectional overrides that can make a
+# name display with another extension.
+INVALID_FILE_NAME_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+# The zero-width non-joiner and joiner are format characters that some scripts (e.g. Persian)
+# need in words.
+ALLOWED_FORMAT_CHARACTERS = frozenset({"\u200c", "\u200d"})
 
 
 def _validate_file_extension(
-    filename: str | None, *, allowed_extensions: set[str], force_lower_case: bool
+    filename: str | None, *, allowed_extensions: AbstractSet[str], force_lower_case: bool
 ) -> str:
     """Validate the file name and extension."""
     if not filename:
@@ -54,12 +65,43 @@ def _validate_file_size(size: float | None, max_file_size: float) -> None:
         )
 
 
+def upload_base_name(filename: str | None) -> str:
+    """Return the base name of an uploaded file, whether the client sent a POSIX or a Windows path.
+
+    A 400 rejects a missing file name, and a base name without a usable stem (e.g. ``..swc``,
+    ``dir/.swc``), longer than a file name can be (``MAX_FILE_NAME_BYTES`` in UTF-8) or with an
+    invisible or control character (``INVALID_FILE_NAME_CATEGORIES``).
+    """
+    base_name = re.split(r"[/\\]", filename or "")[-1]
+    stem = PurePosixPath(base_name).stem
+    if (
+        not stem.strip()
+        or stem.startswith(".")
+        or len(base_name.encode()) > MAX_FILE_NAME_BYTES
+        or any(_is_invalid_file_name_character(char) for char in base_name)
+    ):
+        msg = f"Invalid file name: {filename!r}"
+        raise ApiError(
+            message=msg,
+            error_code=ApiErrorCode.INVALID_REQUEST,
+            http_status_code=HTTPStatus.BAD_REQUEST,
+        )
+    return base_name
+
+
+def _is_invalid_file_name_character(char: str) -> bool:
+    return (
+        unicodedata.category(char) in INVALID_FILE_NAME_CATEGORIES
+        and char not in ALLOWED_FORMAT_CHARACTERS
+    )
+
+
 def save_upload_file(
     upload_file: UploadFile,
     output_dir: Path,
     *,
     output_stem: str,
-    allowed_extensions: set[str],
+    allowed_extensions: AbstractSet[str],
     force_lower_case: bool,
     max_file_size: int = MAX_FILE_SIZE,
 ) -> Path:

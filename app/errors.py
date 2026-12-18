@@ -71,6 +71,16 @@ def _as_details(message: str) -> list[dict[str, Any]]:
     return [{"type": "value_error", "loc": ["body"], "msg": message}]
 
 
+def not_found_error(message: str) -> ApiError:
+    """A request for an entity that does not exist or that the user cannot see."""
+    return ApiError(
+        message=message,
+        error_code=ApiErrorCode.NOT_FOUND,
+        http_status_code=HTTPStatus.NOT_FOUND,
+        details=_as_details(message),
+    )
+
+
 def invalid_config_error(message: str) -> ApiError:
     """A request body that parsed but cannot be used."""
     return ApiError(

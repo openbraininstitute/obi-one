@@ -84,6 +84,33 @@ def test_get_identifiable_raises_when_id_missing():
         )
 
 
+def test_find_identifiable():
+    identifiable_id = uuid4()
+    resource = Mock(id=identifiable_id)
+    client = Mock()
+    client.search_entity.return_value.one_or_none.return_value = resource
+
+    result = test_module.find_identifiable(
+        client=client, identifiable_id=identifiable_id, identifiable_type=SimulationExecution
+    )
+
+    assert result is resource
+    client.search_entity.assert_called_once_with(
+        entity_type=SimulationExecution, query={"id": identifiable_id}
+    )
+
+
+def test_find_identifiable_returns_none_when_nothing_matches():
+    client = Mock()
+    client.search_entity.return_value.one_or_none.return_value = None
+
+    result = test_module.find_identifiable(
+        client=client, identifiable_id=uuid4(), identifiable_type=SimulationExecution
+    )
+
+    assert result is None
+
+
 def test_get_entity_asset_by_label(client, mock_entity_with_assets):
     """Test successful retrieval of config asset"""
     result = test_module.get_entity_asset_by_label(
