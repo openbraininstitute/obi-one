@@ -9,6 +9,7 @@ import entitysdk.exception
 import pytest
 from entitysdk.models.asset import Asset
 from entitysdk.models.cell_morphology import CellMorphology
+from entitysdk.result import IteratorResult
 from entitysdk.types import AssetLabel
 from pydantic import TypeAdapter, ValidationError
 
@@ -236,23 +237,76 @@ def test_get_not_found(client, morphology_json, monkeypatch):
 
     entity_id = uuid.uuid4()
     response = client.get(f"{ROUTE}/{entity_id}")
+    message = "No SWC asset on morphology (expected content type: application/swc)"
     assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.json() == {
-        "message": "No SWC asset on morphology (expected content type: application/swc)",
+        "message": message,
         "error_code": "INVALID_REQUEST",
         "details": None,
     }
 
 
-def test_get_sdk_error(client, monkeypatch):
+# The three metrics endpoints, as (method, path suffix after the morphology id).
+METRICS_ENDPOINTS = [
+    ("GET", ""),
+    ("GET", "/measurement-kinds"),
+    ("POST", "/register"),
+]
+
+
+def search_result(*entities) -> IteratorResult:
+    return IteratorResult(iter(entities))
+
+
+@pytest.mark.parametrize(("method", "suffix"), METRICS_ENDPOINTS)
+def test_unknown_morphology_is_not_found(client, monkeypatch, method, suffix):
     entitysdk_client_mock = make_sdk_client()
+    entitysdk_client_mock.get_entity.side_effect = entitysdk.exception.EntitySDKError("HTTP 404")
+    entitysdk_client_mock.search_entity.return_value = search_result()
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    entity_id = uuid.uuid4()
+
+    response = client.request(method, f"{ROUTE}/{entity_id}{suffix}")
+
+    message = f"Cell morphology {entity_id} not found."
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert response.json() == {
+        "message": message,
+        "error_code": "NOT_FOUND",
+        "details": [{"type": "value_error", "loc": ["body"], "msg": message}],
+    }
+    entitysdk_client_mock.search_entity.assert_called_once_with(
+        entity_type=CellMorphology, query={"id": entity_id}
+    )
+
+
+@pytest.mark.parametrize(("method", "suffix"), METRICS_ENDPOINTS)
+def test_get_sdk_error_of_an_existing_morphology(
+    client, morphology_json, monkeypatch, method, suffix
+):
+    entitysdk_client_mock = make_sdk_client()
+    entitysdk_client_mock.get_entity.side_effect = entitysdk.exception.EntitySDKError("SDK Error")
+    entitysdk_client_mock.search_entity.return_value = search_result(
+        CellMorphology.model_validate(morphology_json)
+    )
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
 
-    entity_id = uuid.uuid4()
-    entitysdk_client_mock.get_entity.side_effect = entitysdk.exception.EntitySDKError("SDK Error")
-    response = client.get(f"{ROUTE}/{entity_id}")
+    response = client.request(method, f"{ROUTE}/{uuid.uuid4()}{suffix}")
 
-    assert response.status_code == 500
+    assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert response.json()["error_code"] == "DATABASE_CLIENT_ERROR"
+    assert response.json()["message"] == "SDK Error"
+
+
+def test_get_sdk_error_when_the_lookup_fails_too(client, monkeypatch):
+    entitysdk_client_mock = make_sdk_client()
+    entitysdk_client_mock.get_entity.side_effect = entitysdk.exception.EntitySDKError("SDK Error")
+    entitysdk_client_mock.search_entity.side_effect = entitysdk.exception.EntitySDKError("down")
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+
+    response = client.get(f"{ROUTE}/{uuid.uuid4()}")
+
+    assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
     assert response.json()["error_code"] == "DATABASE_CLIENT_ERROR"
 
 
@@ -298,9 +352,10 @@ def test_register_morphology_metrics_no_h5_asset(client, morphology_json, monkey
 
     response = client.post(f"{ROUTE}/{entity_id}/register")
     assert response.status_code == HTTPStatus.BAD_REQUEST
+    message = "No H5 asset on morphology (expected content type: application/x-hdf5)"
     assert response.json() == {
         "error_code": "INVALID_REQUEST",
-        "message": "No H5 asset on morphology (expected content type: application/x-hdf5)",
+        "message": message,
         "details": None,
     }
 

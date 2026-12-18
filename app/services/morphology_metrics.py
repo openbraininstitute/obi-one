@@ -4,11 +4,12 @@ from uuid import UUID
 
 import entitysdk.client
 from entitysdk.downloaders.cell_morphology import MORPHOLOGY_CONTENT_TYPES
+from entitysdk.exception import EntitySDKError
 from entitysdk.models.cell_morphology import CellMorphology
 from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import AssetLabel
 
-from app.errors import ApiError, ApiErrorCode
+from app.errors import ApiError, ApiErrorCode, not_found_error
 from app.schemas.morphology_format import MorphologyFormat
 from app.schemas.morphology_metrics import (
     MorphologyMeasurementKindsPreview,
@@ -21,8 +22,28 @@ from app.services.morphology import (
     load_neurom_morphology,
     run_morphology_analysis,
 )
+from obi_one.db_sdk.db_sdk import find_identifiable
 from obi_one.db_sdk.registration.morphology.register import register_morphometrics
 from obi_one.scientific.library.morphology_metrics import MorphologyMetricsOutput
+
+
+def _get_morphology(cell_morphology_id: UUID, db_client: entitysdk.client.Client) -> CellMorphology:
+    """Get the morphology, failing the request with a 404 if there is none with this id.
+
+    entitysdk reports a missing entity like any other failed request, so a failure is followed by
+    a search for the id, which tells a morphology that does not exist (or that the user cannot
+    see) from a failure of the database client.
+    """
+    try:
+        return db_client.get_entity(entity_id=cell_morphology_id, entity_type=CellMorphology)
+    except EntitySDKError:
+        found = find_identifiable(
+            client=db_client, identifiable_id=cell_morphology_id, identifiable_type=CellMorphology
+        )
+        if found is not None:
+            raise
+    msg = f"Cell morphology {cell_morphology_id} not found."
+    raise not_found_error(msg)
 
 
 def fetch_morphology_asset(
@@ -38,7 +59,7 @@ def fetch_morphology_asset(
     Returns:
         The path of the file, named ``morphology.<format>`` whatever the stored asset name.
     """
-    morphology = db_client.get_entity(entity_id=cell_morphology_id, entity_type=CellMorphology)
+    morphology = _get_morphology(cell_morphology_id, db_client)
 
     expected_content_type = MORPHOLOGY_CONTENT_TYPES[morphology_format]
     asset = db_client.select_assets(
@@ -46,11 +67,12 @@ def fetch_morphology_asset(
         {"content_type": expected_content_type, "label": AssetLabel.morphology},
     ).first()
     if not asset:
+        msg = (
+            f"No {morphology_format.upper()} asset on morphology "
+            f"(expected content type: {expected_content_type})"
+        )
         raise ApiError(
-            message=(
-                f"No {morphology_format.upper()} asset on morphology "
-                f"(expected content type: {expected_content_type})"
-            ),
+            message=msg,
             error_code=ApiErrorCode.INVALID_REQUEST,
             http_status_code=HTTPStatus.BAD_REQUEST,
         )

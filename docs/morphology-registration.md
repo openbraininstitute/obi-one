@@ -78,6 +78,9 @@ Each one uses the asset with label `morphology` and the content type of the form
 
 | Failure | Response |
 | --- | --- |
+| No morphology with this id, or one the user cannot see | 404 `NOT_FOUND` |
 | No asset in the format | 400 `INVALID_REQUEST` |
 | The asset cannot be loaded or analysed, including a metric that needs a soma (`circularity`, `length_fraction_above_soma`) for a morphology without one, and `circularity` for a morphology whose points do not span an area on the xy plane (fewer than three distinct projected points, or all on a line) | 422 `INVALID_REQUEST` |
 | An entitysdk call fails | 500 `DATABASE_CLIENT_ERROR` |
+
+entitysdk reports a missing entity like any other failed request, so when fetching the morphology fails it is searched for by id: only when the search finds nothing is the response a 404.
