@@ -15,6 +15,19 @@ from app.endpoints.circuit_registration import register_circuit_endpoint
 from obi_one.utils.io import extract_tar_gz
 
 
+@pytest.fixture
+def _small_circuit():
+    """Size the asset-generation job for a small circuit, without reading circuit metrics."""
+    with patch(
+        "app.services.resource_estimation.circuit_registration_jobs.count_circuit_synapses",
+        return_value=1_000,
+    ):
+        yield
+
+
+pytestmark = pytest.mark.usefixtures("_small_circuit")
+
+
 class TestExtractArchive:
     def test_valid_tar_gz(self, tmp_path):
         # Create a tar.gz with a circuit_config.json inside
@@ -314,6 +327,7 @@ class TestTriggerAssetGenerationTask:
         assert (
             trigger_asset_generation_task(
                 ls_client=ls_client,
+                db_client=MagicMock(),
                 circuit_id=circuit_id,
                 project_id=project_id,
                 virtual_lab_id=virtual_lab_id,
@@ -345,6 +359,7 @@ class TestTriggerAssetGenerationTask:
         assert (
             trigger_asset_generation_task(
                 ls_client=ls_client,
+                db_client=MagicMock(),
                 circuit_id=uuid4(),
                 project_id=uuid4(),
                 virtual_lab_id=uuid4(),
@@ -373,6 +388,7 @@ class TestTriggerAssetGenerationTask:
         assert (
             trigger_asset_generation_task(
                 ls_client=ls_client,
+                db_client=MagicMock(),
                 circuit_id=uuid4(),
                 project_id=uuid4(),
                 virtual_lab_id=uuid4(),
@@ -399,6 +415,7 @@ class TestTriggerAssetGenerationTask:
         assert (
             trigger_asset_generation_task(
                 ls_client=ls_client,
+                db_client=MagicMock(),
                 circuit_id=uuid4(),
                 project_id=uuid4(),
                 virtual_lab_id=uuid4(),

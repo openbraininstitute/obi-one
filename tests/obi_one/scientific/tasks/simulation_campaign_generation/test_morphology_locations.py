@@ -14,24 +14,15 @@ from pydantic import ValidationError
 from obi_one.core.exception import ConfigValidationError, OBIONEError
 from obi_one.core.tuple import NamedTuple
 from obi_one.scientific.blocks.morphology_locations.base import MorphologyLocationsBlock
-from obi_one.scientific.blocks.morphology_locations.clustered import (
-    ClusteredGroupedMorphologyLocations,
-    ClusteredMorphologyLocations,
-    ClusteredPathDistanceMorphologyLocations,
-)
 from obi_one.scientific.blocks.morphology_locations.explicit import (
     ExplicitMorphologyLocations,
     MorphologyLocationPoint,
-)
-from obi_one.scientific.blocks.morphology_locations.path_distance import (
-    PathDistanceMorphologyLocations,
 )
 from obi_one.scientific.blocks.morphology_locations.per_neuron_explicit import (
     NeuronMorphologyLocationPoint,
     PerNeuronExplicitMorphologyLocations,
 )
 from obi_one.scientific.blocks.morphology_locations.random import (
-    RandomGroupedMorphologyLocations,
     RandomMorphologyLocations,
 )
 from obi_one.scientific.blocks.neuron_sets.id import BiophysicalPopulationIDNeuronSet
@@ -59,39 +50,14 @@ from obi_one.scientific.unions_and_references.morphology_locations import (
 
 from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest import (
     DEFAULT_BIOPHYSICAL_NODE_SET,
+    SMALL_MORPHOLOGY_LOCATIONS,
     build_config,
     generate,
+    locations_config,
     union_member_names,
 )
 
 MORPHOLOGY_POPULATION = "S1nonbarrel_neurons"
-
-MORPHOLOGY_LOCATIONS = {
-    "RandomMorphologyLocations": RandomMorphologyLocations(
-        random_seed=0, number_of_locations=3, section_types=(3, 4)
-    ),
-    "RandomGroupedMorphologyLocations": RandomGroupedMorphologyLocations(
-        random_seed=0, number_of_locations=4, n_groups=2, section_types=(3, 4)
-    ),
-    "ClusteredMorphologyLocations": ClusteredMorphologyLocations(
-        random_seed=0, number_of_locations=4, n_clusters=2, section_types=(3, 4)
-    ),
-    "ClusteredGroupedMorphologyLocations": ClusteredGroupedMorphologyLocations(
-        random_seed=0, number_of_locations=4, n_clusters=2, n_groups=2, section_types=(3, 4)
-    ),
-    "PathDistanceMorphologyLocations": PathDistanceMorphologyLocations(
-        random_seed=0, number_of_locations=3, section_types=(3, 4)
-    ),
-    "ClusteredPathDistanceMorphologyLocations": ClusteredPathDistanceMorphologyLocations(
-        random_seed=0, number_of_locations=4, n_clusters=2, section_types=(3, 4)
-    ),
-    "PerNeuronExplicitMorphologyLocations": PerNeuronExplicitMorphologyLocations(
-        locations=(
-            NeuronMorphologyLocationPoint(node_id=0, section_id=0, offset=0.0),
-            NeuronMorphologyLocationPoint(node_id=1, section_id=1, offset=0.5),
-        )
-    ),
-}
 
 EXPLICIT_LOCATIONS = ExplicitMorphologyLocations(
     locations=(
@@ -113,20 +79,21 @@ def _me_model_locations_config(me_model_config, locations, *, name="Locations"):
     )
 
 
-def _locations_config(circuit, locations, *, neuron_set=None, name="Locations"):
-    blocks: dict = {}
-    if neuron_set is not None:
-        blocks["Cell"] = neuron_set
-    blocks[name] = locations
-    blocks["Clamp"] = lambda: ConstantCurrentClampSomaticStimulus(
-        neuron_set=locations.ref, amplitude=0.2, duration=50.0
+@pytest.fixture
+def two_random_locations(generated_once, morphology_circuit):
+    """The shared generation of a clamp on two random locations."""
+    return generated_once(
+        ("two random locations",),
+        lambda: locations_config(
+            morphology_circuit,
+            RandomMorphologyLocations(random_seed=0, number_of_locations=2, section_types=(3, 4)),
+        ),
     )
-    return build_config(CircuitSimulationSingleConfig, circuit=circuit, blocks=blocks)
 
 
 class TestUnionCoverage:
     def test_every_circuit_selectable_morphology_location_block_is_exercised(self):
-        assert union_member_names(CircuitMorphologyLocationUnion) == set(MORPHOLOGY_LOCATIONS)
+        assert union_member_names(CircuitMorphologyLocationUnion) == set(SMALL_MORPHOLOGY_LOCATIONS)
 
     def test_explicit_locations_are_not_offered_for_circuits(self):
         """A section id names a different branch on every morphology in a multi-neuron circuit."""
@@ -187,7 +154,7 @@ class TestPerNeuronExplicitLocations:
                 NeuronMorphologyLocationPoint(node_id=0, section_id=1, offset=0.25),
             )
         )
-        config = _locations_config(morphology_circuit, locations)
+        config = locations_config(morphology_circuit, locations)
 
         result = generate(config, tmp_path)
 
@@ -205,7 +172,7 @@ class TestPerNeuronExplicitLocations:
                 NeuronMorphologyLocationPoint(node_id=1, section_id=1, offset=0.5),
             )
         )
-        config = _locations_config(morphology_circuit, locations)
+        config = locations_config(morphology_circuit, locations)
 
         result = generate(config, tmp_path)
 
@@ -216,7 +183,7 @@ class TestPerNeuronExplicitLocations:
         locations = PerNeuronExplicitMorphologyLocations(
             locations=(NeuronMorphologyLocationPoint(node_id=5, section_id=1, offset=0.5),)
         )
-        config = _locations_config(morphology_circuit, locations)
+        config = locations_config(morphology_circuit, locations)
 
         with pytest.raises(ConfigValidationError, match=r"node ids not in the simulated"):
             generate(config, tmp_path)
@@ -228,7 +195,7 @@ class TestPerNeuronExplicitLocations:
         locations = PerNeuronExplicitMorphologyLocations(
             locations=(NeuronMorphologyLocationPoint(node_id=0, section_id=99999, offset=0.5),)
         )
-        config = _locations_config(morphology_circuit, locations)
+        config = locations_config(morphology_circuit, locations)
 
         with pytest.raises(ConfigValidationError, match=r"Node 0 has no section 99999"):
             generate(config, tmp_path)
@@ -248,30 +215,22 @@ class TestPerNeuronExplicitLocations:
 
 
 class TestCompartmentSetGeneration:
-    @pytest.mark.parametrize("name", sorted(MORPHOLOGY_LOCATIONS))
-    def test_each_location_block_materialises(self, name, morphology_circuit, tmp_path):
-        locations = MORPHOLOGY_LOCATIONS[name].model_copy(deep=True)
-        config = _locations_config(morphology_circuit, locations)
-
-        result = generate(config, tmp_path)
+    @pytest.mark.parametrize("name", sorted(SMALL_MORPHOLOGY_LOCATIONS))
+    def test_each_location_block_materialises(self, name, generated_locations):
+        _, result = generated_locations(name)
 
         assert set(result.compartment_sets) == {"Locations"}
         assert result.compartment_sets["Locations"]["population"] == MORPHOLOGY_POPULATION
         assert len(result.compartment_sets["Locations"]["compartment_set"]) > 0
 
-    def test_compartment_set_file_is_written_and_referenced(self, morphology_circuit, tmp_path):
-        config = _locations_config(
-            morphology_circuit,
-            RandomMorphologyLocations(random_seed=0, number_of_locations=2, section_types=(3, 4)),
-        )
-
-        result = generate(config, tmp_path)
+    def test_compartment_set_file_is_written_and_referenced(self, two_random_locations):
+        _, result = two_random_locations
 
         assert (result.directory / "compartment_sets.json").exists()
         assert result.sonata_config["compartment_sets_file"] == "compartment_sets.json"
 
     def test_rows_are_node_id_section_id_offset_triples(self, morphology_circuit, tmp_path):
-        config = _locations_config(
+        config = locations_config(
             morphology_circuit,
             RandomMorphologyLocations(random_seed=0, number_of_locations=5, section_types=(3, 4)),
         )
@@ -285,7 +244,7 @@ class TestCompartmentSetGeneration:
 
     def test_rows_are_sorted_and_deduplicated(self, morphology_circuit, tmp_path):
         """``to_sonata_dict`` emits canonical SONATA order, not generation order."""
-        config = _locations_config(
+        config = locations_config(
             morphology_circuit,
             RandomMorphologyLocations(random_seed=0, number_of_locations=8, section_types=(3, 4)),
         )
@@ -342,13 +301,8 @@ class TestCompartmentSetGeneration:
 
 
 class TestStimulusRewriting:
-    def test_the_stimulus_targets_the_compartment_set(self, morphology_circuit, tmp_path):
-        config = _locations_config(
-            morphology_circuit,
-            RandomMorphologyLocations(random_seed=0, number_of_locations=2, section_types=(3, 4)),
-        )
-
-        result = generate(config, tmp_path)
+    def test_the_stimulus_targets_the_compartment_set(self, two_random_locations):
+        _, result = two_random_locations
 
         entry = result.inputs["Clamp_0"]
         assert entry["compartment_set"] == "Locations"
@@ -541,14 +495,14 @@ class TestTimeWindowRecording:
 
 
 class TestLocationTargeting:
-    def test_locations_without_a_neuron_set_use_the_default(self, morphology_circuit, tmp_path):
-        locations = RandomMorphologyLocations(
-            random_seed=0, number_of_locations=2, section_types=(3, 4)
+    def test_locations_without_a_neuron_set_use_the_default(self, two_random_locations):
+        assert (
+            RandomMorphologyLocations(
+                random_seed=0, number_of_locations=2, section_types=(3, 4)
+            ).neuron_set
+            is None
         )
-        assert locations.neuron_set is None
-        config = _locations_config(morphology_circuit, locations)
-
-        generate(config, tmp_path)
+        config, _ = two_random_locations
 
         assert config.morphology_locations["Locations"].neuron_set.block_name == (
             DEFAULT_BIOPHYSICAL_NODE_SET
@@ -588,7 +542,7 @@ class TestLocationTargeting:
 
     def test_section_types_restrict_where_locations_are_placed(self, morphology_circuit, tmp_path):
         """Section types 3 and 4 are basal and apical dendrite; the soma (1) is excluded."""
-        config = _locations_config(
+        config = locations_config(
             morphology_circuit,
             RandomMorphologyLocations(random_seed=0, number_of_locations=4, section_types=(3,)),
         )
@@ -606,7 +560,7 @@ class TestCompartmentSetErrors:
             task._materialize_location_targets()
 
     def test_a_renamed_compartment_set_is_refused(self, morphology_circuit, tmp_path):
-        config = _locations_config(
+        config = locations_config(
             morphology_circuit,
             RandomMorphologyLocations(random_seed=0, number_of_locations=2, section_types=(3, 4)),
         )

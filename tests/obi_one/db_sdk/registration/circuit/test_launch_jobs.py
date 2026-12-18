@@ -7,6 +7,7 @@ import pytest
 from entitysdk.types import EntityLifecycleStatus
 
 from obi_one.db_sdk.registration.circuit.launch_jobs import (
+    JobResources,
     submit_circuit_asset_generation_job,
     submit_circuit_validation_job,
 )
@@ -170,6 +171,64 @@ class TestSubmitCircuitJobs:
         assert "--force false" in job["inputs"]
         assert job["callbacks"] == []
         assert "image_type" not in job["resources"]
+
+    def test_jobs_use_given_resources(self):
+        resources = JobResources(cores=8, memory_gb=32, timelimit="13:00", extra_storage_gb=200)
+        ls_client = MagicMock()
+        ls_client.post.return_value = MagicMock(
+            is_success=True, json=MagicMock(return_value={"id": str(uuid4())})
+        )
+        circuit_id, project_id, virtual_lab_id = uuid4(), uuid4(), uuid4()
+
+        submit_circuit_validation_job(
+            ls_client=ls_client,
+            circuit_id=circuit_id,
+            project_id=project_id,
+            virtual_lab_id=virtual_lab_id,
+            api_url="http://localhost:8100",
+            compute_cell="cell_a",
+            resources=resources,
+        )
+        validation = ls_client.post.call_args[1]["json"]["resources"]
+        submit_circuit_asset_generation_job(
+            ls_client=ls_client,
+            circuit_id=circuit_id,
+            project_id=project_id,
+            virtual_lab_id=virtual_lab_id,
+            compute_cell="cell_a",
+            resources=resources,
+        )
+        asset_generation = ls_client.post.call_args[1]["json"]["resources"]
+
+        expected = {
+            "type": "machine",
+            "cores": 8,
+            "memory": 32,
+            "timelimit": "13:00",
+            "compute_cell": "cell_a",
+            "ephemeral_storage": 200,
+        }
+        assert validation == expected | {"image_type": "python_3_12_openmpi5_neuron9_neurodamus"}
+        assert asset_generation == expected
+
+    def test_default_resources_have_no_extra_storage(self):
+        ls_client = MagicMock()
+        ls_client.post.return_value = MagicMock(
+            is_success=True, json=MagicMock(return_value={"id": str(uuid4())})
+        )
+
+        submit_circuit_validation_job(
+            ls_client=ls_client,
+            circuit_id=uuid4(),
+            project_id=uuid4(),
+            virtual_lab_id=uuid4(),
+            api_url="http://localhost:8100",
+            compute_cell="cell_a",
+        )
+
+        resources = ls_client.post.call_args[1]["json"]["resources"]
+        assert (resources["cores"], resources["memory"], resources["timelimit"]) == (1, 8, "00:30")
+        assert "ephemeral_storage" not in resources
 
     @pytest.mark.parametrize(
         ("app_version", "expected_ref"),
