@@ -10,14 +10,20 @@ from unittest.mock import MagicMock, patch
 import entitysdk.client
 import numpy as np
 import pytest
+from entitysdk.exception import EntitySDKError
 from entitysdk.models import ElectricalCellRecording
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.application import api_error_handler, http_exception_handler
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
-from app.endpoints.validate_electrophysiology_protocol_nwb import router as nwb_router
-from app.errors import ApiErrorCode
+from app.endpoints.validate_electrophysiology_protocol_nwb import (
+    _make_json_compatible,
+    router as nwb_router,
+)
+from app.errors import ApiError, ApiErrorCode
 
 from tests.utils import DATA_DIR
 
@@ -27,22 +33,31 @@ READER = "app.endpoints.validate_electrophysiology_protocol_nwb.validate_all_nwb
 
 
 def get_error_code(response_json: dict) -> str:
-    """Safely retrieves the error code from a TestClient response."""
-    if isinstance(response_json.get("detail"), dict):
-        return response_json["detail"].get("code")
-    return response_json.get("code")
+    """The error code of the response envelope."""
+    return response_json["error_code"]
 
 
 def get_error_detail(response_json: dict) -> str:
-    """Safely retrieves the error detail message from a TestClient response."""
-    if isinstance(response_json.get("detail"), dict):
-        return response_json["detail"].get("detail")
-    return response_json.get("detail")
+    """The message of the response envelope."""
+    return response_json["message"]
+
+
+def assert_upload_error(response) -> None:
+    """An upload error is a 400 INVALID_REQUEST without details."""
+    body = response.json()
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert body["error_code"] == ApiErrorCode.INVALID_REQUEST
+    assert body["details"] is None
 
 
 @pytest.fixture
 def client():
-    app = FastAPI()
+    app = FastAPI(
+        exception_handlers={
+            ApiError: api_error_handler,
+            StarletteHTTPException: http_exception_handler,
+        }
+    )
     app.include_router(nwb_router)
     app.dependency_overrides[user_verified] = lambda: True
     return TestClient(app)
@@ -84,7 +99,7 @@ def test_validate_nwb_file_invalid_extension(client: TestClient):
 
     response = client.post(ROUTE, files=invalid_file)
 
-    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert_upload_error(response)
     assert get_error_code(response.json()) == ApiErrorCode.INVALID_REQUEST
     assert "Invalid file extension" in get_error_detail(response.json())
 
@@ -95,7 +110,7 @@ def test_validate_nwb_file_empty(client: TestClient):
     with patch(READER) as mock_reader:
         response = client.post(ROUTE, files=empty_file)
 
-    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert_upload_error(response)
     assert get_error_code(response.json()) == ApiErrorCode.INVALID_REQUEST
     assert "File size is 0" in get_error_detail(response.json())
     mock_reader.assert_not_called()
@@ -105,7 +120,7 @@ def test_validate_nwb_file_too_large(client: TestClient, valid_nwb_upload: dict)
     with patch("app.endpoints.validate_electrophysiology_protocol_nwb.MAX_FILE_SIZE", 4):
         response = client.post(ROUTE, files=valid_nwb_upload)
 
-    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert_upload_error(response)
     assert "exceeds the maximum size" in get_error_detail(response.json())
 
 
@@ -277,3 +292,62 @@ def test_inspect_electrophysiologyrecording_reader_fails(
     assert get_error_detail(response.json()) == (
         "NWB inspection failed: No supported reader could parse the file."
     )
+
+
+def test_inspect_electrophysiologyrecording_os_error_is_internal_error(
+    client: TestClient,
+    monkeypatch,
+):
+    recording = ElectricalCellRecording.model_validate(
+        json.loads((DATA_DIR / "electrical_cell_recording.json").read_bytes())
+    )
+    db_client = MagicMock(entitysdk.client.Client)
+    db_client.get_entity.return_value = recording
+    db_client.download_content.return_value = b"mock-nwb-data"
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: db_client)
+
+    with patch(
+        "app.endpoints.validate_electrophysiology_protocol_nwb.inspect_nwb_file_contents",
+        side_effect=OSError("disk failure"),
+    ):
+        response = client.get(f"{INSPECT_ROUTE}/{uuid.uuid4()}")
+
+    assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert get_error_code(response.json()) == "INTERNAL_ERROR"
+    assert "disk failure" in get_error_detail(response.json())
+
+
+@pytest.mark.parametrize("failing_call", ["get_entity", "download_content"])
+def test_inspect_electrophysiologyrecording_sdk_error_propagates(
+    client: TestClient,
+    monkeypatch,
+    failing_call,
+):
+    recording = ElectricalCellRecording.model_validate(
+        json.loads((DATA_DIR / "electrical_cell_recording.json").read_bytes())
+    )
+    db_client = MagicMock(entitysdk.client.Client)
+    db_client.get_entity.return_value = recording
+    getattr(db_client, failing_call).side_effect = EntitySDKError("not found")
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: db_client)
+
+    # The endpoint does not catch it. The global handler answers with a 500
+    # DATABASE_CLIENT_ERROR, and the test client re-raises the original exception.
+    with pytest.raises(EntitySDKError, match="not found"):
+        client.get(f"{INSPECT_ROUTE}/{uuid.uuid4()}")
+
+
+def test_make_json_compatible_converts_nested_numpy_values():
+    value = {
+        "array": np.array([1, 2]),
+        "scalar": np.float32(1.5),
+        "tuple": (np.int64(3), {"inner": np.array([[1.0]])}),
+        "plain": "text",
+    }
+
+    assert _make_json_compatible(value) == {
+        "array": [1, 2],
+        "scalar": 1.5,
+        "tuple": [3, {"inner": [[1.0]]}],
+        "plain": "text",
+    }

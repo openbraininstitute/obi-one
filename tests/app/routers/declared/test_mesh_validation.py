@@ -8,7 +8,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.application import api_error_handler, http_exception_handler
 from app.dependencies.auth import user_verified
 from app.endpoints.mesh_validation import (
     VALID_MESH_EXTENSIONS,
@@ -16,7 +18,7 @@ from app.endpoints.mesh_validation import (
     router as mesh_router,
     validate_mesh_reader,
 )
-from app.errors import ApiErrorCode
+from app.errors import ApiError, ApiErrorCode
 
 ROUTE = "/declared/test-mesh-file"
 READER = "app.endpoints.mesh_validation.validate_mesh_reader"
@@ -24,7 +26,17 @@ VALID_EXTENSIONS = sorted(VALID_MESH_EXTENSIONS)
 
 
 def get_error(response) -> dict:
-    return response.json()["detail"]
+    """The error code and message of the response envelope."""
+    body = response.json()
+    return {"code": body["error_code"], "detail": body["message"]}
+
+
+def assert_upload_error(response) -> None:
+    """An upload error is a 400 INVALID_REQUEST without details."""
+    body = response.json()
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert body["error_code"] == ApiErrorCode.INVALID_REQUEST
+    assert body["details"] is None
 
 
 def mesh_upload(filename: str, content: bytes = b"mesh-data") -> dict:
@@ -33,7 +45,12 @@ def mesh_upload(filename: str, content: bytes = b"mesh-data") -> dict:
 
 @pytest.fixture
 def client():
-    app = FastAPI()
+    app = FastAPI(
+        exception_handlers={
+            ApiError: api_error_handler,
+            StarletteHTTPException: http_exception_handler,
+        }
+    )
     app.include_router(mesh_router)
     app.dependency_overrides[user_verified] = lambda: True
     return TestClient(app)
@@ -72,7 +89,7 @@ def test_validate_mesh_file_upper_case_extension(client, seen_paths):
 def test_validate_mesh_file_invalid_extension(client):
     response = client.post(ROUTE, files=mesh_upload("bad.txt"))
 
-    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert_upload_error(response)
     assert get_error(response)["code"] == ApiErrorCode.INVALID_REQUEST
     assert "Invalid file extension" in get_error(response)["detail"]
 
@@ -80,7 +97,7 @@ def test_validate_mesh_file_invalid_extension(client):
 def test_validate_mesh_file_empty(client):
     response = client.post(ROUTE, files=mesh_upload("empty.obj", b""))
 
-    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert_upload_error(response)
     assert "File size is 0" in get_error(response)["detail"]
 
 
@@ -88,7 +105,7 @@ def test_validate_mesh_file_too_large(client):
     with patch("app.endpoints.mesh_validation.MAX_FILE_SIZE", 4):
         response = client.post(ROUTE, files=mesh_upload("big.glb", b"12345"))
 
-    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert_upload_error(response)
     assert "exceeds the maximum size" in get_error(response)["detail"]
 
 
