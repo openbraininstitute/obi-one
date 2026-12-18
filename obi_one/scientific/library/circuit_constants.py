@@ -63,8 +63,5 @@ class CircuitStatsLevelOfDetail(IntEnum):
     full = 3
 
 
-MAX_UNIQUE_VALUES = {
-    CircuitStatsLevelOfDetail.basic: 25,
-    CircuitStatsLevelOfDetail.advanced: 50,
-    CircuitStatsLevelOfDetail.full: 100,
-}
+# Properties with more unique values (e.g. morphology names) are left out of the metrics.
+MAX_UNIQUE_VALUES = 300
