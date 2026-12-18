@@ -174,8 +174,8 @@ def test_upload_base_name(filename, expected):
     ],
 )
 def test_upload_base_name_rejects_unusable_names(filename):
-    with pytest.raises(HTTPException) as excinfo:
+    with pytest.raises(ApiError) as excinfo:
         test_module.upload_base_name(filename)
 
-    assert excinfo.value.status_code == HTTPStatus.BAD_REQUEST
+    assert excinfo.value.http_status_code == HTTPStatus.BAD_REQUEST
     assert _detail_message(excinfo.value) == f"Invalid file name: {filename!r}"
