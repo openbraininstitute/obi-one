@@ -10,6 +10,7 @@ from entitysdk.exception import EntitySDKError
 from entitysdk.types import FetchFileStrategy
 
 from obi_one.scientific.library.circuit_constants import (
+    MAX_UNIQUE_VALUES,
     CircuitStatsLevelOfDetail,
     EdgePopulationType,
     NodePopulationType,
@@ -19,6 +20,8 @@ from obi_one.scientific.library.circuit_metrics import (
     _build_edge_populations,
     _build_node_populations,
     get_circuit_metrics,
+    number_of_nodes_per_unique_value_from_population,
+    unique_node_property_values_from_population,
 )
 
 TINY_CIRCUIT_DIR = Path("examples/data/tiny_circuits/N_10__top_nodes_dim6")
@@ -150,3 +153,33 @@ def test_temporary_asset_cleans_up_when_fetch_fails():
         pass
 
     assert not Path(temporary_asset.temp_dir.name).exists()
+
+
+class TestUniqueValueLimit:
+    @staticmethod
+    def _population(sizes: dict[str, int]):
+        pop = MagicMock()
+        pop.enumeration_names = set(sizes)
+        pop.enumeration_values.side_effect = lambda name: [
+            f"{name}_{i}" for i in range(sizes[name])
+        ]
+        pop.get_enumeration.side_effect = lambda name, _selection: list(range(sizes[name]))
+        return pop
+
+    def test_limit_does_not_depend_on_level_of_detail(self):
+        assert isinstance(MAX_UNIQUE_VALUES, int)
+        assert MAX_UNIQUE_VALUES >= 238  # subregion of the circuit that hit the old limit of 25
+
+    def test_properties_up_to_the_limit_are_kept(self):
+        pop = self._population({"subregion": 238, "mtype": 60})
+        values = unique_node_property_values_from_population(pop, MAX_UNIQUE_VALUES)
+        counts = number_of_nodes_per_unique_value_from_population(pop, MAX_UNIQUE_VALUES)
+        assert {name: len(v) for name, v in values.items()} == {"subregion": 238, "mtype": 60}
+        assert set(counts) == {"subregion", "mtype"}
+        assert set(counts["mtype"].values()) == {1}
+
+    def test_properties_above_the_limit_are_left_out(self):
+        pop = self._population({"morphology": MAX_UNIQUE_VALUES + 1, "mtype": 60})
+        values = unique_node_property_values_from_population(pop, MAX_UNIQUE_VALUES)
+        counts = number_of_nodes_per_unique_value_from_population(pop, MAX_UNIQUE_VALUES)
+        assert set(values) == set(counts) == {"mtype"}
