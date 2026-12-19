@@ -1,10 +1,11 @@
 import math
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
 from entitysdk.models import BrainLocation
 from entitysdk.types import EntityLifecycleStatus, RepairPipelineType
-from pydantic import BeforeValidator
+from pydantic import AliasChoices, BeforeValidator, Field, model_validator
 
 from app.schemas.base import Schema
 from obi_one.scientific.library.morphology_formats import MorphologyExtension
@@ -55,13 +56,30 @@ class MorphologyMetadata(Schema):
     name: str | None = None
     description: str | None = None
     authorized_public: bool = False
-    brain_location: BrainLocationInput = None
+    # core-web-app sends it as `location`, the name of the entity field.
+    brain_location: BrainLocationInput = Field(
+        default=None, validation_alias=AliasChoices("brain_location", "location")
+    )
     license_id: UUID | None = None
     subject_id: UUID | None = None
     brain_region_id: UUID | None = None
     cell_morphology_protocol_id: UUID
     repair_pipeline_state: RepairPipelineType | None = None
     published_in: str | None = None
+    experiment_date: datetime | None = None
+    contact_email: str | None = None
+    # Sent by core-web-app but not used: the project and virtual lab come from the request headers.
+    project_id: UUID | None = None
+    virtual_lab_id: UUID | None = None
     # Merged over DEFAULT_SINGLE_POINT_SOMA_BY_EXT.
     single_point_soma_by_ext: dict[MorphologyExtension, bool] | None = None
     store_if_invalid: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_two_locations(cls, data: Any) -> Any:
+        """Reject both names of the location, which would otherwise keep one silently."""
+        if isinstance(data, dict) and {"brain_location", "location"} <= data.keys():
+            msg = "Give the location as brain_location or location, not both"
+            raise ValueError(msg)
+        return data

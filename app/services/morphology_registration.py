@@ -89,6 +89,8 @@ def build_morphology(
         license=_find_optional_reference(client, License, metadata.license_id, "license_id"),
         repair_pipeline_state=metadata.repair_pipeline_state,
         published_in=metadata.published_in,
+        experiment_date=metadata.experiment_date,
+        contact_email=metadata.contact_email,
         legacy_id=None,
         lifecycle_status=EntityLifecycleStatus.active,
     )

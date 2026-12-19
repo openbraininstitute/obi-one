@@ -18,9 +18,10 @@ The request is `multipart/form-data` with two fields:
 | --- | --- |
 | `cell_morphology_protocol_id` | Required. A missing or malformed id is rejected with a 422 by request validation, before the upload is saved; an unknown protocol is rejected with a 422 before the file is processed |
 | `name` | Defaults to `Morphology: <file name without extension>` |
-| `description`, `authorized_public`, `published_in`, `repair_pipeline_state` | Copied to the entity |
+| `description`, `authorized_public`, `published_in`, `repair_pipeline_state`, `experiment_date`, `contact_email` | Copied to the entity |
 | `subject_id`, `brain_region_id`, `license_id` | Optional. Resolved to entities before the file is processed; a malformed or unknown id is rejected with a 422, and a lookup that fails (e.g. a network error) is a 500 `DATABASE_CLIENT_ERROR` |
-| `brain_location` | `[x, y, z]` or `{"x": …, "y": …, "z": …}`. Any other length, or a coordinate that is not a finite number (including `true`, `"1"`, `NaN` and `Infinity`), is rejected with a 422 |
+| `brain_location` | `[x, y, z]` or `{"x": …, "y": …, "z": …}`, also accepted as `location` (the name core-web-app sends); both names together are rejected with a 422. Any other length, or a coordinate that is not a finite number (including `true`, `"1"`, `NaN` and `Infinity`), is rejected with a 422 |
+| `project_id`, `virtual_lab_id` | Accepted, as core-web-app sends them, and ignored: the project and virtual lab come from the request headers |
 | `single_point_soma_by_ext` | Whether to convert the soma to a single point, per target extension (`.swc`, `.h5` or `.asc`), merged over the defaults `{".swc": true, ".h5": false, ".asc": false}`. Any other key is rejected with a 422 |
 | `store_if_invalid` | See below. A request control, not stored on the entity |
 

@@ -10,6 +10,7 @@ targets.
 import json
 import tempfile
 import uuid
+from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -99,6 +100,8 @@ class SdkSpy:
             "brain_location": entity.location,
             "published_in": entity.published_in,
             "repair_pipeline_state": entity.repair_pipeline_state,
+            "experiment_date": entity.experiment_date,
+            "contact_email": entity.contact_email,
             "cell_morphology_protocol": entity.cell_morphology_protocol,
             "subject": entity.subject,
             "brain_region": entity.brain_region,
@@ -237,6 +240,8 @@ def test_metadata_is_forwarded_to_the_entity(client, sdk):
         "brain_location": [1.0, 2.0, 3.0],
         "published_in": "a paper",
         "repair_pipeline_state": "raw",
+        "experiment_date": "2026-12-01T00:00:00Z",
+        "contact_email": "someone@example.org",
     }
 
     post(client, "cell.swc", read_morphology(".swc"), metadata)
@@ -248,6 +253,83 @@ def test_metadata_is_forwarded_to_the_entity(client, sdk):
     assert fields["brain_location"] == BrainLocation(x=1.0, y=2.0, z=3.0)
     assert fields["published_in"] == "a paper"
     assert fields["repair_pipeline_state"] == "raw"
+    assert fields["experiment_date"] == datetime(2026, 12, 1, tzinfo=UTC)
+    assert fields["contact_email"] == "someone@example.org"
+
+
+# The metadata that core-web-app's cell morphology contribution sends (useCellMorphologyPipeline),
+# with every optional field filled in, and with only the required ones.
+CORE_WEB_APP_METADATA = {
+    "full": {
+        "name": "My cell",
+        "description": "A cell",
+        "brain_region_id": "44444444-4444-4444-4444-444444444444",
+        "cell_morphology_protocol_id": "11111111-1111-1111-1111-111111111111",
+        "subject_id": "55555555-5555-5555-5555-555555555555",
+        "license_id": "66666666-6666-6666-6666-666666666666",
+        "experiment_date": "2026-11-30T23:00:00.000Z",
+        "contact_email": "someone@example.org",
+        "published_in": "Some journal",
+        "location": {"x": 1, "y": 2, "z": 3},
+        "project_id": "77777777-7777-7777-7777-777777777777",
+        "virtual_lab_id": "88888888-8888-8888-8888-888888888888",
+        "repair_pipeline_state": "raw",
+        "store_if_invalid": True,
+    },
+    "minimal": {
+        "name": "My cell",
+        "description": "A cell",
+        "brain_region_id": "44444444-4444-4444-4444-444444444444",
+        "cell_morphology_protocol_id": "11111111-1111-1111-1111-111111111111",
+        "subject_id": "55555555-5555-5555-5555-555555555555",
+        "license_id": "66666666-6666-6666-6666-666666666666",
+        "contact_email": None,
+        "location": None,
+        "project_id": "77777777-7777-7777-7777-777777777777",
+        "virtual_lab_id": "88888888-8888-8888-8888-888888888888",
+        "store_if_invalid": True,
+    },
+}
+
+
+def test_core_web_app_metadata_is_registered_with_its_fields(client, sdk):
+    response = post(
+        client, "MyCell.swc", read_morphology(".swc"), json.dumps(CORE_WEB_APP_METADATA["full"])
+    )
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["lifecycle_status"] == EntityLifecycleStatus.active
+    fields = sdk.registered[0][0]
+    assert fields["brain_location"] == BrainLocation(x=1.0, y=2.0, z=3.0)
+    assert fields["experiment_date"] == datetime(2026, 11, 30, 23, tzinfo=UTC)
+    assert fields["contact_email"] == "someone@example.org"
+    assert fields["published_in"] == "Some journal"
+
+
+def test_core_web_app_metadata_without_optional_fields_is_registered(client, sdk):
+    response = post(
+        client, "MyCell.swc", read_morphology(".swc"), json.dumps(CORE_WEB_APP_METADATA["minimal"])
+    )
+
+    assert response.status_code == HTTPStatus.OK
+    fields = sdk.registered[0][0]
+    assert fields["brain_location"] is None
+    assert fields["experiment_date"] is None
+    assert fields["contact_email"] is None
+
+
+def test_location_and_brain_location_together_are_rejected(client, sdk):
+    location = {"x": 1, "y": 2, "z": 3}
+    response = post(
+        client,
+        "cell.swc",
+        read_morphology(".swc"),
+        {"location": location, "brain_location": location},
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert "brain_location or location, not both" in response.json()["details"][0]["msg"]
+    assert sdk.registered == []
 
 
 def test_referenced_entities_are_fetched_by_id(client, sdk):
