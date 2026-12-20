@@ -73,9 +73,6 @@ class MorphologyMetadata(Schema):
     # Sent by core-web-app but not used: the project and virtual lab come from the request headers.
     project_id: UUID | None = None
     virtual_lab_id: UUID | None = None
-    # Sent by UploadScripts but not used, as on main: the species and strain are the subject's.
-    species_id: str | None = None
-    strain_id: str | None = None
     # Merged over DEFAULT_SINGLE_POINT_SOMA_BY_EXT.
     single_point_soma_by_ext: dict[MorphologyExtension, bool] | None = None
     store_if_invalid: bool = False

@@ -332,19 +332,6 @@ def test_location_and_brain_location_together_are_rejected(client, sdk):
     assert sdk.registered == []
 
 
-def test_upload_scripts_species_and_strain_ids_are_accepted(client, sdk):
-    # UploadScripts sends them; as on main they are ignored, the subject carries the species.
-    response = post(
-        client,
-        "cell.swc",
-        read_morphology(".swc"),
-        {"species_id": str(uuid.uuid4()), "strain_id": str(uuid.uuid4())},
-    )
-
-    assert response.status_code == HTTPStatus.OK, response.json()
-    assert len(sdk.registered) == 1
-
-
 @pytest.mark.parametrize("experiment_date", ["30/11/2026", ""])
 def test_malformed_experiment_date_is_rejected(client, sdk, experiment_date):
     response = post(
@@ -816,11 +803,13 @@ def test_non_finite_brain_location_is_rejected(client, sdk, temp_root, coordinat
     assert list(temp_root.iterdir()) == []
 
 
-def test_unknown_metadata_field_is_rejected(client, sdk):
-    response = post(client, "cell.swc", read_morphology(".swc"), {"subjectid": str(uuid.uuid4())})
+# species_id and strain_id were accepted and never used on main: the species is the subject's.
+@pytest.mark.parametrize("field", ["subjectid", "species_id", "strain_id"])
+def test_unknown_metadata_field_is_rejected(client, sdk, field):
+    response = post(client, "cell.swc", read_morphology(".swc"), {field: str(uuid.uuid4())})
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-    assert response.json()["details"][0]["loc"] == ["body", "metadata", "subjectid"]
+    assert response.json()["details"][0]["loc"] == ["body", "metadata", field]
     assert sdk.registered == []
 
 

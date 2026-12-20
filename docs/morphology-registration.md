@@ -12,7 +12,7 @@ tags:
 The request is `multipart/form-data` with two fields:
 
 - `file`: the neuron file. The extension is case-insensitive and the size limit is 128 MB. Only the base name of the file is kept, so a client that sends a path (`dir/cell.swc`, `C:\dir\cell.swc`) gets `cell.swc`; it names the original asset and, without its extension, the converted ones. A base name without a usable stem (`..swc`, `.cell.swc`, `dir\.swc`, ` .swc`), longer than 255 bytes in UTF-8, or with a control character, a line or paragraph separator or an invisible format character (such as a bidirectional override, which can make a name display with another extension; the zero-width joiner and non-joiner are allowed) is rejected with a 400. The name is only used for the entity and its assets: the files are written to disk under a fixed name.
-- `metadata`: required JSON object. Unknown fields are rejected with a 422, so that a misspelled field is not silently ignored.
+- `metadata`: required JSON object. Unknown fields are rejected with a 422, so that a misspelled field is not silently ignored. This includes `species_id` and `strain_id`, which a morphology does not have: its species and strain are those of its subject, given as `subject_id`.
 
 | `metadata` field | Notes |
 | --- | --- |
@@ -22,7 +22,6 @@ The request is `multipart/form-data` with two fields:
 | `subject_id`, `brain_region_id`, `license_id` | Optional. Resolved to entities before the file is processed; a malformed or unknown id is rejected with a 422, and a lookup that fails (e.g. a network error) is a 500 `DATABASE_CLIENT_ERROR` |
 | `brain_location` | `[x, y, z]` or `{"x": …, "y": …, "z": …}`, also accepted as `location` (the name core-web-app sends); both names together are rejected with a 422. Any other length, or a coordinate that is not a finite number (including `true`, `"1"`, `NaN` and `Infinity`), is rejected with a 422 |
 | `project_id`, `virtual_lab_id` | Accepted, as core-web-app sends them, and ignored: the project and virtual lab come from the request headers. A value that is not a UUID is rejected with a 422 |
-| `species_id`, `strain_id` | Accepted, as UploadScripts sends them, and ignored as on `main`: the species and strain are those of the subject |
 | `single_point_soma_by_ext` | Whether to convert the soma to a single point, per target extension (`.swc`, `.h5` or `.asc`), merged over the defaults `{".swc": true, ".h5": false, ".asc": false}`. Any other key is rejected with a 422 |
 | `store_if_invalid` | See below. A request control, not stored on the entity |
 
