@@ -7,7 +7,6 @@ from app.errors import (
     ApiErrorCode,
     internal_error,
     invalid_config_error,
-    not_found_error,
 )
 
 
@@ -26,7 +25,6 @@ def test_api_error_repr_and_str():
 @pytest.mark.parametrize(
     ("factory", "error_code", "status"),
     [
-        (not_found_error, ApiErrorCode.NOT_FOUND, HTTPStatus.NOT_FOUND),
         (invalid_config_error, ApiErrorCode.INVALID_REQUEST, HTTPStatus.UNPROCESSABLE_ENTITY),
         (internal_error, ApiErrorCode.INTERNAL_ERROR, HTTPStatus.INTERNAL_SERVER_ERROR),
     ],

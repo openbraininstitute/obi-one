@@ -10,7 +10,7 @@ from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import AssetLabel
 from entitysdk.utils.http import HTTPStatusError
 
-from app.errors import ApiError, ApiErrorCode, not_found_error
+from app.errors import ApiError, ApiErrorCode
 from app.schemas.morphology_format import MorphologyFormat
 from app.schemas.morphology_metrics import (
     MorphologyMeasurementKindsPreview,
@@ -40,7 +40,11 @@ def _get_morphology(cell_morphology_id: UUID, db_client: entitysdk.client.Client
         if not _is_not_found(err):
             raise
         msg = f"Cell morphology {cell_morphology_id} not found."
-        raise not_found_error(msg) from err
+        raise ApiError(
+            message=msg,
+            error_code=ApiErrorCode.NOT_FOUND,
+            http_status_code=HTTPStatus.NOT_FOUND,
+        ) from err
 
 
 def _is_not_found(error: EntitySDKError) -> bool:

@@ -282,7 +282,7 @@ def test_unknown_morphology_is_not_found(client, monkeypatch, method, suffix):
     assert response.json() == {
         "message": message,
         "error_code": "NOT_FOUND",
-        "details": [{"type": "value_error", "loc": ["body"], "msg": message}],
+        "details": None,
     }
     entitysdk_client_mock.search_entity.assert_not_called()
 
