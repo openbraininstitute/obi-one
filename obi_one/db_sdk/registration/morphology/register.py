@@ -15,6 +15,7 @@ from entitysdk.models.asset import Asset
 from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import AssetLabel, ContentType, MeasurableEntity
 
+from obi_one.core.exception import OBIONEError
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 
 L = logging.getLogger(__name__)
@@ -99,7 +100,7 @@ def register_morphometrics(
     return client.register_entity(entity=measurement_annotation)
 
 
-class IncompleteMorphologyError(RuntimeError):
+class IncompleteMorphologyError(OBIONEError):
     """A morphology left without all of its assets that could not be deleted either."""
 
     def __init__(self, entity_id: UUID, error: Exception) -> None:

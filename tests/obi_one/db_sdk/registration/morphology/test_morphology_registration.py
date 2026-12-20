@@ -7,6 +7,7 @@ from entitysdk.exception import EntitySDKError
 from entitysdk.models import MeasurementAnnotation
 from entitysdk.types import AssetLabel
 
+from obi_one.core.exception import OBIONEError
 from obi_one.db_sdk.registration.morphology import (
     register as register_module,
     register_morphology_with_assets_and_metrics,
@@ -155,6 +156,7 @@ class TestDeleteMorphologyOnError:
         ):
             raise error
 
+        assert isinstance(excinfo.value, OBIONEError)
         assert excinfo.value.entity_id == entity_id
         assert excinfo.value.error is error
         assert excinfo.value.__cause__ is delete_error
