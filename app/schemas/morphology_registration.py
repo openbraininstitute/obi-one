@@ -23,7 +23,7 @@ def _position_to_brain_location(value: Any) -> Any:
     """
     if isinstance(value, list | tuple):
         if len(value) != 3:  # ruff: ignore[magic-value-comparison]
-            msg = "brain_location must be a list of 3 coordinates [x, y, z]"
+            msg = "The location must be a list of 3 coordinates [x, y, z]"
             raise ValueError(msg)
         value = dict(zip("xyz", value, strict=True))
     if isinstance(value, dict) and not all(
@@ -31,7 +31,7 @@ def _position_to_brain_location(value: Any) -> Any:
         for axis, coordinate in value.items()
         if axis in {"x", "y", "z"}
     ):
-        msg = "brain_location coordinates must be finite numbers"
+        msg = "The location coordinates must be finite numbers"
         raise ValueError(msg)
     return value
 
@@ -58,7 +58,9 @@ class MorphologyMetadata(Schema):
     authorized_public: bool = False
     # core-web-app sends it as `location`, the name of the entity field.
     brain_location: BrainLocationInput = Field(
-        default=None, validation_alias=AliasChoices("brain_location", "location")
+        default=None,
+        validation_alias=AliasChoices("brain_location", "location"),
+        description="Also accepted as `location`; both names together are rejected.",
     )
     license_id: UUID | None = None
     subject_id: UUID | None = None
@@ -71,6 +73,9 @@ class MorphologyMetadata(Schema):
     # Sent by core-web-app but not used: the project and virtual lab come from the request headers.
     project_id: UUID | None = None
     virtual_lab_id: UUID | None = None
+    # Sent by UploadScripts but not used, as on main: the species and strain are the subject's.
+    species_id: str | None = None
+    strain_id: str | None = None
     # Merged over DEFAULT_SINGLE_POINT_SOMA_BY_EXT.
     single_point_soma_by_ext: dict[MorphologyExtension, bool] | None = None
     store_if_invalid: bool = False

@@ -332,6 +332,39 @@ def test_location_and_brain_location_together_are_rejected(client, sdk):
     assert sdk.registered == []
 
 
+def test_upload_scripts_species_and_strain_ids_are_accepted(client, sdk):
+    # UploadScripts sends them; as on main they are ignored, the subject carries the species.
+    response = post(
+        client,
+        "cell.swc",
+        read_morphology(".swc"),
+        {"species_id": str(uuid.uuid4()), "strain_id": str(uuid.uuid4())},
+    )
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert len(sdk.registered) == 1
+
+
+@pytest.mark.parametrize("experiment_date", ["30/11/2026", ""])
+def test_malformed_experiment_date_is_rejected(client, sdk, experiment_date):
+    response = post(
+        client, "cell.swc", read_morphology(".swc"), {"experiment_date": experiment_date}
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["details"][0]["loc"][-1] == "experiment_date"
+    assert sdk.registered == []
+
+
+def test_location_errors_do_not_name_brain_location(client):
+    response = post(client, "cell.swc", read_morphology(".swc"), {"location": [1, 2]})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["details"][0]["msg"] == (
+        "Value error, The location must be a list of 3 coordinates [x, y, z]"
+    )
+
+
 def test_referenced_entities_are_fetched_by_id(client, sdk):
     ids = {
         "subject_id": str(uuid.uuid4()),
