@@ -24,6 +24,7 @@ from bluepyemodel.preprocessing.schemas import (
     SectionListChoice,
     SectionListDefinition,
 )
+from entitysdk.types import FetchFileStrategy
 from pydantic import ValidationError
 
 from obi_one.core.deserialize import deserialize_obi_object_from_json_data
@@ -573,8 +574,10 @@ def test_feature_and_morphology_staging_write_expected_paths(tmp_path):
             del db_client
             return self
 
-    def fetch_assets(entity, selection, output_path):
+    def fetch_assets(entity, selection, output_path, strategy):
         del entity, selection
+        # BluePyEModel rejects a linked morphology when the e-model has an iteration tag.
+        assert strategy == FetchFileStrategy.copy_or_download
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("1  soma  0 0 0 1 -1\\n", encoding="utf-8")
