@@ -9,7 +9,7 @@ from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.units import Units
 from obi_one.scientific.blocks.stimuli.spike.base import SpikeStimulus
 from obi_one.scientific.library.constants import (
-    MAX_POISSON_SPIKE_LIMIT,
+    MAX_REPEATING_SYNCHRONOUS_SPIKE_LIMIT,
     MIN_NON_NEGATIVE_FLOAT_VALUE,
 )
 
@@ -37,8 +37,12 @@ class RepeatingSynchronousSpikeStimulus(SpikeStimulus, abc.ABC):
         repetitions = self.number_of_repetitions
         start_times = self._offset_timestamps()
 
-        if repetitions * len(start_times) * len(source_gids) > MAX_POISSON_SPIKE_LIMIT:  # ty:ignore[unsupported-operator]
-            msg = f"Repeated synchronous spikes exceed the maximum of {MAX_POISSON_SPIKE_LIMIT}!"
+        n_spikes = repetitions * len(start_times) * len(source_gids)
+        if n_spikes > MAX_REPEATING_SYNCHRONOUS_SPIKE_LIMIT:  # ty:ignore[unsupported-operator]
+            msg = (
+                "Repeated synchronous spikes exceed the maximum of "
+                f"{MAX_REPEATING_SYNCHRONOUS_SPIKE_LIMIT}!"
+            )
             raise ConfigValidationError(msg)
 
         train_length = (repetitions - 1) * interval  # ty:ignore[unsupported-operator]

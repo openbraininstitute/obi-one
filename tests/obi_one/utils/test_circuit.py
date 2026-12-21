@@ -577,6 +577,7 @@ def _register_and_get_scale(scale_override):
             target_simulator="NEURON",
             scale_override=scale_override,
             dry_run=False,
+            skip_validation=True,
         )
 
     return client.register_entity.call_args.args[0].scale

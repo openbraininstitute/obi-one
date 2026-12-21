@@ -16,10 +16,9 @@ from obi_one.utils.circuit_customization.staging import (
     _apply_file_overrides,
     _apply_node_sets_override,
     _copy_into,
-    _network_file_names,
+    _network_file_paths,
     _remove_stale_network_files,
     _replace_file,
-    _resolve_hoc_dir,
     _resolve_mod_dir,
     _validate_staged_id_mapping,
     stage_customized_circuit,
@@ -39,43 +38,6 @@ def _circuit_config(cfg: dict, circuit_dir: Path) -> libsonata.CircuitConfig:
     networks.setdefault("nodes", [])
     networks.setdefault("edges", [])
     return libsonata.CircuitConfig(json.dumps(cfg), str(circuit_dir))
-
-
-# ---------------------------------------------------------------------------
-# _resolve_hoc_dir
-# ---------------------------------------------------------------------------
-
-
-class TestResolveHocDir:
-    def test_absolute_path(self, tmp_path):
-        hoc_dir = tmp_path / "abs_hoc"
-        circuit_dir = tmp_path / "circuit"
-        config = _circuit_config(
-            {"components": {"biophysical_neuron_models_dir": str(hoc_dir)}},
-            circuit_dir,
-        )
-        result = _resolve_hoc_dir(config, circuit_dir)
-        assert result == hoc_dir
-        assert result.exists()
-
-    def test_relative_path(self, tmp_path):
-        circuit_dir = tmp_path / "circuit"
-        circuit_dir.mkdir()
-        config = _circuit_config(
-            {"components": {"biophysical_neuron_models_dir": "models/hoc"}},
-            circuit_dir,
-        )
-        result = _resolve_hoc_dir(config, circuit_dir)
-        assert result == circuit_dir / "models" / "hoc"
-        assert result.exists()
-
-    def test_fallback_to_hoc(self, tmp_path):
-        circuit_dir = tmp_path / "circuit"
-        circuit_dir.mkdir()
-        config = _circuit_config({"components": {}}, circuit_dir)
-        result = _resolve_hoc_dir(config, circuit_dir)
-        assert result == circuit_dir / "hoc"
-        assert result.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -193,55 +155,52 @@ class TestReplaceFile:
 
 
 # ---------------------------------------------------------------------------
-# _network_file_names
+# _network_file_paths
 # ---------------------------------------------------------------------------
 
 
-class TestNetworkFileNames:
+class TestNetworkFilePaths:
     def test_collects_all_types(self, tmp_path):
         circuit_dir = tmp_path / "circuit"
         cfg = {
             "networks": {
                 "nodes": [
                     {
-                        "nodes_file": "/path/to/nodes.h5",
+                        "nodes_file": "pop_a/nodes.h5",
                         "populations": {"pop_a": {"type": "virtual"}},
                     }
                 ],
                 "edges": [
                     {
-                        "edges_file": "/path/to/edges.h5",
+                        "edges_file": "pop_a__pop_a/edges.h5",
                         "populations": {"pop_a__pop_a__chemical": {"type": "chemical"}},
                     }
                 ],
             },
-            "node_sets_file": "/path/to/node_sets.json",
+            "node_sets_file": "node_sets.json",
         }
-        result = _network_file_names(_circuit_config(cfg, circuit_dir))
-        assert result == {"nodes.h5", "edges.h5", "node_sets.json"}
+        result = _network_file_paths(_circuit_config(cfg, circuit_dir))
+        assert result == {
+            circuit_dir / "pop_a" / "nodes.h5",
+            circuit_dir / "pop_a__pop_a" / "edges.h5",
+            circuit_dir / "node_sets.json",
+        }
 
     def test_empty_config(self, tmp_path):
-        assert _network_file_names(_circuit_config({}, tmp_path / "circuit")) == set()
+        assert _network_file_paths(_circuit_config({}, tmp_path / "circuit")) == set()
 
-    def test_multiple_files(self, tmp_path):
+    def test_same_file_names_in_different_folders_are_distinct(self, tmp_path):
         circuit_dir = tmp_path / "circuit"
         cfg = {
             "networks": {
                 "nodes": [
-                    {
-                        "nodes_file": "a.h5",
-                        "populations": {"pop_a": {"type": "virtual"}},
-                    },
-                    {
-                        "nodes_file": "b.h5",
-                        "populations": {"pop_b": {"type": "virtual"}},
-                    },
+                    {"nodes_file": f"{pop}/nodes.h5", "populations": {pop: {"type": "virtual"}}}
+                    for pop in ("pop_a", "pop_b")
                 ],
-                "edges": [],
             },
         }
-        result = _network_file_names(_circuit_config(cfg, circuit_dir))
-        assert result == {"a.h5", "b.h5"}
+        result = _network_file_paths(_circuit_config(cfg, circuit_dir))
+        assert result == {circuit_dir / "pop_a" / "nodes.h5", circuit_dir / "pop_b" / "nodes.h5"}
 
 
 # ---------------------------------------------------------------------------
@@ -459,7 +418,9 @@ class TestRemoveStaleNetworkFiles:
         )
 
         _remove_stale_network_files(circuit_dir, config_path, parent_config)
-        assert not stale_link.exists()
+        assert not stale_link.is_symlink()
+        # Only the staged link is removed, never the file it points to
+        assert original.exists()
 
     def test_removes_stale_plain_files(self, tmp_path):
         """Staging downloads real files when storage is not mounted — those go too."""
@@ -533,6 +494,115 @@ class TestRemoveStaleNetworkFiles:
 
         _remove_stale_network_files(circuit_dir, config_path, parent_config)
         assert kept.exists()
+
+    @staticmethod
+    def _nodes_config(pops: list[str]) -> dict:
+        return {
+            "networks": {
+                "nodes": [
+                    {"nodes_file": f"{pop}/nodes.h5", "populations": {pop: {"type": "virtual"}}}
+                    for pop in pops
+                ],
+                "edges": [],
+            }
+        }
+
+    def test_removes_stale_file_sharing_a_name_with_a_referenced_one(self, tmp_path):
+        """Every population folder holds a nodes.h5; only the dropped one goes."""
+        circuit_dir = tmp_path / "circuit"
+        for pop in ("neurons", "external"):
+            (circuit_dir / pop).mkdir(parents=True)
+            (circuit_dir / pop / "nodes.h5").write_bytes(b"data")
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text(json.dumps(self._nodes_config(["neurons"])))
+        parent_config = _circuit_config(self._nodes_config(["neurons", "external"]), circuit_dir)
+
+        _remove_stale_network_files(circuit_dir, config_path, parent_config)
+
+        assert (circuit_dir / "neurons" / "nodes.h5").exists()
+        assert not (circuit_dir / "external" / "nodes.h5").exists()
+        # The folder left empty is removed as well
+        assert not (circuit_dir / "external").exists()
+
+    def test_keeps_unreferenced_file_with_a_stale_name(self, tmp_path):
+        """A file that only shares its name with a stale one is not part of the cleanup."""
+        circuit_dir = tmp_path / "circuit"
+        (circuit_dir / "external").mkdir(parents=True)
+        (circuit_dir / "external" / "nodes.h5").write_bytes(b"data")
+        unrelated = circuit_dir / "extra" / "nodes.h5"
+        unrelated.parent.mkdir()
+        unrelated.write_bytes(b"other")
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text(json.dumps(self._nodes_config([])))
+        parent_config = _circuit_config(self._nodes_config(["external"]), circuit_dir)
+
+        _remove_stale_network_files(circuit_dir, config_path, parent_config)
+
+        assert not (circuit_dir / "external" / "nodes.h5").exists()
+        assert unrelated.exists()
+
+    def test_keeps_folder_that_is_not_empty(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        (circuit_dir / "external").mkdir(parents=True)
+        (circuit_dir / "external" / "nodes.h5").write_bytes(b"data")
+        (circuit_dir / "external" / "README").write_text("keep")
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text(json.dumps(self._nodes_config([])))
+        parent_config = _circuit_config(self._nodes_config(["external"]), circuit_dir)
+
+        _remove_stale_network_files(circuit_dir, config_path, parent_config)
+
+        assert not (circuit_dir / "external" / "nodes.h5").exists()
+        assert (circuit_dir / "external" / "README").exists()
+
+    def test_ignores_stale_file_outside_staged_folder(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        circuit_dir.mkdir()
+        outside = tmp_path / "elsewhere" / "nodes.h5"
+        outside.parent.mkdir()
+        outside.write_bytes(b"data")
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text(json.dumps(self._nodes_config([])))
+        parent_config = _circuit_config(
+            {
+                "networks": {
+                    "nodes": [
+                        {
+                            "nodes_file": str(outside),
+                            "populations": {"pop_a": {"type": "virtual"}},
+                        }
+                    ],
+                    "edges": [],
+                }
+            },
+            circuit_dir,
+        )
+
+        _remove_stale_network_files(circuit_dir, config_path, parent_config)
+
+        assert outside.exists()
+
+    def test_stale_file_that_is_not_staged_is_skipped(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        (circuit_dir / "neurons").mkdir(parents=True)
+        (circuit_dir / "neurons" / "nodes.h5").write_bytes(b"data")
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text(json.dumps(self._nodes_config(["neurons"])))
+        parent_config = _circuit_config(self._nodes_config(["neurons", "external"]), circuit_dir)
+
+        _remove_stale_network_files(circuit_dir, config_path, parent_config)
+
+        assert (circuit_dir / "neurons" / "nodes.h5").exists()
+
+    def test_unreadable_override_config_raises(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        circuit_dir.mkdir()
+        config_path = circuit_dir / "circuit_config.json"
+        config_path.write_text("not json")
+        parent_config = _circuit_config(self._nodes_config([]), circuit_dir)
+
+        with pytest.raises(RuntimeError, match="parse error"):
+            _remove_stale_network_files(circuit_dir, config_path, parent_config)
 
 
 # ---------------------------------------------------------------------------
@@ -712,104 +782,148 @@ class TestApplyFileOverrides:
 # ---------------------------------------------------------------------------
 
 
-class TestApplyEmodelOverrides:
-    def test_falls_back_to_component_dir(self, tmp_path):
-        circuit_dir = tmp_path / "circuit"
-        circuit_dir.mkdir()
-        hoc_dir = circuit_dir / "hoc"
-        hoc_dir.mkdir()
-
-        hoc_file = tmp_path / "MyCell.hoc"
-        hoc_file.write_text("begintemplate MyCell\nendtemplate MyCell\n")
-
-        config = _circuit_config(
-            {
-                "components": {"biophysical_neuron_models_dir": str(hoc_dir)},
-                "networks": {
-                    "nodes": [
-                        {
-                            "nodes_file": "nodes.h5",
-                            "populations": {"pop_a": {"type": "virtual"}},
-                        }
-                    ],
-                    "edges": [],
-                },
+def _hoc_config(
+    circuit_dir: Path, populations: dict[str, dict], component_hoc_dir: Path | None = None
+) -> libsonata.CircuitConfig:
+    """Config with the given node populations (one nodes file each)."""
+    components: dict = {"morphologies_dir": str(circuit_dir / "morphologies")}
+    if component_hoc_dir is not None:
+        components["biophysical_neuron_models_dir"] = str(component_hoc_dir)
+    return _circuit_config(
+        {
+            "components": components,
+            "networks": {
+                "nodes": [
+                    {"nodes_file": f"{name}/nodes.h5", "populations": {name: props}}
+                    for name, props in populations.items()
+                ],
             },
+        },
+        circuit_dir,
+    )
+
+
+def _hoc(tmp_path: Path, name: str) -> Path:
+    path = tmp_path / f"{name}.hoc"
+    path.write_text(f"begintemplate {name}\nendtemplate {name}\n")
+    return path
+
+
+class TestApplyEmodelOverrides:
+    def test_unmapped_file_goes_to_single_population_dir(self, tmp_path):
+        """Only a population-level model dir (no component-level one), as in real circuits."""
+        circuit_dir = tmp_path / "circuit"
+        pop_dir = circuit_dir / "emodels_hoc"
+        config = _hoc_config(
             circuit_dir,
+            {
+                "neurons": {"type": "biophysical", "biophysical_neuron_models_dir": str(pop_dir)},
+                "thalamus": {"type": "virtual"},
+            },
         )
 
-        _apply_emodel_overrides([hoc_file], {}, config, circuit_dir)
+        _apply_emodel_overrides([_hoc(tmp_path, "MyCell")], {}, config, circuit_dir)
+
+        assert (pop_dir / "MyCell.hoc").exists()
+        assert not (circuit_dir / "hoc").exists()
+
+    def test_unmapped_file_goes_to_shared_component_dir(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        hoc_dir = circuit_dir / "hoc"
+        config = _hoc_config(
+            circuit_dir,
+            {"pop_a": {"type": "biophysical"}, "pop_b": {"type": "biophysical"}},
+            component_hoc_dir=hoc_dir,
+        )
+
+        _apply_emodel_overrides([_hoc(tmp_path, "MyCell")], {}, config, circuit_dir)
+
         assert (hoc_dir / "MyCell.hoc").exists()
 
-    def test_places_in_population_dir(self, tmp_path):
+    def test_virtual_population_does_not_count(self, tmp_path):
+        """libsonata gives a virtual population the component-level dir; it is ignored."""
         circuit_dir = tmp_path / "circuit"
-        circuit_dir.mkdir()
-        pop_dir = circuit_dir / "pop_hoc"
-        pop_dir.mkdir()
-
-        hoc_file = tmp_path / "PopCell.hoc"
-        hoc_file.write_text("begintemplate PopCell\nendtemplate PopCell\n")
-
-        config = _circuit_config(
-            {
-                "components": {"biophysical_neuron_models_dir": str(circuit_dir / "hoc")},
-                "networks": {
-                    "nodes": [
-                        {
-                            "nodes_file": "nodes.h5",
-                            "populations": {
-                                "pop_a": {
-                                    "type": "virtual",
-                                    "biophysical_neuron_models_dir": str(pop_dir),
-                                }
-                            },
-                        }
-                    ],
-                    "edges": [],
-                },
-            },
-            circuit_dir,
-        )
-
-        _apply_emodel_overrides([hoc_file], {"PopCell.hoc": "pop_a"}, config, circuit_dir)
-        assert (pop_dir / "PopCell.hoc").exists()
-
-    def test_unmapped_file_goes_to_component(self, tmp_path):
-        circuit_dir = tmp_path / "circuit"
-        circuit_dir.mkdir()
         hoc_dir = circuit_dir / "hoc"
-        hoc_dir.mkdir()
         pop_dir = circuit_dir / "pop_hoc"
-        pop_dir.mkdir()
-
-        hoc_file = tmp_path / "Generic.hoc"
-        hoc_file.write_text("begintemplate Generic\nendtemplate Generic\n")
-
-        config = _circuit_config(
-            {
-                "components": {"biophysical_neuron_models_dir": str(hoc_dir)},
-                "networks": {
-                    "nodes": [
-                        {
-                            "nodes_file": "nodes.h5",
-                            "populations": {
-                                "pop_a": {
-                                    "type": "virtual",
-                                    "biophysical_neuron_models_dir": str(pop_dir),
-                                }
-                            },
-                        }
-                    ],
-                    "edges": [],
-                },
-            },
+        config = _hoc_config(
             circuit_dir,
+            {
+                "neurons": {"type": "biophysical", "biophysical_neuron_models_dir": str(pop_dir)},
+                "thalamus": {"type": "virtual"},
+            },
+            component_hoc_dir=hoc_dir,
         )
 
-        # File not in population_map → goes to component dir
-        _apply_emodel_overrides([hoc_file], {}, config, circuit_dir)
-        assert (hoc_dir / "Generic.hoc").exists()
-        assert not (pop_dir / "Generic.hoc").exists()
+        _apply_emodel_overrides([_hoc(tmp_path, "MyCell")], {}, config, circuit_dir)
+
+        assert (pop_dir / "MyCell.hoc").exists()
+        assert not (hoc_dir / "MyCell.hoc").exists()
+
+    def test_mapped_file_goes_to_population_dir(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        dir_a = circuit_dir / "hoc_a"
+        dir_b = circuit_dir / "hoc_b"
+        config = _hoc_config(
+            circuit_dir,
+            {
+                "pop_a": {"type": "biophysical", "biophysical_neuron_models_dir": str(dir_a)},
+                "pop_b": {"type": "biophysical", "biophysical_neuron_models_dir": str(dir_b)},
+            },
+        )
+
+        _apply_emodel_overrides(
+            [_hoc(tmp_path, "PopCell")], {"PopCell.hoc": "pop_b"}, config, circuit_dir
+        )
+
+        assert (dir_b / "PopCell.hoc").exists()
+        assert not (dir_a / "PopCell.hoc").exists()
+
+    def test_unmapped_file_with_several_dirs_raises(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        config = _hoc_config(
+            circuit_dir,
+            {
+                "pop_a": {
+                    "type": "biophysical",
+                    "biophysical_neuron_models_dir": str(circuit_dir / "hoc_a"),
+                },
+                "pop_b": {
+                    "type": "biophysical",
+                    "biophysical_neuron_models_dir": str(circuit_dir / "hoc_b"),
+                },
+            },
+        )
+
+        with pytest.raises(ValueError, match=r"2 model directories.*\['pop_a', 'pop_b'\]"):
+            _apply_emodel_overrides([_hoc(tmp_path, "MyCell")], {}, config, circuit_dir)
+
+    def test_unmapped_file_without_biophysical_population_raises(self, tmp_path):
+        circuit_dir = tmp_path / "circuit"
+        config = _hoc_config(
+            circuit_dir, {"thalamus": {"type": "virtual"}}, component_hoc_dir=circuit_dir / "hoc"
+        )
+
+        with pytest.raises(ValueError, match="0 model directories"):
+            _apply_emodel_overrides([_hoc(tmp_path, "MyCell")], {}, config, circuit_dir)
+
+    @pytest.mark.parametrize("target", ["thalamus", "unknown"])
+    def test_mapped_file_without_biophysical_target_raises(self, tmp_path, target):
+        circuit_dir = tmp_path / "circuit"
+        config = _hoc_config(
+            circuit_dir,
+            {
+                "neurons": {
+                    "type": "biophysical",
+                    "biophysical_neuron_models_dir": str(circuit_dir / "emodels_hoc"),
+                },
+                "thalamus": {"type": "virtual"},
+            },
+        )
+
+        with pytest.raises(ValueError, match=f"population '{target}'.*not a biophysical"):
+            _apply_emodel_overrides(
+                [_hoc(tmp_path, "MyCell")], {"MyCell.hoc": target}, config, circuit_dir
+            )
 
 
 # ---------------------------------------------------------------------------

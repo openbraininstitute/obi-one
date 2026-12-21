@@ -24,9 +24,9 @@ The task:
 2. calibrates holding current, rheobase and input resistance (starting from a holding current of 0 nA and a threshold current of 0.1 nA);
 3. registers the `MEModel` with those currents and `validation_status=created`;
 4. registers an `MEModelCalibrationResult`, then the m-type / e-type classifications and the creator `Contribution`, and writes the ME-model to the activity's `generated`;
-5. runs the bluecellulab validations with the calibrated currents, registers one `ValidationResult` per validation, then sets `validation_status=done`.
+5. runs the bluecellulab validations with the calibrated currents, registers one `ValidationResult` per validation (skipped checks, e.g. the AIS test on an axonless cell, are not registered), then sets `validation_status=done` when every test passed.
 
-`done` means the validations ran; each `ValidationResult` says whether its test passed. Failures before the ME-model entity exists leave no ME-model. When any step after the ME-model entity exists fails, the ME-model stays with `validation_status=error` and the activity ends in error. A calibration registered before a later failure stays.
+`done` means every validation test passed; when one fails the status stays `created`, and each `ValidationResult` says whether its test passed. The `thumbnail` entry is a figure, not a test, and does not count. Failures before the ME-model entity exists leave no ME-model. When any step after the ME-model entity exists fails, the ME-model stays with `validation_status=error` and the activity ends in error. A calibration registered before a later failure stays.
 
 The standalone MEModel validation workflow (`obi_one/scientific/validations/memodel/workflow.py`) also manages the MEModel's `lifecycle_status`. When the downloaded model itself cannot be loaded (invalid `celsius`/`v_init` declarations in its HOC, `nrnivmodl` exits non-zero on its mechanisms, no `.asc` or `.swc` morphology, NEURON fails building the cell, or `check_simulator()` rejects the configuration), the MEModel is set to `disqualified` and the run fails. A missing `nrnivmodl`, download or calibration errors and bugs in obi-one never disqualify it. A later successful load sets a `disqualified` MEModel back to `active`, as circuit validation does for circuits; other statuses such as `draft` are left unchanged.
 

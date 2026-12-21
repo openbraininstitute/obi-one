@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import MagicMock
@@ -11,7 +12,9 @@ pytest.importorskip("bluepyemodel")
 from bluepyemodel.emodel_pipeline import plotting
 from bluepyemodel.evaluation import evaluation
 from bluepyemodel.preprocessing import OptimizationArtifacts
-from entitysdk.types import EntityType, TaskResultType
+from entitysdk.exception import IteratorResultError
+from entitysdk.registration import validation_result as entitysdk_validation_result
+from entitysdk.types import AssetLabel, EntityType, TaskResultType
 
 from obi_one.scientific.tasks.emodel_building import (
     utils as emodel_building_utils,
@@ -21,13 +24,14 @@ from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.config i
     EModelOptimizationSingleConfig,
 )
 from obi_one.scientific.tasks.emodel_building.task3_emodel_validation import (
-    registration,
     staging,
     task,
 )
 from obi_one.scientific.tasks.emodel_building.task3_emodel_validation.config import (
     EModelValidationSingleConfig,
 )
+
+from tests.utils import emodel_optimisation_scan_data
 
 INFO = {"campaign_name": "c", "campaign_description": "d"}
 OPT_TARGETS = "00000000-0000-4000-8000-000000000001"
@@ -96,7 +100,32 @@ class TestResolveOptimisationProvenance:
         with pytest.raises(TypeError, match="not an EModelOptimizationSingleConfig"):
             staging.resolve_optimisation_provenance(str(uuid4()), provenance_client(activity))
 
-    def test_requires_optimisation_result(self, monkeypatch):
+    def test_falls_back_to_campaign_config(self, monkeypatch):
+        """No coordinate asset on the child: the campaign's scan is expanded instead."""
+        activity = SimpleNamespace(
+            id="act", used=[ref(EntityType.task_config, "child")], generated=[]
+        )
+        scan = {"form": emodel_optimisation_scan_data(seed=[3])}
+        responses = iter([IteratorResultError(), scan])
+
+        def select_or_raise(**_):
+            result = next(responses)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        monkeypatch.setattr(staging.db_sdk, "select_json_asset_content", select_or_raise)
+        client = provenance_client(activity)
+        client.get_entity.side_effect = lambda entity_id, **_: SimpleNamespace(
+            id=entity_id, meta={}, task_config_generator_id="campaign-id", assets=[]
+        )
+
+        provenance = staging.resolve_optimisation_provenance(str(uuid4()), client)
+
+        assert isinstance(provenance.config, EModelOptimizationSingleConfig)
+        assert provenance.config.optimization_settings.seed == 3
+
+    def test_missing_optimisation_result_is_allowed(self, monkeypatch):
         other = SimpleNamespace(id="tr", task_result_type="other")
         activity = SimpleNamespace(
             id="act",
@@ -109,10 +138,10 @@ class TestResolveOptimisationProvenance:
             "deserialize_obi_object_from_json_data",
             lambda _: MagicMock(spec=EModelOptimizationSingleConfig),
         )
-        with pytest.raises(ValueError, match="no emodel_optimization__result"):
-            staging.resolve_optimisation_provenance(
-                str(uuid4()), provenance_client(activity, [other])
-            )
+        provenance = staging.resolve_optimisation_provenance(
+            str(uuid4()), provenance_client(activity, [other])
+        )
+        assert provenance.task_result is None
 
 
 def test_stage_working_directory(tmp_path, monkeypatch):
@@ -196,45 +225,13 @@ def test_config_input_entities_and_campaign():
     assert config.campaign_description == "d"
 
 
-def test_registration_uses_activity_visibility_and_updates_it(tmp_path, monkeypatch):
-    update = MagicMock()
-    monkeypatch.setattr(registration.db_sdk, "update_execution_activity_with_generated", update)
-    monkeypatch.setattr(registration, "register_validation_results", lambda **_: ["vr"])
-    client = MagicMock()
-    client.get_entity.return_value = SimpleNamespace(authorized_public=True)
-    client.register_entity.return_value = SimpleNamespace(id="tr")
-    staged = SimpleNamespace(
-        provenance=SimpleNamespace(
-            emodel=SimpleNamespace(id="e", name="L5PC"),
-            config=SimpleNamespace(
-                target_efeatures=SimpleNamespace(task_result=SimpleNamespace(id_str=OPT_TARGETS))
-            ),
-        )
-    )
-    activity_id = str(uuid4())
-
-    outputs = registration.register_output_entities(
-        make_config(),
-        tmp_path,
-        client,
-        staged=staged,
-        summary={"passed": True},
-        figures_dir=tmp_path / "missing",
-        execution_activity_id=activity_id,
-    )
-
-    assert client.register_entity.call_args.args[0].authorized_public is True
-    assert outputs.generated_ids == ["tr", "vr"]
-    assert update.call_args.kwargs["generated_ids"] == ["tr", "vr"]
-
-
 def test_aggregate_rejects_empty_scores():
     with pytest.raises(ValueError, match="empty"):
         validation_scoring.aggregate([], "max_score")
 
 
 def test_score_model_builds_evaluator_when_not_given(monkeypatch):
-    model = SimpleNamespace(scores={"A_1.soma.v.f": 1.0}, scores_validation={}, features={})
+    model = SimpleNamespace(scores={}, scores_validation={"A_1.soma.v.f": 1.0}, features={})
     build = MagicMock(return_value="evaluator")
     monkeypatch.setattr(evaluation, "get_evaluator_from_access_point", build)
     monkeypatch.setattr(evaluation, "compute_responses", lambda *_, **__: [model])
@@ -277,14 +274,82 @@ def test_score_model_isolated_runs_worker(monkeypatch, tmp_path):
     assert InlineExecutor.last_kwargs["initargs"] == (str(tmp_path),)
 
 
-def test_register_validation_results_when_overall_exists(monkeypatch):
-    monkeypatch.setattr(validation_scoring, "register_validation_result", lambda **_: None)
+def test_register_new_validation_result_registers_even_if_the_name_exists(tmp_path):
+    """No lookup by name: each run adds its own result, with figures and details."""
+    client = MagicMock()
+    client.register_entity.return_value = SimpleNamespace(id="vr-id")
+    figure = tmp_path / "emodel=L5PC__etype=cADpyr__seed=1__scores.pdf"
+    figure.write_bytes(b"%PDF")
+    spec = validation_scoring.ValidationResultSpec(
+        name="E-feature score validation", passed=False, details_text="{}", figure_files=[figure]
+    )
+
+    result = validation_scoring.register_new_validation_result(
+        client=client, spec=spec, validated_entity_id=uuid4(), authorized_public=True
+    )
+
+    assert result.id == "vr-id"
+    client.search_entity.assert_not_called()
+    registered = client.register_entity.call_args.args[0]
+    assert (registered.name, registered.passed, registered.authorized_public) == (
+        "E-feature score validation",
+        False,
+        True,
+    )
+    uploads = [c.kwargs for c in client.upload_file.call_args_list]
+    assert uploads[0]["file_path"] == figure
+    assert uploads[0]["file_name"] == "scores.pdf"
+    assert uploads[0]["asset_label"] == AssetLabel.validation_result_figure
+    assert uploads[1]["file_path"].name == "E-featurescorevalidation_validation_details.txt"
+    assert uploads[1]["asset_label"] == AssetLabel.validation_result_details
+
+
+def test_figure_asset_names_match_entitysdk_unless_they_clash():
+    stem = "emodel=L5PC__etype=cADpyr__seed=1"
+    figures = [
+        Path(f"{stem}__scores.pdf"),
+        Path(f"{stem}__traces.pdf"),
+        Path(f"{stem}__parameters_distribution.pdf"),
+        Path(f"{stem}__currentscape.APWaveform_280.soma.pdf"),
+        Path(f"{stem}__unknown_kind.png"),
+    ]
+    names = validation_scoring.figure_asset_names(figures)
+
+    assert names == [
+        "scores.pdf",
+        "traces.pdf",
+        "parameter_distribution.pdf",
+        "currentscape.pdf",
+        f"{stem}__unknown_kind.png",
+    ]
+    # Same names entitysdk gives Task 2's analysis figures.
+    for figure, name in zip(figures, names, strict=True):
+        detected = entitysdk_validation_result._detect_validation_name(figure.stem)
+        assert name == (f"{detected}{figure.suffix}" if detected else figure.name)
+
+    clashing = [Path(f"a__{stem}__scores.pdf"), Path(f"b__{stem}__scores.pdf")]
+    assert validation_scoring.figure_asset_names(clashing) == [p.name for p in clashing]
+
+
+def test_register_validation_results_registers_only_the_score_result(monkeypatch):
+    names = []
+    monkeypatch.setattr(
+        validation_scoring,
+        "register_new_validation_result",
+        lambda **kw: names.append(kw["spec"].name) or SimpleNamespace(id=kw["spec"].name),
+    )
     summary = {
         "passed": True,
         "settings": {},
         "protocols": {"A_1": {"validation": True, "passed": True}},
     }
     ids = validation_scoring.register_validation_results(
-        client=MagicMock(), summary=summary, validated_entity_id="e", authorized_public=False
+        client=MagicMock(), summary=summary, validated_entity_id=uuid4(), authorized_public=False
     )
-    assert ids == []
+    assert ids == names == ["E-feature score validation"]
+
+
+def test_validation_result_specs_without_figures_have_none():
+    summary = {"passed": True, "settings": {}, "protocols": {}}
+    (overall,) = validation_scoring.validation_result_specs(summary, figure_files=[])
+    assert overall.figure_files is None

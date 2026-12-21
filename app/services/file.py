@@ -4,9 +4,9 @@ from collections.abc import Iterable
 from http import HTTPStatus
 from pathlib import Path
 
-from fastapi import HTTPException, UploadFile
+from fastapi import UploadFile
 
-from app.errors import ApiErrorCode
+from app.errors import ApiError, ApiErrorCode
 
 MAX_FILE_SIZE = 128 * 1024 * 1024  # bytes
 
@@ -16,12 +16,11 @@ def _validate_file_extension(
 ) -> str:
     """Validate the file name and extension."""
     if not filename:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail={
-                "code": ApiErrorCode.INVALID_REQUEST,
-                "detail": "No filename provided",
-            },
+        msg = "No filename provided"
+        raise ApiError(
+            message=msg,
+            error_code=ApiErrorCode.INVALID_REQUEST,
+            http_status_code=HTTPStatus.BAD_REQUEST,
         )
 
     file_extension = Path(filename).suffix
@@ -29,32 +28,29 @@ def _validate_file_extension(
         file_extension = file_extension.lower()
 
     if file_extension not in allowed_extensions:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail={
-                "code": ApiErrorCode.INVALID_REQUEST,
-                "detail": f"Invalid file extension. Must be one of {', '.join(allowed_extensions)}",
-            },
+        msg = f"Invalid file extension. Must be one of {', '.join(sorted(allowed_extensions))}"
+        raise ApiError(
+            message=msg,
+            error_code=ApiErrorCode.INVALID_REQUEST,
+            http_status_code=HTTPStatus.BAD_REQUEST,
         )
     return file_extension
 
 
 def _validate_file_size(size: float | None, max_file_size: float) -> None:
     if not size or size <= 0:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail={
-                "code": ApiErrorCode.INVALID_REQUEST,
-                "detail": "File size is 0 or could not be determined.",
-            },
+        msg = "File size is 0 or could not be determined."
+        raise ApiError(
+            message=msg,
+            error_code=ApiErrorCode.INVALID_REQUEST,
+            http_status_code=HTTPStatus.BAD_REQUEST,
         )
     if size > max_file_size:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail={
-                "code": ApiErrorCode.INVALID_REQUEST,
-                "detail": f"File size exceeds the maximum size of {max_file_size / (1024**2)} MB",
-            },
+        msg = f"File size exceeds the maximum size of {max_file_size / (1024**2)} MB"
+        raise ApiError(
+            message=msg,
+            error_code=ApiErrorCode.INVALID_REQUEST,
+            http_status_code=HTTPStatus.BAD_REQUEST,
         )
 
 

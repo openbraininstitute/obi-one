@@ -151,6 +151,56 @@ def test_no_stim_or_report(tmp_path):
         assert not spikes[i].any()
 
 
+@pytest.fixture
+def codegen_target():
+    """Set Brian2's code generation target for one test; tests otherwise run on numpy."""
+    previous = brian2.prefs.codegen.target
+
+    def use(target: str) -> None:
+        brian2.prefs.codegen.target = target
+
+    yield use
+    brian2.prefs.codegen.target = previous
+
+
+def test_cython_gives_the_numpy_spikes(tmp_path, codegen_target):
+    """Production compiles Brian2 code with Cython; tests run it on numpy (tests/conftest.py)."""
+    # A clamp needs fewer code objects than a replay, and each takes seconds to compile in CI.
+    config = {
+        "run": {"tstop": 1.0, "dt": 0.1, "random_seed": 42},
+        "conditions": {"v_init": NORMALISED_MODEL_V_INIT_MV},
+        "target_simulator": "Brian2",
+        "network": str(DATA / "circuit_config.json"),
+        "inputs": {
+            "clamp": {
+                "input_type": "current_clamp",
+                "module": "linear",
+                "amp_start": 1e12,
+                "delay": 0.1,
+                "duration": 0.3,
+                "node_set": "All",
+            },
+        },
+    }
+    spikes = {}
+    for target in ("cython", "numpy"):
+        codegen_target(target)
+        (tmp_path / target).mkdir()
+        net = _run_simulation(tmp_path / target, config)[1]
+        assert (
+            net.spike_monitors["drosophila"].codeobj.__class__.__name__.lower().startswith(target)
+        )
+        trains = net.spike_monitors["drosophila"].spike_trains()
+        spikes[target] = {
+            node: np.asarray(train / brian2.units.ms) for node, train in trains.items()
+        }
+
+    assert any(len(train) for train in spikes["numpy"].values())
+    assert spikes["cython"].keys() == spikes["numpy"].keys()
+    for node, train in spikes["numpy"].items():
+        npt.assert_array_equal(spikes["cython"][node], train)
+
+
 def test_v_init_overrides_the_template_initial_voltage(tmp_path):
     """The simulation config's `v_init` wins over a template that specifies its own `v`.
 

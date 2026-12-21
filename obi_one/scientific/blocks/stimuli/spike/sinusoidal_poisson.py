@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections.abc import Iterator
 from typing import Annotated, ClassVar, Self
 
 import numpy as np
@@ -9,26 +9,19 @@ from pydantic import (
     model_validator,
 )
 
+from obi_one.core.exception import ConfigValidationError
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.units import Units
-from obi_one.scientific.blocks.stimuli.spike.base import SpikeStimulus
+from obi_one.scientific.blocks.stimuli.spike.base import ChunkedSpikeStimulus
 from obi_one.scientific.library.constants import (
     DEFAULT_STIMULUS_LENGTH_MILLISECONDS,
     MAX_POISSON_SPIKE_LIMIT,
     MAX_SIMULATION_LENGTH_MILLISECONDS,
 )
+from obi_one.scientific.library.spike_trains import poisson_spike_chunks
 
 
-def _draw_inhomogeneous_poisson_interval_ms(rng: np.random.Generator, lam_max_hz: float) -> float:
-    """Draw a candidate inter-arrival time (ms) for a homogeneous process with rate lam_max."""
-    if lam_max_hz <= 0.0:
-        msg = "Maximum lambda must be positive to draw inter-arrival times."
-        raise ValueError(msg)
-    # Exponential with rate lam_max (in Hz) → seconds, then convert to ms
-    return rng.exponential(1.0 / lam_max_hz) * 1000.0
-
-
-class SinusoidalPoissonSpikeStimulus(SpikeStimulus):
+class SinusoidalPoissonSpikeStimulus(ChunkedSpikeStimulus):
     """Spike times drawn from an inhomogeneous Poisson process with sinusoidal rate.
 
     Sinusoid defined by a minimum and maximum rate.
@@ -136,61 +129,52 @@ class SinusoidalPoissonSpikeStimulus(SpikeStimulus):
     # --- internal helpers ---
     @staticmethod
     def _lambda_t_ms(
-        t_ms: float, minimum_rate: float, maximum_rate: float, mod_freq_hz: float, phase_rad: float
-    ) -> float:
+        t_ms: np.ndarray | float,
+        minimum_rate: float,
+        maximum_rate: float,
+        mod_freq_hz: float,
+        phase_rad: float,
+    ) -> np.ndarray | float:
         """Instantaneous rate λ(t) at time t in ms, returned in Hz."""
         t_s = t_ms / 1000.0
         lam = minimum_rate + (maximum_rate - minimum_rate) * (
             (np.sin(2.0 * np.pi * mod_freq_hz * t_s + phase_rad) + 1.0) / 2.0
         )
 
-        return max(0.0, lam)
+        return np.maximum(0.0, lam)
 
-    def generate_spikes_by_gid(self, source_gids: list[int]) -> dict[int, list[float]]:
-        rng = np.random.default_rng(self.random_seed)
-
+    def spike_chunks(self, n_sources: int) -> Iterator[tuple[np.ndarray, np.ndarray]]:
         # Upper-bound on expected spikes to guard against pathological params
         total_expected = (
             (self.duration * len(self._offset_timestamps()) / 1000.0)  # ty:ignore[unsupported-operator]
             * self.maximum_rate
-            * len(source_gids)
+            * n_sources
         )
         if total_expected > MAX_POISSON_SPIKE_LIMIT:
             msg = (
                 f"Sinusoidal Poisson input exceeds maximum allowed number of spikes "
                 f"({MAX_POISSON_SPIKE_LIMIT})!"
             )
-            raise ValueError(msg)
+            raise ConfigValidationError(msg)
 
-        spikes_by_gid: dict[int, list[float]] = defaultdict(list)
-        lam_max_hz = self.maximum_rate
         phase_rad = np.deg2rad(self.phase_degrees)
 
-        for t0 in self._offset_timestamps():
-            start_time = t0
-            end_time = start_time + self.duration  # ty:ignore[unsupported-operator]
+        def keep_probability(time_since_window_start: np.ndarray) -> np.ndarray:
+            # Thinning: spikes drawn at the maximum rate are kept with probability λ(t)/λ_max
+            rates = self._lambda_t_ms(
+                time_since_window_start,
+                self.minimum_rate,  # ty:ignore[invalid-argument-type]
+                self.maximum_rate,  # ty:ignore[invalid-argument-type]
+                self.modulation_frequency_hz,  # ty:ignore[invalid-argument-type]
+                phase_rad,  # ty:ignore[invalid-argument-type]
+            )
+            return rates / self.maximum_rate  # ty:ignore[unsupported-operator]
 
-            for gid in source_gids:
-                t = start_time
-                while t < end_time:
-                    dt_ms = _draw_inhomogeneous_poisson_interval_ms(rng, lam_max_hz)  # ty:ignore[invalid-argument-type]
-                    if not np.isfinite(dt_ms):
-                        break
-                    t_candidate = t + dt_ms
-                    if t_candidate >= end_time:
-                        break
-
-                    # Accept with probability λ(t_candidate)/λ_max
-                    lam_tc = self._lambda_t_ms(
-                        t_candidate - start_time,
-                        self.minimum_rate,  # ty:ignore[invalid-argument-type]
-                        self.maximum_rate,  # ty:ignore[invalid-argument-type]
-                        self.modulation_frequency_hz,  # ty:ignore[invalid-argument-type]
-                        phase_rad,  # ty:ignore[invalid-argument-type]
-                    )
-                    if lam_max_hz > 0.0 and rng.uniform() <= lam_tc / lam_max_hz:  # ty:ignore[unsupported-operator]
-                        spikes_by_gid[gid].append(t_candidate)
-
-                    t = t_candidate
-
-        return spikes_by_gid
+        return poisson_spike_chunks(
+            np.random.default_rng(self.random_seed),
+            n_sources,
+            rate_hz=self.maximum_rate,  # ty:ignore[invalid-argument-type]
+            window_starts=self._offset_timestamps(),
+            duration=self.duration,  # ty:ignore[invalid-argument-type]
+            keep_probability=keep_probability,
+        )

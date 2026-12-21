@@ -36,7 +36,7 @@ net.Simulate()             # runs for run.tstop ms
 
 ## Simulation campaigns
 
-NEST simulation campaigns are configured with `NestCircuitSimulationScanConfig` (or `NestCircuitSimulationSingleConfig` for a single coordinate) in `obi_one/scientific/tasks/generate_simulations/config/nest/`, the NEST counterpart of the Brian2 config. It emits a `simulation_config.json` with `target_simulator: "NEST"` and `run.dt` 0.025 ms, and is served at `/generated/nest-circuit-simulation-scan-config-generate-grid`. Generating a campaign does not need NEST; running one does. The circuit must have a `nest_point` population, and no node populations other than `nest_point` and `virtual` ones.
+NEST simulation campaigns are configured with `NestCircuitSimulationScanConfig` (or `NestCircuitSimulationSingleConfig` for a single coordinate) in `obi_one/scientific/tasks/generate_simulations/config/nest/`, the NEST counterpart of the Brian2 config. It emits a `simulation_config.json` with `target_simulator: "NEST"` and `run.dt` 0.025 ms, and is served at `/generated/nest-circuit-simulation-scan-config-generate-grid`. Generating a campaign does not need NEST; running one does. Generation refuses a Duration that is not a multiple of `run.dt`, which the runner would stop on after launch. The circuit must have a `nest_point` population, and no node populations other than `nest_point` and `virtual` ones.
 
 The config reuses the shared blocks, restricted to what the runner executes:
 

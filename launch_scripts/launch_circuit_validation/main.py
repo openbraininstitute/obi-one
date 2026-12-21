@@ -28,6 +28,7 @@ from obi_one.scientific.tasks.circuit_validation.task import (
     _update_lifecycle_status,  # ruff: ignore[import-private-name]
     run_circuit_validation,
 )
+from obi_one.utils.benchmark import BenchmarkTracker
 
 L = logging.getLogger(__name__)
 
@@ -38,6 +39,9 @@ def main() -> int:
     local_store_prefix = os.getenv("LOCAL_STORE_PREFIX")
     db_client = None
     circuit_id = None
+    # Time and peak memory, for sizing the job (task modules may switch tracking off on import)
+    BenchmarkTracker.enable()
+    BenchmarkTracker.start_tracking()
 
     try:  # ruff: ignore[too-many-statements-in-try-clause]
         parser = argparse.ArgumentParser(description="Validate a circuit.")
@@ -90,10 +94,11 @@ def main() -> int:
             )
             return 0
 
-        result = run_circuit_validation(
-            db_client=db_client,
-            circuit_id=circuit_id,
-        )
+        with BenchmarkTracker.section("run_circuit_validation"):
+            result = run_circuit_validation(
+                db_client=db_client,
+                circuit_id=circuit_id,
+            )
         L.info("Validation result: valid=%s, errors=%d", result["valid"], len(result["errors"]))
 
     except Exception as e:  # ruff: ignore[blind-except]
@@ -101,6 +106,8 @@ def main() -> int:
         if db_client is not None and circuit_id is not None:
             _update_lifecycle_status(db_client, circuit_id, "disqualified")
         return 1
+    finally:
+        BenchmarkTracker.print_summary()
 
     return 0
 
