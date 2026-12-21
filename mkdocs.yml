@@ -22,6 +22,7 @@ nav:
   - Circuit Simplification: circuit-simplification.md
   - ME-model Build: memodel-build.md
   - EM Cell Mesh Conversion: em-cell-mesh-conversion.md
+  - EM Synapse Mapping: em-synapse-mapping.md
   - Neuronal Manipulation Properties: neuronal-manipulation-properties.md
   - Grid and Coupled Scans: scan-types.md
   - Circuit Simulation Resources: circuit-simulation-resources.md
