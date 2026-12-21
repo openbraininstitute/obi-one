@@ -59,6 +59,23 @@ def mark_validation_protocols(features_path: Path, validation_protocols: list[st
     features_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def missing_protocols(features_path: Path, validation_protocols: list[str]) -> list[str]:
+    """Return the validation protocols that the target e-features do not contain."""
+    from bluepyemodel.tools.utils import (  # ruff: ignore[import-outside-top-level]
+        are_same_protocol,
+    )
+
+    data = json.loads(features_path.read_text(encoding="utf-8"))
+    # Dendritic fits are only named by their e-features.
+    available = {p.get("name") for p in data.get("protocols", [])}
+    available |= {e.get("protocol_name") for e in data.get("efeatures", [])}
+    return [
+        name
+        for name in validation_protocols
+        if name not in available and not any(are_same_protocol(name, a) for a in available)
+    ]
+
+
 def add_dependent_fits(features_path: Path, validation_protocols: list[str]) -> list[str]:
     """Extend the validation protocols with the dendritic fits that depend on them.
 

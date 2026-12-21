@@ -151,6 +151,21 @@ class TestAlignValidationProtocols:
         align_validation_protocols(self._config(("IDrest_250", "IDrest_150")), tmp_path)
         assert "optimisation targets" not in caplog.text
 
+    @pytest.mark.parametrize("configured", [("IDrest_300",), ("IDrest_250", "IDrest_300")])
+    def test_protocols_missing_from_the_targets_are_rejected(self, tmp_path, configured):
+        """E.g. a campaign duplicated with other target e-features."""
+        features = self._stage(tmp_path, {"IDrest_150": False, "IDrest_250": True})
+        before = features.read_text()
+        with pytest.raises(ValueError, match=r"\['IDrest_300'\] are not in .* \(IDrest_250\)"):
+            align_validation_protocols(self._config(configured), tmp_path)
+        assert features.read_text() == before
+
+    def test_equivalent_and_fit_names_are_accepted(self, tmp_path):
+        fit = "LocalInjectionIDrestapic[055,080]_100"
+        self._stage(tmp_path, {"IDrest_150": False}, [fit])
+        configured = ("IDrest_150.0", fit)
+        assert align_validation_protocols(self._config(configured), tmp_path) == list(configured)
+
     @pytest.mark.parametrize("held_out", ["LocalInjectionIDrestapic080_100", "IDrest_100"])
     def test_fits_are_held_out_with_a_protocol_they_depend_on(self, tmp_path, held_out):
         fit = "LocalInjectionIDrestapic[055,080]_100"

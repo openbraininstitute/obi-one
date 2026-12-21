@@ -259,10 +259,21 @@ def align_validation_protocols(
     a mismatch fails with "Could not find protocol". The configured list wins, falling
     back to the protocols Task 1 flagged. Dendritic fits that depend on a held-out
     protocol are held out with it.
+
+    A configured protocol that the target e-features lack is rejected, e.g. in a campaign
+    duplicated with other targets: nothing would be held out for it, and the validation
+    would only score the data the e-model was optimised on.
     """
     features_path = coord_root / "config" / "features" / f"{config.initialize.emodel}.json"
     flagged = validation_scoring.flagged_validation_protocols(features_path)
     protocols = list(config.optimization_settings.validation_protocols) or flagged
+    if missing := validation_scoring.missing_protocols(features_path, protocols):
+        msg = (
+            f"The validation protocols {missing} are not in the target e-features. Correct "
+            "the 'Validation protocols' setting, or clear it to use the protocols marked for "
+            f"validation in the target e-features ({', '.join(flagged) or 'none'})."
+        )
+        raise ValueError(msg)
     if dropped := [p for p in flagged if p not in protocols]:
         L.warning(
             "Protocols Task 1 held out for validation are not in the configured "
