@@ -63,21 +63,27 @@ def run_validation_pipeline(
         seed=seed,
         settings=staged.settings,
     )
-    with chdir(coord_root):
-        access_point = create_entitycore_access_point(**access_point_kwargs)
-        plotting.plot_models(
-            access_point=access_point,
-            mapper=mapper,
-            seeds=[seed],
-            figures_dir=Path(FIGURES_DIRNAME) / emodel_name,
-            plot_optimisation_progress=False,
-            plot_parameter_evolution=False,
-            plot_distributions=False,
-            plot_scores=True,
-            plot_traces=True,
-            plot_thumbnail=False,
-            plot_dendritic_ISI_CV=False,
-            plot_dendritic_rheobase=False,
+    # The scores are what is validated; a figure that cannot be made must not lose them.
+    try:
+        with chdir(coord_root):
+            access_point = create_entitycore_access_point(**access_point_kwargs)
+            plotting.plot_models(
+                access_point=access_point,
+                mapper=mapper,
+                seeds=[seed],
+                figures_dir=Path(FIGURES_DIRNAME) / emodel_name,
+                plot_optimisation_progress=False,
+                plot_parameter_evolution=False,
+                plot_distributions=False,
+                plot_scores=True,
+                plot_traces=True,
+                plot_thumbnail=False,
+                plot_dendritic_ISI_CV=False,
+                plot_dendritic_rheobase=False,
+            )
+    except Exception:  # ruff: ignore[blind-except]
+        L.warning(
+            "Some validation figures could not be made; continuing without them.", exc_info=True
         )
 
     (coord_root / RESULTS_FILENAME).write_text(json.dumps(summary, indent=2), encoding="utf-8")

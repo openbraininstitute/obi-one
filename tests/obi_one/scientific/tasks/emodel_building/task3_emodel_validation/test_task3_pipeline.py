@@ -202,6 +202,20 @@ def test_run_validation_pipeline(tmp_path, monkeypatch):
     assert json.loads((tmp_path / task.RESULTS_FILENAME).read_text()) == summary
 
 
+def test_run_validation_pipeline_keeps_scores_when_plotting_fails(tmp_path, monkeypatch, caplog):
+    summary = {"passed": True}
+    monkeypatch.setattr(task, "score_model_isolated", MagicMock(return_value=summary))
+    monkeypatch.setattr(task, "create_entitycore_access_point", lambda **_: "ap")
+    monkeypatch.setattr(plotting, "plot_models", MagicMock(side_effect=ValueError("no figure")))
+    staged = SimpleNamespace(
+        final_entry={"emodel": "L5PC", "seed": 3}, normalized_models={}, settings=SETTINGS
+    )
+
+    assert task.run_validation_pipeline(coord_root=tmp_path, staged=staged) is summary
+    assert json.loads((tmp_path / task.RESULTS_FILENAME).read_text()) == summary
+    assert "figures could not be made" in caplog.text
+
+
 def test_execute(tmp_path, monkeypatch):
     staged = object()
     register = MagicMock()
