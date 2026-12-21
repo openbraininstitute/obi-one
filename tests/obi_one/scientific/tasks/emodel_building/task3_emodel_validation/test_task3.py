@@ -40,9 +40,10 @@ def make_config(targets=OPTIMISATION_TARGETS, **kwargs) -> EModelValidationSingl
     )
 
 
-def write_features(path, names, validation=()):
+def write_features(path, names, validation=(), efeature_protocols=()):
     protocols = [{"name": n, "stimuli": [], "validation": n in validation} for n in names]
-    path.write_text(json.dumps({"efeatures": [], "protocols": protocols}), encoding="utf-8")
+    efeatures = [{"protocol_name": n} for n in efeature_protocols]
+    path.write_text(json.dumps({"efeatures": efeatures, "protocols": protocols}), encoding="utf-8")
 
 
 def optimisation_config(validation_protocols=("IDrest_250",)):
@@ -71,6 +72,34 @@ class TestResolveSettings:
         write_features(features, ["IDrest_150", "IDrest_250"], validation=("IDrest_250",))
         settings = staging.resolve_settings(make_config(), optimisation_config(()), features)
         assert settings.validation_protocols == ["IDrest_250"]
+
+    def test_listed_protocols_missing_from_the_targets_were_not_held_out(self, tmp_path):
+        features = tmp_path / "f.json"
+        write_features(features, ["IDrest_150", "IDrest_250"])
+        listed = optimisation_config(("IDrest_250", "IDrest_300"))
+        settings = staging.resolve_settings(make_config(), listed, features)
+        assert settings.validation_protocols == ["IDrest_250"]
+        with pytest.raises(ValueError, match="No validation protocol to score"):
+            staging.resolve_settings(make_config(), optimisation_config(("IDrest_300",)), features)
+
+    def test_flagged_protocols_when_no_listed_protocol_is_in_the_targets(self, tmp_path):
+        """Task 2 held out the flagged protocols in this case, so Task 3 must score them."""
+        features = tmp_path / "f.json"
+        write_features(features, ["IDrest_150", "IDrest_250"], validation=("IDrest_150",))
+        settings = staging.resolve_settings(
+            make_config(), optimisation_config(("IDrest_300",)), features
+        )
+        assert settings.validation_protocols == ["IDrest_150"]
+
+    def test_dendritic_fits_are_scored_with_the_held_out_protocols(self, tmp_path):
+        fit = "LocalInjectionIDrestapic[055,080]_100"
+        held_out = "LocalInjectionIDrestapic080_100"
+        features = tmp_path / "f.json"
+        write_features(
+            features, ["IDrest_100", held_out], validation=(held_out,), efeature_protocols=[fit]
+        )
+        settings = staging.resolve_settings(make_config(), optimisation_config(()), features)
+        assert settings.validation_protocols == [held_out, fit]
 
     def test_fresh_extraction_defaults_to_all_protocols(self, tmp_path):
         features = tmp_path / "f.json"

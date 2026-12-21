@@ -2112,7 +2112,8 @@ class OptimizationSettings(Block):
         title="Validation protocols",
         description=(
             "Protocol names (e.g. ``APWaveform_300``) used only for validation and excluded "
-            "from optimisation. Empty holds out no protocol."
+            "from optimisation. Names that are not in the target e-features are ignored. If none "
+            "is left, the protocols marked for validation in the e-feature extraction are used."
         ),
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.STRING_LIST_INPUT},
     )

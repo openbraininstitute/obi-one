@@ -100,12 +100,20 @@ class TestValidationStatusFromResults:
 
 class TestAlignValidationProtocols:
     @staticmethod
-    def _stage(tmp_path, flags):
+    def _stage(tmp_path, flags, efeature_protocols=()):
         features = tmp_path / "config" / "features" / "em.json"
         features.parent.mkdir(parents=True)
         protocols = [{"name": name, "validation": flag} for name, flag in flags.items()]
-        features.write_text(json.dumps({"efeatures": [], "protocols": protocols}))
+        efeatures = [{"protocol_name": name} for name in efeature_protocols]
+        features.write_text(json.dumps({"efeatures": efeatures, "protocols": protocols}))
+        recipes = {"em": {"pipeline_settings": {"validation_protocols": [], "optimiser": "IBEA"}}}
+        (tmp_path / "config" / "recipes.json").write_text(json.dumps(recipes))
         return features
+
+    @staticmethod
+    def _recipe_settings(tmp_path):
+        recipes = json.loads((tmp_path / "config" / "recipes.json").read_text())
+        return recipes["em"]["pipeline_settings"]
 
     @staticmethod
     def _config(validation_protocols):
@@ -116,29 +124,69 @@ class TestAlignValidationProtocols:
 
     def test_empty_recipe_list_falls_back_to_extraction_flags(self, tmp_path):
         features = self._stage(tmp_path, {"IDrest_150": False, "IDrest_250": True})
-        recipes = {"em": {"pipeline_settings": {"validation_protocols": []}}}
-        result = align_validation_protocols(self._config(()), tmp_path, recipes)
+        result = align_validation_protocols(self._config(()), tmp_path)
         assert result == ["IDrest_250"]
-        assert recipes["em"]["pipeline_settings"]["validation_protocols"] == ["IDrest_250"]
+        assert self._recipe_settings(tmp_path) == {
+            "validation_protocols": ["IDrest_250"],
+            "optimiser": "IBEA",
+        }
         flags = {p["name"]: p["validation"] for p in json.loads(features.read_text())["protocols"]}
         assert flags == {"IDrest_150": False, "IDrest_250": True}
 
     def test_configured_list_overrides_extraction_flags(self, tmp_path):
         features = self._stage(tmp_path, {"IDrest_150": False, "IDrest_250": True})
-        recipes = {"em": {}}
-        result = align_validation_protocols(self._config(("IDrest_150",)), tmp_path, recipes)
+        result = align_validation_protocols(self._config(("IDrest_150",)), tmp_path)
         assert result == ["IDrest_150"]
-        assert recipes["em"]["pipeline_settings"]["validation_protocols"] == ["IDrest_150"]
+        assert self._recipe_settings(tmp_path)["validation_protocols"] == ["IDrest_150"]
         flags = {p["name"]: p["validation"] for p in json.loads(features.read_text())["protocols"]}
         assert flags == {"IDrest_150": True, "IDrest_250": False}
 
     def test_dropped_held_out_protocols_are_named_in_a_warning(self, tmp_path, caplog):
         self._stage(tmp_path, {"IDrest_150": False, "IDrest_250": True, "IV_-40": True})
-        recipes = {"em": {}}
-        align_validation_protocols(self._config(("IDrest_250",)), tmp_path, recipes)
+        align_validation_protocols(self._config(("IDrest_250",)), tmp_path)
         assert "become optimisation targets: IV_-40" in caplog.text
 
     def test_no_warning_when_the_list_keeps_every_held_out_protocol(self, tmp_path, caplog):
         self._stage(tmp_path, {"IDrest_150": False, "IDrest_250": True})
-        align_validation_protocols(self._config(("IDrest_250", "IDrest_150")), tmp_path, {"em": {}})
+        align_validation_protocols(self._config(("IDrest_250", "IDrest_150")), tmp_path)
         assert "optimisation targets" not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("configured", "expected"),
+        [
+            (("IDrest_300",), ["IDrest_250"]),
+            (("IDrest_150", "IDrest_300"), ["IDrest_150"]),
+        ],
+    )
+    def test_protocols_missing_from_the_targets_are_ignored(
+        self, tmp_path, caplog, configured, expected
+    ):
+        """E.g. a campaign duplicated with other target e-features."""
+        self._stage(tmp_path, {"IDrest_150": False, "IDrest_250": True})
+        assert align_validation_protocols(self._config(configured), tmp_path) == expected
+        assert self._recipe_settings(tmp_path)["validation_protocols"] == expected
+        assert "not in the target e-features: IDrest_300" in caplog.text
+
+    def test_nothing_is_held_out_when_no_name_is_left(self, tmp_path):
+        self._stage(tmp_path, {"IDrest_150": False})
+        assert align_validation_protocols(self._config(("IDrest_300",)), tmp_path) == []
+
+    def test_equivalent_and_fit_names_are_accepted(self, tmp_path):
+        fit = "LocalInjectionIDrestapic[055,080]_100"
+        self._stage(tmp_path, {"IDrest_150": False}, [fit])
+        configured = ("IDrest_150.0", fit)
+        assert align_validation_protocols(self._config(configured), tmp_path) == list(configured)
+
+    @pytest.mark.parametrize("held_out", ["LocalInjectionIDrestapic080_100", "IDrest_100"])
+    def test_fits_are_held_out_with_a_protocol_they_depend_on(self, tmp_path, held_out):
+        fit = "LocalInjectionIDrestapic[055,080]_100"
+        names = ["LocalInjectionIDrestapic055_100", "LocalInjectionIDrestapic080_100", "IDrest_100"]
+        self._stage(tmp_path, {name: name == held_out for name in names}, [*names, fit, fit])
+        result = align_validation_protocols(self._config(()), tmp_path)
+        assert result == [held_out, fit]
+        assert self._recipe_settings(tmp_path)["validation_protocols"] == [held_out, fit]
+
+    def test_fits_stay_in_the_optimisation_when_their_protocols_do(self, tmp_path):
+        fit = "LocalInjectionIDrestapic[055,080]_100"
+        self._stage(tmp_path, {"IDrest_100": False, "IDhyperpol_150": True}, [fit])
+        assert align_validation_protocols(self._config(()), tmp_path) == ["IDhyperpol_150"]

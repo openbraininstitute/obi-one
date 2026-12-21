@@ -2,14 +2,14 @@
 # To update, run: make compile-launch-deps or make upgrade-launch-deps
 # The obi-one pin is updated for each release by .github/workflows/release-pin.yml
 # and kept by compiling.
-obi-one[emodel]==2026.12.13
+obi-one[emodel]==2026.12.14
 annotated-types==0.8.0
 anyio==4.15.1
 asttokens==3.0.2
 attrs==26.1.0
 bluecellulab==2.6.113
 bluepyefe==2.3.63
-bluepyemodel==1.0.50
+bluepyemodel==1.0.52
 bluepyopt==1.14.25
 bluepysnap==3.0.12
 cached-property==2.0.1
@@ -24,7 +24,7 @@ comm==0.2.3
 configparser==7.2.0
 contourpy==1.4.0
 cryptography==50.0.2
-currentscape==1.0.27
+currentscape==1.0.28
 cycler==0.12.1
 deap==1.4.4
 debugpy==1.8.22
