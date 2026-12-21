@@ -7,6 +7,7 @@ from entitysdk import Client
 from matplotlib import pyplot as plt
 
 from obi_one.core.task import Task
+from obi_one.scientific.library.circuit import ensure_mechanisms_dir
 from obi_one.scientific.library.map_em_synapses._defaults import (
     default_node_spec_for,
     sonata_config_for,
@@ -31,6 +32,7 @@ from obi_one.scientific.tasks.em_synapse_mapping.register import (
     register_output,
 )
 from obi_one.scientific.tasks.em_synapse_mapping.resolve_neuron import (
+    ensure_mechanisms_placed,
     resolve_list_neurons,
 )
 from obi_one.scientific.tasks.em_synapse_mapping.util import (
@@ -290,6 +292,16 @@ class EMSynapseMappingTask(Task):
         circuit_config_path = out_root / "circuit_config.json"
         with circuit_config_path.open("w") as fid:
             json.dump(sonata_cfg, fid, indent=2)
+
+        # Stage the standard synaptic mechanisms for every generated EM circuit. This also
+        # supplies the virtual-afferent edge populations when morphology-only inputs provide no
+        # mechanisms directory, while retaining any intrinsic e-model mechanisms already placed.
+        edge_population_name = (
+            pop_edge_ext if all_external_edges else pop_edge_int if all_internal_edges else None
+        )
+        mechanisms_dir = ensure_mechanisms_dir(circuit_config_path, edge_population_name)
+        if mechanisms_placed is not None:
+            ensure_mechanisms_placed(out_root / mechanisms_placed, mechanisms_dir)
 
         # Write node_sets.json with "All" node set for the biophysical population
         node_sets = {"All": {"population": pop_bio, "node_id": list(range(n_neurons))}}
