@@ -64,7 +64,7 @@ circuit-extraction = ["brainbuilder>=0.20.9"]
 
 # EMODEL - optional, needed for emodel optimisation workflows (extraction, optimisation, validation).
 # Includes bluecellulab for MEModel calibration and validation after fitting.
-emodel = ["bluepyemodel>=1.0.50", "bluecellulab>=2.6.113"]
+emodel = ["bluepyemodel>=1.0.52", "bluecellulab>=2.6.113"]
 
 # CONNECTIVITY - optional, for tasks/workers that need the full stack: path-distance helpers
 # (conntility), connectivity-metrics (connectome-manipulator), plots/topology (connectome-analysis /
