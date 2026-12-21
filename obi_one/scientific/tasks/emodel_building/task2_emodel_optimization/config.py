@@ -10,6 +10,7 @@ from entitysdk import Client
 from entitysdk.types import TaskActivityType, TaskConfigType
 from pydantic import Field, model_validator
 
+from obi_one.core.exception import ConfigValidationError
 from obi_one.core.schema import SchemaKey, UIElement
 from obi_one.core.single import SingleConfigMixin
 from obi_one.scientific.library.info_scan_config.config import (
@@ -27,6 +28,7 @@ from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.blocks i
     OptimizationSettings,
     ParametersSelection,
     TargetEFeaturesInput,
+    check_distance_function,
 )
 from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.utils import (
     bpem_distribution_name,
@@ -173,6 +175,22 @@ class EModelOptimizationScanConfig(InfoScanConfig):
             for reference in self.parameters_selection.ion_channel_model_references
         )
         return entities
+
+    def check_runnable(self) -> None:
+        """Refuse a distance function that the exported HOC model could not evaluate.
+
+        Checked when a campaign is created and not when a config is read, so e-models optimised
+        with such a function can still be validated.
+        """
+        for name, distribution in self.distance_dependent_distributions.items():
+            if distribution.function is None:
+                continue
+            check = check_distance_function(
+                distribution.function, distribution.declared_parameter_names
+            )
+            if not check.valid:
+                msg = f"Distance-dependent distribution '{name}': {check.error}"
+                raise ConfigValidationError(msg)
 
     @model_validator(mode="after")
     def validate_params_source(self) -> "EModelOptimizationScanConfig":

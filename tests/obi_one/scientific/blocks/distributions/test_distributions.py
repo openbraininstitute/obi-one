@@ -469,9 +469,13 @@ class TestDistanceFunctionSafety:
             assert not result.valid, fn
             assert "is not an allowed attribute" in result.error
 
-    def test_check_distance_function_allows_math_constant(self):
-        result = check_distance_function("math.pi * {value} * {distance} * 0.0 + {value}")
-        assert result.valid
+    def test_math_constant_can_be_read_but_not_used_in_a_new_function(self):
+        """HOC has no ``pi``: a saved config still loads, and the editor reports it."""
+        function = "math.pi * {value} * {distance}"
+        assert CustomDistanceDependentDistribution(function=function).function == function
+        result = check_distance_function(function)
+        assert not result.valid
+        assert "math.pi" in result.error
 
     def test_validate_safe_distance_function_raises_on_too_long(self):
         with pytest.raises(ValueError, match="too long"):
