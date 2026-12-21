@@ -138,6 +138,8 @@ def run_inline_validation(
     so the optimisation's NEURON state cannot change the result. Returns ``None`` when
     no protocol is held out. Like calibration, a failure is logged and does not abort
     the pipeline; the EModel is then registered without e-feature validation results.
+    The held-out protocols are then also removed from the staged features, because plotting
+    and export simulate them again and would fail the same way.
     """
     features_path = coord_root / "config" / "features" / f"{config.initialize.emodel}.json"
     settings = resolve_inline_validation_settings(config, access_point, features_path)
@@ -157,6 +159,7 @@ def run_inline_validation(
             "E-feature validation failed; the EModel is registered without it.",
             exc_info=True,
         )
+        validation_scoring.remove_protocols(features_path, settings.validation_protocols)
         return None
     return summary
 
@@ -260,20 +263,19 @@ def align_validation_protocols(
     back to the protocols Task 1 flagged. Dendritic fits that depend on a held-out
     protocol are held out with it.
 
-    A configured protocol that the target e-features lack is rejected, e.g. in a campaign
-    duplicated with other targets: nothing would be held out for it, and the validation
-    would only score the data the e-model was optimised on.
+    Configured protocols that the target e-features lack are ignored, e.g. in a campaign
+    duplicated with other targets; if none is left, the flagged ones are used.
     """
     features_path = coord_root / "config" / "features" / f"{config.initialize.emodel}.json"
     flagged = validation_scoring.flagged_validation_protocols(features_path)
-    protocols = list(config.optimization_settings.validation_protocols) or flagged
+    protocols = list(config.optimization_settings.validation_protocols)
     if missing := validation_scoring.missing_protocols(features_path, protocols):
-        msg = (
-            f"The validation protocols {missing} are not in the target e-features. Correct "
-            "the 'Validation protocols' setting, or clear it to use the protocols marked for "
-            f"validation in the target e-features ({', '.join(flagged) or 'none'})."
+        L.warning(
+            "Ignoring validation protocols that are not in the target e-features: %s",
+            ", ".join(missing),
         )
-        raise ValueError(msg)
+        protocols = [name for name in protocols if name not in missing]
+    protocols = protocols or flagged
     if dropped := [p for p in flagged if p not in protocols]:
         L.warning(
             "Protocols Task 1 held out for validation are not in the configured "

@@ -76,6 +76,23 @@ def missing_protocols(features_path: Path, validation_protocols: list[str]) -> l
     ]
 
 
+def remove_protocols(features_path: Path, names: list[str]) -> None:
+    """Remove protocols and their e-features from a fitness-calculator configuration."""
+    from bluepyemodel.tools.utils import (  # ruff: ignore[import-outside-top-level]
+        are_same_protocol,
+    )
+
+    def keep(protocol_name: str) -> bool:
+        return protocol_name not in names and not any(
+            are_same_protocol(protocol_name, name) for name in names
+        )
+
+    data = json.loads(features_path.read_text(encoding="utf-8"))
+    data["protocols"] = [p for p in data.get("protocols", []) if keep(p["name"])]
+    data["efeatures"] = [e for e in data.get("efeatures", []) if keep(e["protocol_name"])]
+    features_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
 def add_dependent_fits(features_path: Path, validation_protocols: list[str]) -> list[str]:
     """Extend the validation protocols with the dendritic fits that depend on them.
 
@@ -197,6 +214,10 @@ def score_model(
         raise RuntimeError(msg)
     model = models[0]
     compute_scores(model, settings.validation_protocols)
+    if not model.scores_validation:
+        # A verdict would only rest on the data the model was optimised on.
+        msg = f"None of the validation protocols was scored: {settings.validation_protocols}."
+        raise RuntimeError(msg)
     summary = summarise_model(model, settings)
     model.passed_validation = bool(summary["passed"])
     access_point.store_or_update_emodel(model)
