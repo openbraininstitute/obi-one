@@ -212,6 +212,10 @@ def number_of_nodes_per_unique_value_from_population(
     for name in pop.enumeration_names:
         prop_vals = pop.enumeration_values(name)
         if len(prop_vals) <= max_unique_values:
+            if pop.size == 0:
+                # libsonata rejects selecting all nodes of an empty population
+                vals_dict[name] = dict.fromkeys(prop_vals, 0)
+                continue
             prop_idx = pop.get_enumeration(name, pop.select_all())
 
             prop_counts = (

@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from entitysdk.exception import EntitySDKError
 from entitysdk.types import FetchFileStrategy
+from libsonata import NodeStorage
 
 from obi_one.scientific.library.circuit_constants import (
     MAX_UNIQUE_VALUES,
@@ -22,6 +23,7 @@ from obi_one.scientific.library.circuit_metrics import (
     _build_edge_populations,
     _build_node_populations,
     get_circuit_metrics,
+    number_of_nodes_per_unique_value_from_population,
 )
 
 TINY_CIRCUIT_DIR = Path("examples/data/tiny_circuits/N_10__top_nodes_dim6")
@@ -203,3 +205,23 @@ class TestUniqueValueLimit:
         assert "above_limit" not in population.property_unique_values
         assert "above_limit" not in population.property_value_counts
         assert "above_limit" in population.property_names
+
+
+class TestEmptyNodePopulation:
+    def test_value_counts_are_zero_for_every_category(self, tmp_path):
+        nodes_file = tmp_path / "nodes.h5"
+        with h5py.File(nodes_file, "w") as f:
+            population = f.create_group("nodes/empty")
+            population.create_dataset("node_type_id", data=np.array([], dtype=np.int64))
+            population.create_dataset("node_group_id", data=np.array([], dtype=np.uint32))
+            population.create_dataset("node_group_index", data=np.array([], dtype=np.uint32))
+            group = population.create_group("0")
+            group.create_dataset("mtype", data=np.array([], dtype=np.uint32))
+            group.create_group("@library").create_dataset(
+                "mtype", data=["A", "B"], dtype=h5py.string_dtype()
+            )
+
+        pop = NodeStorage(str(nodes_file)).open_population("empty")
+
+        counts = number_of_nodes_per_unique_value_from_population(pop, MAX_UNIQUE_VALUES)
+        assert counts == {"mtype": {"A": 0, "B": 0}}
