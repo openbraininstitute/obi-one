@@ -17,6 +17,7 @@ from app.schemas.callback import CallBackAction, CallBackEvent
 from app.schemas.task import TaskAccountingInfo
 from app.services import accounting as test_module
 from app.types import TaskType
+from obi_one.core.exception import ConfigValidationError
 
 from tests.utils import PROJECT_ID, VIRTUAL_LAB_ID
 
@@ -561,6 +562,22 @@ def test_evaluate_accounting_parameters(db_client, task_type, accounting_paramet
         )
         assert res.service_subtype == expected_subtype[task_type]
         assert res.count == expected_count[task_type]
+
+
+def test_circuit_extraction_without_neuron_set_is_an_invalid_config():
+    with (
+        patch(
+            "app.services.accounting.estimate_circuit_extraction_count",
+            side_effect=ConfigValidationError("No neuron set is selected."),
+        ),
+        pytest.raises(ApiError) as exc_info,
+    ):
+        test_module._evaluate_accounting_parameters(
+            db_client=MagicMock(),
+            config_id=uuid4(),
+            task_definition=TASK_DEFINITIONS[TaskType.circuit_extraction],
+        )
+    assert exc_info.value.http_status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
 
 def test_generate_accounting_callbacks(accounting_parameters):

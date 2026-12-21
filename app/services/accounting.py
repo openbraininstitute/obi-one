@@ -132,7 +132,10 @@ def _evaluate_accounting_parameters(  # ruff: ignore[complex-structure, too-many
             count = 1
             service_subtype = ServiceSubtype.NEURON_MESH_SKELETONIZATION
         case TaskType.circuit_extraction:
-            count = estimate_circuit_extraction_count(db_client=db_client, config_id=config_id)
+            try:
+                count = estimate_circuit_extraction_count(db_client=db_client, config_id=config_id)
+            except ConfigValidationError as e:
+                raise invalid_config_error(str(e)) from e
             service_subtype = ServiceSubtype.CIRCUIT_EXTRACTION
         case TaskType.circuit_simplification:
             single_config = load_circuit_simplification_single_config(

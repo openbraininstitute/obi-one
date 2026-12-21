@@ -2,6 +2,7 @@
 
 from unittest.mock import Mock
 
+import pydantic
 import pytest
 
 from obi_one.core.exception import OBIONEError
@@ -34,12 +35,14 @@ def _minimal_config(**init_kwargs) -> CircuitExtractionScanConfig:
         Info(campaign_name="cfg-test", campaign_description="config unit tests"),
         name="info",
     )
+    target = AllBiophysicalNeurons()
+    config.add(target, name="Target")
     init = CircuitExtractionScanConfig.Initialize(
         circuit=OBICircuit(
             name="N_10__top_nodes_dim6",
             path=str(CIRCUIT_DIR / "N_10__top_nodes_dim6" / "circuit_config.json"),
         ),
-        neuron_set=None,
+        neuron_set=target.ref,
         do_virtual=False,
         create_external=False,
         **init_kwargs,
@@ -128,25 +131,6 @@ class TestCircuitExtractionScanConfigDefaults:
 
 
 class TestCircuitExtractionScanConfigEnsure:
-    def test_ensure_extraction_target_neuron_set_fills_missing_reference(self):
-        config = _minimal_config()
-        config.ensure_extraction_target_neuron_set()
-
-        assert config.initialize.neuron_set is not None
-        assert (
-            config.initialize.neuron_set.block_name
-            == CircuitExtractionScanConfig.default_node_set_name
-        )
-
-    def test_ensure_extraction_target_neuron_set_keeps_existing_reference(self):
-        config = _minimal_config()
-        existing = config.default_neuron_set_reference
-        config.initialize.neuron_set = existing
-
-        config.ensure_extraction_target_neuron_set()
-
-        assert config.initialize.neuron_set is existing
-
     def test_ensure_combined_neuron_set_preserves_existing_references(self):
         config = _minimal_config()
         existing = config.default_neuron_set_reference
@@ -215,3 +199,22 @@ class TestCircuitExtractionScanConfigInputEntities:
         config = _minimal_config()
 
         assert config.input_entities(db_client=Mock()) == []
+
+
+class TestCircuitExtractionScanConfigNeuronSet:
+    def test_neuron_set_is_required(self):
+        with pytest.raises(pydantic.ValidationError, match="neuron_set"):
+            CircuitExtractionScanConfig.Initialize(
+                circuit=OBICircuit(
+                    name="N_10__top_nodes_dim6",
+                    path=str(CIRCUIT_DIR / "N_10__top_nodes_dim6" / "circuit_config.json"),
+                )
+            )
+
+    def test_neuron_set_has_no_default_and_is_not_nullable(self):
+        schema = CircuitExtractionScanConfig.Initialize.model_json_schema()["properties"]
+        assert (
+            "neuron_set" in CircuitExtractionScanConfig.Initialize.model_json_schema()["required"]
+        )
+        assert "default" not in schema["neuron_set"]
+        assert {"type": "null"} not in schema["neuron_set"].get("anyOf", [])

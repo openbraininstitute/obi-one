@@ -138,6 +138,7 @@ There are two major types of such UI elements:
         - [numeric](components/numeric/numeric.md)
 
         - [reference](components/reference/reference.md)
+        - [reference_required](components/reference_required/reference_required.md)
 
         - [entity_property_dropdown](components/entity_property_dropdown/entity_property_dropdown.md)
 

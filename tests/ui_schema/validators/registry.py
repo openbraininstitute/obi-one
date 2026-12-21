@@ -48,6 +48,7 @@ from .per_neuron_morphology_location_selection import (
     validate_per_neuron_morphology_location_selection,
 )
 from .reference import validate_reference
+from .reference_required import validate_reference_required
 from .root.block_dictionary import validate_block_dictionary
 from .root.block_info import validate_block_info
 from .root.block_single import validate_block_single
@@ -93,6 +94,7 @@ VALIDATOR_BY_UI_ELEMENT: dict[UIElement, BlockElementValidator] = {
     UIElement.ION_CHANNEL_MODEL_PROPERTIES: validate_ion_channel_model_properties,
     UIElement.ENTITY_PROPERTY_DROPDOWN: validate_entity_property_dropdown,
     UIElement.REFERENCE: validate_reference,
+    UIElement.REFERENCE_REQUIRED: validate_reference_required,
     UIElement.NEURON_SET_COMBINATION: validate_neuron_set_combination,
     UIElement.STRING_SELECTION: validate_string_selection,
     UIElement.STRING_SELECTION_ENHANCED: validate_string_selection_enhanced,

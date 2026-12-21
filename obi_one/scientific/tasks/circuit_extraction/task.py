@@ -104,8 +104,6 @@ class CircuitExtractionTask(Task):
             db_client=db_client, execution_activity_id=execution_activity_id
         )
 
-        # Ensure neuron set reference is set (use default if None)
-        self.config.ensure_extraction_target_neuron_set()
         self.config.ensure_combined_neuron_sets_have_references()
 
         # Resolve parent circuit (local path or staging from ID)
@@ -121,7 +119,7 @@ class CircuitExtractionTask(Task):
         # Add neuron set to SONATA circuit object
         # (will raise an error in case already existing)
         with BenchmarkTracker.section("add_node_set"):
-            neuron_set = self.config.initialize.neuron_set.block  # ty:ignore[unresolved-attribute]
+            neuron_set = self.config.initialize.neuron_set.block
             nset_name = neuron_set.__class__.__name__
             nset_def, nset_combined = neuron_set.get_node_set_definition(
                 self._circuit,

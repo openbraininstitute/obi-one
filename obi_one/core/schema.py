@@ -108,6 +108,7 @@ class UIElement(StrEnum):
     OBJECT = "object"
     PER_NEURON_MORPHOLOGY_LOCATION_SELECTION = "per_neuron_morphology_location_selection"
     REFERENCE = "reference"
+    REFERENCE_REQUIRED = "reference_required"
     SELECT_EFEATURES_BY_PROTOCOL = "select_efeatures_by_protocol"
     SELECT_RECORDABLE_ION_CHANNEL_VARIABLE = "select_recordable_ion_channel_variable"
     STRING_CONSTANT = "string_constant"

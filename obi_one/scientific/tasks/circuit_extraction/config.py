@@ -1,4 +1,3 @@
-import logging
 from enum import StrEnum
 from typing import ClassVar
 
@@ -31,8 +30,6 @@ from obi_one.scientific.unions_and_references.neuron_sets import (
     BiophysicalNeuronSetReference,
     PointNeuronSetReference,
 )
-
-L = logging.getLogger(__name__)
 
 
 class BlockGroup(StrEnum):
@@ -113,13 +110,12 @@ class CircuitExtractionScanConfig(InfoScanConfig):
                 SchemaKey.UI_ELEMENT: UIElement.MODEL_IDENTIFIER,
             },
         )
-        neuron_set: NON_VIRTUAL_NEURON_SETS_REFERENCE_UNION | None = Field(  # ty:ignore[no-matching-overload]
-            default=None,
+        neuron_set: NON_VIRTUAL_NEURON_SETS_REFERENCE_UNION = Field(
             title="Neuron set",
             description="Set of neurons to be extracted from the parent circuit, including their"
             " connectivity.",
-            json_schema_extra={
-                SchemaKey.UI_ELEMENT: UIElement.REFERENCE,
+            json_schema_extra={  # ty:ignore[invalid-argument-type]
+                SchemaKey.UI_ELEMENT: UIElement.REFERENCE_REQUIRED,
                 SchemaKey.REFERENCE_TYPES: NON_VIRTUAL_NEURON_SETS_REFERENCE_TYPES,
             },
         )
@@ -174,16 +170,6 @@ class CircuitExtractionScanConfig(InfoScanConfig):
             SchemaKey.GROUP_ORDER: 0,
         },
     )
-
-    def ensure_extraction_target_neuron_set(self) -> None:
-        """Ensure a neuron set reference exists for initialize.neuron_set.
-
-        If neuron_set is None, sets it to the default biophysical neuron set
-        reference and ensures the corresponding block exists in neuron_sets.
-        """
-        if self.initialize.neuron_set is None:
-            L.info("initialize.neuron_set is None — setting default neuron set.")
-            self.initialize.neuron_set = self._default_neuron_set_ref()
 
     def _default_neuron_set_ref(self) -> BiophysicalNeuronSetReference:
         """Returns the reference for the default neuron set, adding it to neuron_sets if needed."""

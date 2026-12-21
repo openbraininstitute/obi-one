@@ -4,9 +4,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import entitysdk
+import pydantic
 import pytest
 
-from obi_one.core.info import Info
+from obi_one.core.exception import ConfigValidationError
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.tasks.circuit_extraction.config import CircuitExtractionSingleConfig
 from obi_one.scientific.tasks.circuit_extraction.estimate import estimate_circuit_extraction_count
@@ -224,31 +225,20 @@ def _run_estimate_with_config(single_config):
         ),
         patch(
             "obi_one.scientific.tasks.circuit_extraction.estimate.CircuitExtractionSingleConfig.model_validate",
+            side_effect=single_config if isinstance(single_config, Exception) else None,
             return_value=single_config,
         ),
     ):
         return estimate_circuit_extraction_count(db_client=db_client, config_id=uuid4())
 
 
-def test_estimate_circuit_extraction_count_uses_default_neuron_set():
-    """Without a neuron set, the default one is counted, as the task extracts it."""
-    default_neuron_set = SimpleNamespace(get_neuron_ids=lambda **_kwargs: {"pop_a": [1, 2]})
-    fake_config = SimpleNamespace(
-        initialize=SimpleNamespace(circuit=SimpleNamespace(), neuron_set=None),
-        default_neuron_set_reference=SimpleNamespace(block=default_neuron_set),
-    )
-    assert _run_estimate_with_config(fake_config) == 2
-
-
-def test_estimate_circuit_extraction_count_default_neuron_set_counts_biophysical_neurons():
-    """The default neuron set of a real config counts the biophysical neurons only."""
-    config = CircuitExtractionSingleConfig.empty_config()
-    config.set(Info(campaign_name="test", campaign_description="test"), name="info")
+def test_estimate_circuit_extraction_count_rejects_a_config_without_a_neuron_set():
+    """A config stored without a neuron set cannot be parsed: the neuron set has no default."""
     circuit = Circuit(
         name="N_10__top_nodes_dim6",
         path=str(CIRCUIT_DIR / "N_10__top_nodes_dim6" / "circuit_config.json"),
     )
-    config.set(CircuitExtractionSingleConfig.Initialize(circuit=circuit), name="initialize")
-    assert config.initialize.neuron_set is None
-    # 10 biophysical neurons; the 351 virtual ones (POm, VPM) are not counted
-    assert _run_estimate_with_config(config) == 10
+    with pytest.raises(pydantic.ValidationError) as parse_error:
+        CircuitExtractionSingleConfig.Initialize(circuit=circuit)
+    with pytest.raises(ConfigValidationError, match="neuron_set"):
+        _run_estimate_with_config(parse_error.value)

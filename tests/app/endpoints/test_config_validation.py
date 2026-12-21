@@ -185,8 +185,14 @@ def test_emodel_optimization_does_not_execute_the_task():
 VALID_CIRCUIT_EXTRACTION_CONFIG = {
     "info": {"campaign_name": "Sub-circuit", "campaign_description": "Extract a subset."},
     "initialize": {
-        "circuit": {"type": "CircuitFromID", "id_str": "00000000-0000-0000-0000-000000000000"}
+        "circuit": {"type": "CircuitFromID", "id_str": "00000000-0000-0000-0000-000000000000"},
+        "neuron_set": {
+            "type": "BiophysicalNeuronSetReference",
+            "block_dict_name": "neuron_sets",
+            "block_name": "Target",
+        },
     },
+    "neuron_sets": {"Target": {"type": "AllBiophysicalNeurons"}},
 }
 
 VALID_EFEATURE_EXTRACTION_CONFIG = {
@@ -207,6 +213,20 @@ def test_circuit_extraction_config_rejects_missing_circuit():
     bad = {**VALID_CIRCUIT_EXTRACTION_CONFIG, "initialize": {}}
 
     with pytest.raises(ValidationError):
+        SharedStatePartial(circuit_extraction_config=bad)
+
+
+@pytest.mark.parametrize("neuron_set", [None, "missing"])
+def test_circuit_extraction_config_rejects_missing_neuron_set(neuron_set):
+    """The target neuron set has no default: it must be given."""
+    initialize = {**VALID_CIRCUIT_EXTRACTION_CONFIG["initialize"]}
+    if neuron_set is None:
+        initialize["neuron_set"] = None
+    else:
+        del initialize["neuron_set"]
+    bad = {**VALID_CIRCUIT_EXTRACTION_CONFIG, "initialize": initialize}
+
+    with pytest.raises(ValidationError, match="neuron_set"):
         SharedStatePartial(circuit_extraction_config=bad)
 
 

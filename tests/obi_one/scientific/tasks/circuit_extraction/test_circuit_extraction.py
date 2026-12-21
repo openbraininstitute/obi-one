@@ -248,8 +248,8 @@ def test_circuit_extraction_rejects_virtual_neuron_set():
         config.validated_config()
 
 
-def test_circuit_extraction_with_default_neuron_set(tmp_path, monkeypatch):
-    """Test that extraction uses the default neuron set and optional validation."""
+def test_circuit_extraction_with_all_biophysical_neurons(tmp_path, monkeypatch):
+    """Test that extraction of all biophysical neurons runs the optional validation."""
     monkeypatch.setattr(settings.circuit_extraction, "run_validation", True)
     mock_validate = Mock()
     monkeypatch.setattr("obi_one.utils.circuit_validation.run_validation", mock_validate)
@@ -259,12 +259,14 @@ def test_circuit_extraction_with_default_neuron_set(tmp_path, monkeypatch):
         Info(campaign_name="DefaultTest", campaign_description="Test default neuron set"),
         name="info",
     )
+    all_neurons = AllBiophysicalNeurons()
+    config.add(all_neurons, name="AllNeurons")
     init = CircuitExtractionScanConfig.Initialize(
         circuit=OBICircuit(
             name="N_10__top_nodes_dim6",
             path=str(CIRCUIT_DIR / "N_10__top_nodes_dim6" / "circuit_config.json"),
         ),
-        neuron_set=None,
+        neuron_set=all_neurons.ref,
         do_virtual=False,
         create_external=False,
     )
@@ -280,10 +282,8 @@ def test_circuit_extraction_with_default_neuron_set(tmp_path, monkeypatch):
     run_tasks_for_generated_scan(grid_scan)
     mock_validate.assert_called_once()
 
-    # Verify the default neuron set was used (AllBiophysicalNeurons = all biophysical neurons)
     instance = grid_scan.single_configs[0]
     assert instance.initialize.neuron_set is not None
-    assert instance.initialize.neuron_set.block_name == "Default: All Biophysical Neurons"
     assert isinstance(instance.initialize.neuron_set.block, AllBiophysicalNeurons)
 
     # Verify extracted circuit exists and has same number of neurons as input

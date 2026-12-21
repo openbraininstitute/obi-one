@@ -1,0 +1,59 @@
+{
+  "anyOf": [
+    {
+      "properties": {
+        "block_dict_name": {
+          "type": "string",
+          "title": "Block Dict Name",
+          "default": ""
+        },
+        "block_name": {
+          "type": "string",
+          "title": "Block Name"
+        },
+        "type": {
+          "type": "string",
+          "const": "BiophysicalNeuronSetReference",
+          "title": "Type"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "block_name",
+        "type"
+      ]
+    },
+    {
+      "properties": {
+        "block_dict_name": {
+          "type": "string",
+          "title": "Block Dict Name",
+          "default": ""
+        },
+        "block_name": {
+          "type": "string",
+          "title": "Block Name"
+        },
+        "type": {
+          "type": "string",
+          "const": "PointNeuronSetReference",
+          "title": "Type"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "block_name",
+        "type"
+      ]
+    }
+  ],
+  "title": "Neuron set",
+  "description": "Neuron set to extract.",
+  "ui_element": "reference_required",
+  "reference_types": [
+    "BiophysicalNeuronSetReference",
+    "PointNeuronSetReference"
+  ]
+}
