@@ -1933,6 +1933,19 @@ wheels = [
 ]
 
 [[package]]
+name = "microcircuit"
+version = "1.1.dev1"
+source = { git = "https://github.com/openbraininstitute/microcircuit-PD14-model.git?subdirectory=PyNEST&rev=sonata-write#42266afa6c6dfa0ffc051c29c2388a468b3b0d2c" }
+dependencies = [
+    { name = "docopt-ng" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "psutil" },
+    { name = "ruamel-yaml" },
+    { name = "scipy" },
+]
+
+[[package]]
 name = "mistune"
 version = "3.3.4"
 source = { registry = "https://pypi.org/simple" }
@@ -2504,6 +2517,7 @@ all = [
     { name = "ipykernel" },
     { name = "jupyter" },
     { name = "jupyterlab" },
+    { name = "microcircuit" },
     { name = "nest-simulator" },
     { name = "nestml" },
     { name = "networkx" },
@@ -2556,6 +2570,9 @@ notebooks = [
     { name = "notebook" },
     { name = "obi-notebook" },
 ]
+pd14 = [
+    { name = "microcircuit" },
+]
 service = [
     { name = "bluecellulab" },
     { name = "bluepyemodel" },
@@ -2564,6 +2581,7 @@ service = [
     { name = "connectome-utilities" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "microcircuit" },
     { name = "obp-accounting-sdk" },
     { name = "pydantic-core" },
     { name = "pydantic-settings" },
@@ -2619,6 +2637,7 @@ requires-dist = [
     { name = "jupyter", marker = "extra == 'notebooks'" },
     { name = "jupyterlab", marker = "extra == 'notebooks'", specifier = ">=4.4.8" },
     { name = "libsonata", specifier = ">=0.3.1" },
+    { name = "microcircuit", marker = "extra == 'pd14'", git = "https://github.com/openbraininstitute/microcircuit-PD14-model.git?subdirectory=PyNEST&rev=sonata-write" },
     { name = "morph-spines", specifier = ">=1.1.0" },
     { name = "morph-tool" },
     { name = "nest-simulator", marker = "extra == 'nest'", specifier = ">=3.10" },
@@ -2630,8 +2649,9 @@ requires-dist = [
     { name = "numpy" },
     { name = "obi-auth", specifier = ">=1.0.0" },
     { name = "obi-notebook", marker = "extra == 'notebooks'" },
-    { name = "obi-one", extras = ["bluecellulab", "brian2", "circuit-extraction", "connectivity", "emodel", "meshing", "nest", "notebooks", "service"], marker = "extra == 'all'" },
+    { name = "obi-one", extras = ["bluecellulab", "brian2", "circuit-extraction", "connectivity", "emodel", "meshing", "nest", "notebooks", "pd14", "service"], marker = "extra == 'all'" },
     { name = "obi-one", extras = ["emodel"], marker = "extra == 'service'" },
+    { name = "obi-one", extras = ["pd14"], marker = "extra == 'service'" },
     { name = "obp-accounting-sdk", marker = "extra == 'service'", specifier = ">=0.7.0" },
     { name = "psutil", specifier = ">=6.1.0" },
     { name = "pydantic", specifier = ">=2.10.6" },
@@ -2647,7 +2667,7 @@ requires-dist = [
     { name = "ultraliser", marker = "extra == 'meshing'", specifier = ">=3.0.6", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "uvicorn", marker = "extra == 'service'" },
 ]
-provides-extras = ["bluecellulab", "brian2", "circuit-extraction", "emodel", "connectivity", "meshing", "simplification", "nest", "notebooks", "service", "all", "bluerecording"]
+provides-extras = ["bluecellulab", "brian2", "circuit-extraction", "emodel", "connectivity", "meshing", "simplification", "nest", "pd14", "notebooks", "service", "all", "bluerecording"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3430,6 +3450,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/c9/50/22f73127a41f1ce4f87fe39aadfb9a126345801c274aa93ae88456249327/rpds_py-2026.6.3-cp312-cp312-win32.whl", hash = "sha256:501f9f04a588d6a09179368c57071301445191767c64e4b52a6aa9871f1ef5ed", size = 202185, upload-time = "2026-06-30T07:15:32.027Z" },
     { url = "https://files.pythonhosted.org/packages/04/3a/f0ee4d4dde9d3b69dedf1b5f74e7a40017046d55052d173e418c6a94f960/rpds_py-2026.6.3-cp312-cp312-win_amd64.whl", hash = "sha256:2c958bf94822e9290a40aaf2a822d4bc5c88099093e3948ad6c571eca9272e5f", size = 220394, upload-time = "2026-06-30T07:15:33.359Z" },
     { url = "https://files.pythonhosted.org/packages/f3/83/3382fe37f809b59f02aac04dbc4e765b480b46ee0227ed516e3bdc4d3dfc/rpds_py-2026.6.3-cp312-cp312-win_arm64.whl", hash = "sha256:22bffe6042b9bcb0822bcd1955ec00e245daf17b4344e4ed8e9551b976b63e96", size = 215753, upload-time = "2026-06-30T07:15:34.778Z" },
+]
+
+[[package]]
+name = "ruamel-yaml"
+version = "0.19.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c7/3b/ebda527b56beb90cb7652cb1c7e4f91f48649fbcd8d2eb2fb6e77cd3329b/ruamel_yaml-0.19.1.tar.gz", hash = "sha256:53eb66cd27849eff968ebf8f0bf61f46cdac2da1d1f3576dd4ccee9b25c31993", size = 142709, upload-time = "2026-01-02T16:50:31.84Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b8/0c/51f6841f1d84f404f92463fc2b1ba0da357ca1e3db6b7fbda26956c3b82a/ruamel_yaml-0.19.1-py3-none-any.whl", hash = "sha256:27592957fedf6e0b62f281e96effd28043345e0e66001f97683aa9a40c667c93", size = 118102, upload-time = "2026-01-02T16:50:29.201Z" },
 ]
 
 [[package]]

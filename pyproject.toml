@@ -87,6 +87,13 @@ simplification = ["sonata-simplify[simulation,reduction]>=0.4.2"]
 # libsonata and h5py are already core dependencies; only NEST and NESTML are task-scoped here.
 nest = ["nest-simulator>=3.10", "nestml>=8.0.0"]
 
+# PD14 - optional, needed for the PD14 point-neuron network write task. Installed from the
+# OBI fork's `sonata-write` branch, which adds the SONATA export (SonataNetwork) this task
+# relies on; the package lives in the repo's `PyNEST` subdirectory.
+pd14 = [
+    "microcircuit @ git+https://github.com/openbraininstitute/microcircuit-PD14-model.git@sonata-write#subdirectory=PyNEST",
+]
+
 # NOTEBOOKS - optional, needed to run the notebooks locally
 notebooks = [
     "ipykernel",
@@ -100,9 +107,10 @@ notebooks = [
 # The Docker image and `make install-service` install this extra only (plus default/dev groups).
 # List only packages the API process needs at runtime (not the full connectivity extra):
 # emodel (scan-config / emodel endpoints), connectome-utilities (morphology-location preview),
-# connectome-manipulator (connectivity-metrics).
+# connectome-manipulator (connectivity-metrics), pd14 (PD14 network write scan-config endpoint).
 service = [
     "obi-one[emodel]",
+    "obi-one[pd14]",
     "connectome-utilities>=0.4.18",
     "connectome-manipulator>=1.0.4",
     "cachetools>=5.5.2",
@@ -120,7 +128,7 @@ service = [
 
 # ALL - convenience alias to install all optional dependencies.
 # emodel is listed explicitly (also pulled by service) so all stays complete if it leaves service later.
-all = ["obi-one[bluecellulab,brian2,circuit-extraction,connectivity,emodel,meshing,nest,notebooks,service]"]
+all = ["obi-one[bluecellulab,brian2,circuit-extraction,connectivity,emodel,meshing,nest,notebooks,pd14,service]"]
 
 # BLUERECORDING - optional, needed for extracellular recording array tasks.
 # neurodamus 4.2.8 frees the memory of the cells built in each batch.
@@ -265,8 +273,9 @@ max-statements = 50
 max-public-methods = 60
 
 [tool.ty.analysis]
-# PyNEST builds its API at runtime
-replace-imports-with-any = ["nest"]
+# PyNEST builds its API at runtime. microcircuit's parameter dicts (default_net_dict, ...) mix
+# value types per key, so its inferred types make every lookup an error.
+replace-imports-with-any = ["nest", "microcircuit", "microcircuit.**"]
 
 [tool.ty.src]
 include = ["app", "obi_one", "launch_scripts"]
