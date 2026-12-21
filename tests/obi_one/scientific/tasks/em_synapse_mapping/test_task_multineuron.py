@@ -11,6 +11,7 @@ import pytest
 
 from obi_one.scientific.from_id.cell_morphology_from_id import CellMorphologyFromID
 from obi_one.scientific.from_id.named_tuple_from_id import EMSynapseMappingInputNamedTuple
+from obi_one.scientific.library.map_em_synapses._defaults import sonata_config_for
 from obi_one.scientific.tasks.em_synapse_mapping.task import (
     EMSynapseMappingTask,
 )
@@ -181,7 +182,7 @@ class TestEMSynapseMappingTask:
             ),
             patch(f"{_TASK_MODULE}.write_nodes"),
             patch(f"{_TASK_MODULE}.write_edges"),
-            patch(f"{_TASK_MODULE}.sonata_config_for", return_value={"version": 2.3}),
+            patch(f"{_TASK_MODULE}.sonata_config_for", side_effect=sonata_config_for),
             patch(
                 f"{_TASK_MODULE}.register_output",
                 return_value="circuit-id",
@@ -239,7 +240,7 @@ class TestEMSynapseMappingTask:
             ),
             patch(f"{_TASK_MODULE}.write_nodes"),
             patch(f"{_TASK_MODULE}.write_edges"),
-            patch(f"{_TASK_MODULE}.sonata_config_for", return_value={}),
+            patch(f"{_TASK_MODULE}.sonata_config_for", side_effect=sonata_config_for),
             patch(f"{_TASK_MODULE}.register_output", return_value="cid"),
             patch.object(EMSynapseMappingTask, "_update_execution_activity"),
         ):
@@ -303,7 +304,7 @@ class TestEMSynapseMappingTask:
             patch(f"{_TASK_MODULE}.write_nodes") as mock_write_nodes,
             patch(f"{_TASK_MODULE}.write_edges") as mock_write_edges,
             patch(
-                f"{_TASK_MODULE}.sonata_config_for", return_value={"version": 2.3}
+                f"{_TASK_MODULE}.sonata_config_for", side_effect=sonata_config_for
             ) as mock_sonata,
             patch(f"{_TASK_MODULE}.register_output", return_value="circuit-id"),
             patch.object(EMSynapseMappingTask, "_update_execution_activity"),
