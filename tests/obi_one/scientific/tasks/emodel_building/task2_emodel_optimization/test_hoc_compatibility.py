@@ -180,10 +180,14 @@ def test_campaign_with_an_unsupported_function_is_refused(tmp_path):
     assert not (tmp_path / "scan").exists()
 
 
-def test_campaign_with_a_supported_function_is_accepted():
-    config = EModelOptimizationScanConfig.model_validate(
-        _config_data("math.exp(-{distance}/50.)*{value}")
-    )
+def test_campaign_with_supported_distributions_is_accepted():
+    """Including ``uniform``, which has no function to check."""
+    data = _config_data("math.exp(-{distance}/50.)*{value}")
+    data["distance_dependent_distributions"]["uniform"] = {
+        "type": "UniformDistanceDependentDistribution"
+    }
+    config = EModelOptimizationScanConfig.model_validate(data)
+    assert config.distance_dependent_distributions["uniform"].function is None
     config.check_runnable()
 
 
