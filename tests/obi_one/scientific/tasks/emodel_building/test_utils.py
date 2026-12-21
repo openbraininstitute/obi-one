@@ -29,11 +29,16 @@ def test_run_plot_models_makes_extra_figures_separately(monkeypatch):
     _run(
         monkeypatch,
         lambda **kwargs: calls.append(_wanted(kwargs)),
+        plot_IV_curves=True,
+        plot_FI_curve_comparison=True,
+        plot_phase_plot=True,
         plot_bAP_EPSP=True,
         run_plot_custom_sinspec=True,
     )
     assert calls == [
-        {"plot_scores", "plot_traces"},
+        {"plot_scores", "plot_traces", "plot_phase_plot"},
+        {"plot_IV_curve"},
+        {"plot_FI_curve_comparison"},
         {"plot_bAP_EPSP"},
         {"run_plot_custom_sinspec"},
     ]

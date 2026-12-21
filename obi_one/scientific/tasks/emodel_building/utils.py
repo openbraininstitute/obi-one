@@ -118,8 +118,8 @@ def run_plot_models(
     reading them from ``access_point.pipeline_settings``.
 
     The figures are not needed to register the e-model, so one that cannot be made is
-    logged and does not fail the finished optimisation. The bAP/EPSP and sine figures
-    simulate extra protocols and are made separately, so they cannot stop the others.
+    logged and does not fail the finished optimisation. The IV, FI, bAP/EPSP and sine
+    figures are made separately, so they cannot stop the others.
     """
     from bluepyemodel.emodel_pipeline import plotting  # ruff: ignore[import-outside-top-level]
 
@@ -134,12 +134,12 @@ def run_plot_models(
         "plot_currentscape": pp.plot_currentscape,
         "plot_dendritic_ISI_CV": pp.plot_dendritic_ISI_CV,
         "plot_dendritic_rheobase": pp.plot_dendritic_rheobase,
-        "plot_IV_curve": pp.plot_IV_curves,
-        "plot_FI_curve_comparison": pp.plot_FI_curve_comparison,
         "plot_phase_plot": pp.plot_phase_plot,
         "plot_traces_comparison": pp.plot_traces_comparison,
     }
     extra_figures = {
+        "plot_IV_curve": pp.plot_IV_curves,
+        "plot_FI_curve_comparison": pp.plot_FI_curve_comparison,
         "plot_bAP_EPSP": pp.plot_bAP_EPSP,
         "run_plot_custom_sinspec": pp.run_plot_custom_sinspec,
     }
