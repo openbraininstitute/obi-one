@@ -63,5 +63,6 @@ class CircuitStatsLevelOfDetail(IntEnum):
     full = 3
 
 
-# Properties with more unique values (e.g. morphology names) are left out of the metrics.
+# Enumerated node properties with more unique values than this are left out of
+# `property_unique_values` and `property_value_counts`.
 MAX_UNIQUE_VALUES = 300

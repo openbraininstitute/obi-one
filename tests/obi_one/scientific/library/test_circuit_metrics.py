@@ -5,6 +5,8 @@ from pathlib import Path
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+import h5py
+import numpy as np
 import pytest
 from entitysdk.exception import EntitySDKError
 from entitysdk.types import FetchFileStrategy
@@ -20,8 +22,6 @@ from obi_one.scientific.library.circuit_metrics import (
     _build_edge_populations,
     _build_node_populations,
     get_circuit_metrics,
-    number_of_nodes_per_unique_value_from_population,
-    unique_node_property_values_from_population,
 )
 
 TINY_CIRCUIT_DIR = Path("examples/data/tiny_circuits/N_10__top_nodes_dim6")
@@ -156,30 +156,50 @@ def test_temporary_asset_cleans_up_when_fetch_fails():
 
 
 class TestUniqueValueLimit:
-    @staticmethod
-    def _population(sizes: dict[str, int]):
-        pop = MagicMock()
-        pop.enumeration_names = set(sizes)
-        pop.enumeration_values.side_effect = lambda name: [
-            f"{name}_{i}" for i in range(sizes[name])
-        ]
-        pop.get_enumeration.side_effect = lambda name, _selection: list(range(sizes[name]))
-        return pop
+    @pytest.fixture
+    def circuit_dir(self, tmp_path):
+        """Tiny circuit with enumerations of exactly and one above ``MAX_UNIQUE_VALUES`` values."""
+        circuit_dir = tmp_path / "circuit"
+        shutil.copytree(TINY_CIRCUIT_DIR, circuit_dir)
+        with h5py.File(circuit_dir / "S1nonbarrel_neurons" / "nodes.h5", "r+") as f:
+            group = f["nodes/S1nonbarrel_neurons/0"]
+            n_nodes = group["mtype"].shape[0]
+            for name, n_values in {
+                "at_limit": MAX_UNIQUE_VALUES,
+                "above_limit": MAX_UNIQUE_VALUES + 1,
+            }.items():
+                group[name] = np.arange(n_nodes, dtype=np.uint32)
+                group["@library"].create_dataset(
+                    name,
+                    data=[f"{name}_{i}" for i in range(n_values)],
+                    dtype=h5py.string_dtype(),
+                )
+        return circuit_dir
 
-    def test_limit_does_not_depend_on_level_of_detail(self):
-        assert isinstance(MAX_UNIQUE_VALUES, int)
-        assert MAX_UNIQUE_VALUES >= 238  # subregion of the circuit that hit the old limit of 25
+    @pytest.mark.parametrize(
+        "level_of_detail",
+        [
+            CircuitStatsLevelOfDetail.basic,
+            CircuitStatsLevelOfDetail.advanced,
+            CircuitStatsLevelOfDetail.full,
+        ],
+    )
+    def test_limit_applies_at_every_level_of_detail(self, db_client, circuit_dir, level_of_detail):
+        db_client.fetch_file.side_effect = _make_fetch_file_side_effect(circuit_dir)
 
-    def test_properties_up_to_the_limit_are_kept(self):
-        pop = self._population({"subregion": 238, "mtype": 60})
-        values = unique_node_property_values_from_population(pop, MAX_UNIQUE_VALUES)
-        counts = number_of_nodes_per_unique_value_from_population(pop, MAX_UNIQUE_VALUES)
-        assert {name: len(v) for name, v in values.items()} == {"subregion": 238, "mtype": 60}
-        assert set(counts) == {"subregion", "mtype"}
-        assert set(counts["mtype"].values()) == {1}
+        result = get_circuit_metrics(
+            circuit_id=str(uuid4()),
+            db_client=db_client,
+            level_of_detail_nodes={"_ALL_": level_of_detail},
+            level_of_detail_edges={"_ALL_": CircuitStatsLevelOfDetail.none},
+        )
 
-    def test_properties_above_the_limit_are_left_out(self):
-        pop = self._population({"morphology": MAX_UNIQUE_VALUES + 1, "mtype": 60})
-        values = unique_node_property_values_from_population(pop, MAX_UNIQUE_VALUES)
-        counts = number_of_nodes_per_unique_value_from_population(pop, MAX_UNIQUE_VALUES)
-        assert set(values) == set(counts) == {"mtype"}
+        population = result.biophysical_node_populations[0]
+        assert population is not None
+        assert len(population.property_unique_values["at_limit"]) == MAX_UNIQUE_VALUES
+        assert sum(population.property_value_counts["at_limit"].values()) == (
+            population.number_of_nodes
+        )
+        assert "above_limit" not in population.property_unique_values
+        assert "above_limit" not in population.property_value_counts
+        assert "above_limit" in population.property_names
