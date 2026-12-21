@@ -138,8 +138,8 @@ def run_inline_validation(
     so the optimisation's NEURON state cannot change the result. Returns ``None`` when
     no protocol is held out. Like calibration, a failure is logged and does not abort
     the pipeline; the EModel is then registered without e-feature validation results.
-    The held-out protocols are then also removed from the staged features, because plotting
-    and export simulate them again and would fail the same way.
+    When the validation fails, the held-out protocols are also removed from the staged
+    features, because plotting and export simulate them again and would fail the same way.
     """
     features_path = coord_root / "config" / "features" / f"{config.initialize.emodel}.json"
     settings = resolve_inline_validation_settings(config, access_point, features_path)

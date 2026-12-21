@@ -379,7 +379,7 @@ def test_submit_task_job__failure(
     ("task_type", "expected"),
     [
         (TaskType.emodel_optimization, ApiError),
-        # Machine jobs use the session token: there is no consent to ask for.
+        # Machine jobs use a refresh token, so a missing token is not a consent problem.
         (TaskType.efeature_extraction, RuntimeError),
     ],
 )

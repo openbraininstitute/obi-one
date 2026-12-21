@@ -160,10 +160,10 @@ def submit_task_job(
             L.warning("Job submission refused: no offline token for the session of the user")
             raise ApiError(
                 message=(
-                    "This task runs on the cluster and needs your consent for offline access. "
-                    "Launch it from the web app and accept the consent step, or, when launching "
-                    "through the API, first open the consent URL returned by auth-manager "
-                    "(GET /v1/offline-token)."
+                    "This task runs on the cluster and needs offline access, granted for your "
+                    "current login session. In the web app, accept the consent prompt and launch "
+                    "again. Through the API, call auth-manager GET /v1/offline-token with the "
+                    "same token you launch with, open the returned URL, then launch again."
                 ),
                 error_code=ApiErrorCode.OFFLINE_CONSENT_REQUIRED,
                 http_status_code=HTTPStatus.FORBIDDEN,
