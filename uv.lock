@@ -294,7 +294,7 @@ wheels = [
 
 [[package]]
 name = "bluepyemodel"
-version = "1.0.50"
+version = "1.0.52"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bluepyefe" },
@@ -319,9 +319,9 @@ dependencies = [
     { name = "scipy" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e5/0d/329f23785f4b521e82e5c6114d769832295fdb0c08a984834414efd8054e/bluepyemodel-1.0.50.tar.gz", hash = "sha256:9d97555e8266eea281c6d47b704975aa71438eaddd146911d4747b07b82ea778", size = 6126802, upload-time = "2026-10-15T15:01:10.956Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/54/91/e7efab94cbb2123e748edf034429e50a6f58d8d602fb32fc0a902c32482a/bluepyemodel-1.0.52.tar.gz", hash = "sha256:ff297847f3c24ac2d5fc824a48cc9bfd71592f18f292883b8a07ca0766aac521", size = 6128213, upload-time = "2026-12-21T11:49:58.575Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/65/c3/c29d7c65d007852026b2b738f381b1a2ff475a19202c9253ade67b60926f/bluepyemodel-1.0.50-py3-none-any.whl", hash = "sha256:31edcf0b62aaf4304744a3b6ae59ab3536022f71cc837c1c996db7b2bbab53a4", size = 6225274, upload-time = "2026-10-15T15:01:08.435Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/fe/244ed3641e7e32b77315321531d2c17b214a43e9ec7b3659352710619373/bluepyemodel-1.0.52-py3-none-any.whl", hash = "sha256:41fed69f8b2c9dcf241cddd639fec862bf1e897c63d07600e3a4b6e21bb2bcf2", size = 6226817, upload-time = "2026-12-21T11:49:56.536Z" },
 ]
 
 [[package]]
@@ -788,16 +788,16 @@ wheels = [
 
 [[package]]
 name = "currentscape"
-version = "1.0.27"
+version = "1.0.28"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "palettable" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ee/ef/cbe7af62e4c041fb7257e594bb925dc3fa3783645bce4ab3e0b3ce23920b/currentscape-1.0.27.tar.gz", hash = "sha256:54ea31fa079b2a399d06889807fd062a9573b553cfc9dbc447633acb43874c30", size = 344041, upload-time = "2026-08-24T08:00:26.984Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/74/06/dcda61347570b89aa5e932abccad97390806674ccf31088276b4f63dcb42/currentscape-1.0.28.tar.gz", hash = "sha256:6b24c8cd122f47c6ccb2bfb6c36aa15ec7a65764e70ec4730b4ec1d8966d6f86", size = 345999, upload-time = "2026-11-18T09:34:04.09Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/46/af/226f6961b09db8be040e2b19ee2e781689dd2802b3c5d152c74286ab4408/currentscape-1.0.27-py3-none-any.whl", hash = "sha256:70f065d48a7918076a950cad2853c615f14406145ae0cd3bf80d9ebe773af091", size = 339785, upload-time = "2026-08-24T08:00:25.407Z" },
+    { url = "https://files.pythonhosted.org/packages/33/8c/6e52be26172fbc1e4c83134e0c4b2c47c1d2ad345babe72d4b868c72b443/currentscape-1.0.28-py3-none-any.whl", hash = "sha256:c9fa5b35cbcbc4ec0b61434f75bc178bfb0015ba17b6504066e9d031d6c2ede6", size = 340033, upload-time = "2026-11-18T09:34:02.479Z" },
 ]
 
 [[package]]
@@ -2600,7 +2600,7 @@ requires-dist = [
     { name = "bluecellulab", marker = "extra == 'bluecellulab'", specifier = ">=2.6.113" },
     { name = "bluecellulab", marker = "extra == 'emodel'", specifier = ">=2.6.113" },
     { name = "bluepyefe", specifier = ">=2.3.59" },
-    { name = "bluepyemodel", marker = "extra == 'emodel'", specifier = ">=1.0.50" },
+    { name = "bluepyemodel", marker = "extra == 'emodel'", specifier = ">=1.0.52" },
     { name = "bluepysnap", specifier = ">=3.0.12" },
     { name = "bluerecording", marker = "extra == 'bluerecording'", specifier = ">=0.7.0" },
     { name = "brainbuilder", marker = "extra == 'circuit-extraction'", specifier = ">=0.20.9" },

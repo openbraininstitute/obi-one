@@ -231,7 +231,7 @@ def test_aggregate_rejects_empty_scores():
 
 
 def test_score_model_builds_evaluator_when_not_given(monkeypatch):
-    model = SimpleNamespace(scores={"A_1.soma.v.f": 1.0}, scores_validation={}, features={})
+    model = SimpleNamespace(scores={}, scores_validation={"A_1.soma.v.f": 1.0}, features={})
     build = MagicMock(return_value="evaluator")
     monkeypatch.setattr(evaluation, "get_evaluator_from_access_point", build)
     monkeypatch.setattr(evaluation, "compute_responses", lambda *_, **__: [model])
