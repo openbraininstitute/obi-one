@@ -93,7 +93,10 @@ def held_out_protocols(features_path: Path, configured: list[str]) -> list[str]:
 
 
 def remove_protocols(features_path: Path, names: list[str]) -> None:
-    """Remove protocols and their e-features from a fitness-calculator configuration."""
+    """Remove protocols and their e-features from a fitness-calculator configuration.
+
+    What is removed is logged, so it can be traced in the logs of the run.
+    """
     from bluepyemodel.tools.utils import (  # ruff: ignore[import-outside-top-level]
         are_same_protocol,
     )
@@ -104,6 +107,18 @@ def remove_protocols(features_path: Path, names: list[str]) -> None:
         )
 
     data = json.loads(features_path.read_text(encoding="utf-8"))
+    # Dendritic fits are only named by their e-features.
+    removed = {p["name"]: [] for p in data.get("protocols", []) if not keep(p["name"])}
+    for e in data.get("efeatures", []):
+        if not keep(e["protocol_name"]):
+            removed.setdefault(e["protocol_name"], []).append(
+                f"{e.get('recording_name')}.{e.get('efel_feature_name')}"
+            )
+    L.warning(
+        "Removed protocols and their e-features from %s: %s",
+        features_path.name,
+        "; ".join(f"{name} ({', '.join(features)})" for name, features in removed.items()),
+    )
     data["protocols"] = [p for p in data.get("protocols", []) if keep(p["name"])]
     data["efeatures"] = [e for e in data.get("efeatures", []) if keep(e["protocol_name"])]
     features_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
