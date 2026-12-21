@@ -81,10 +81,7 @@ class TestDistanceDependentDistributions:
             (
                 StepDistanceDependentDistribution,
                 "step",
-                (
-                    "{value} * (0.1 + 0.9 * float(({distance} > {step_begin}) & "
-                    "({distance} < {step_end})))"
-                ),
+                "{value} * (0.1 + 0.9 * (({distance} > {step_begin}) & ({distance} < {step_end})))",
             ),
             (
                 ExponentialNaDendDistanceDependentDistribution,
@@ -276,11 +273,28 @@ class TestDistanceDependentDistributions:
         assert distribution.to_emc_dict() == {
             "name": "step",
             "function": (
-                "{value} * (0.1 + 0.9 * float(({distance} > {step_begin}) & "
-                "({distance} < {step_end})))"
+                "{value} * (0.1 + 0.9 * (({distance} > {step_begin}) & ({distance} < {step_end})))"
             ),
             "soma_ref_location": 0.5,
         }
+
+    @pytest.mark.parametrize("distance", [50.0, 100.0, 150.0, 200.0, 250.0])
+    def test_step_distribution_without_float_gives_the_same_values(self, distance):
+        distribution = StepDistanceDependentDistribution()
+        values = {"value": 2.0, "distance": distance, "step_begin": 100.0, "step_end": 200.0}
+        compiled = distribution.to_bpem_payload()["function"].format(**values)
+        assert eval(compiled) == pytest.approx(  # ruff: ignore[suspicious-eval-usage]
+            eval(distribution.function.format(**values))  # ruff: ignore[suspicious-eval-usage]
+        )
+
+    def test_custom_distribution_function_reaches_bluepyemodel_without_float(self):
+        """The exported HOC contains the function as text, and HOC has no ``float``."""
+        distribution = CustomDistanceDependentDistribution(
+            function="float ({distance} > 100.) * {value} + math.exp(-{distance})"
+        )
+        assert distribution.to_bpem_payload()["function"] == (
+            "({distance} > 100.) * {value} + math.exp(-{distance})"
+        )
 
 
 class TestDistanceFunctionSafety:
