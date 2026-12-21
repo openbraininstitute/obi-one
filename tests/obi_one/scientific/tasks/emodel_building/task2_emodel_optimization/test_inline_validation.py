@@ -214,7 +214,7 @@ def test_score_model_gives_no_verdict_without_validation_scores(monkeypatch):
         validation_threshold=5.0,
     )
     ap = MagicMock()
-    with pytest.raises(RuntimeError, match="None of the validation protocols was scored"):
+    with pytest.raises(RuntimeError, match=r"could be scored: IDrest_300\. .*Choose target e-feat"):
         validation_scoring.score_model(ap, seed=1, settings=settings, cell_evaluator="e")
     ap.store_or_update_emodel.assert_not_called()
 

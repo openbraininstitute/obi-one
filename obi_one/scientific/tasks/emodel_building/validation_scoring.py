@@ -247,7 +247,12 @@ def score_model(
     compute_scores(model, settings.validation_protocols)
     if not model.scores_validation:
         # A verdict would only rest on the data the model was optimised on.
-        msg = f"None of the validation protocols was scored: {settings.validation_protocols}."
+        msg = (
+            "None of the validation protocols could be scored: "
+            f"{', '.join(settings.validation_protocols)}. Either the morphology does not reach "
+            "their injection or recording sites, or they have no target e-features. Choose "
+            "target e-features with validation protocols that this morphology reaches."
+        )
         raise RuntimeError(msg)
     summary = summarise_model(model, settings)
     model.passed_validation = bool(summary["passed"])
