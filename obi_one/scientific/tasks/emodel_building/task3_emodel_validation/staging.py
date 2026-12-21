@@ -42,9 +42,8 @@ from obi_one.scientific.tasks.emodel_building.task3_emodel_validation.config imp
 from obi_one.scientific.tasks.emodel_building.validation_scoring import (
     ResolvedValidationSettings,
     add_dependent_fits,
-    flagged_validation_protocols,
+    held_out_protocols,
     mark_validation_protocols,
-    missing_protocols,
 )
 
 L = logging.getLogger(__name__)
@@ -375,12 +374,9 @@ def resolve_settings(
     if not uses_optimisation_targets(config, optimisation_config):
         validation_protocols = protocol_names(features_path)
     else:
-        validation_protocols = list(
-            optimisation_settings.validation_protocols
-        ) or flagged_validation_protocols(features_path)
-        # A listed protocol that the targets lack was never held out.
-        missing = missing_protocols(features_path, validation_protocols)
-        validation_protocols = [name for name in validation_protocols if name not in missing]
+        validation_protocols = held_out_protocols(
+            features_path, list(optimisation_settings.validation_protocols)
+        )
     validation_protocols = add_dependent_fits(features_path, validation_protocols)
     if not validation_protocols:
         # Scoring the optimisation protocols alone would pass a model that no held-out

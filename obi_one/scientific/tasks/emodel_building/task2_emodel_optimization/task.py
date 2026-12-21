@@ -268,14 +268,9 @@ def align_validation_protocols(
     """
     features_path = coord_root / "config" / "features" / f"{config.initialize.emodel}.json"
     flagged = validation_scoring.flagged_validation_protocols(features_path)
-    protocols = list(config.optimization_settings.validation_protocols)
-    if missing := validation_scoring.missing_protocols(features_path, protocols):
-        L.warning(
-            "Ignoring validation protocols that are not in the target e-features: %s",
-            ", ".join(missing),
-        )
-        protocols = [name for name in protocols if name not in missing]
-    protocols = protocols or flagged
+    protocols = validation_scoring.held_out_protocols(
+        features_path, list(config.optimization_settings.validation_protocols)
+    )
     if dropped := [p for p in flagged if p not in protocols]:
         L.warning(
             "Protocols Task 1 held out for validation are not in the configured "

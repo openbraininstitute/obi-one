@@ -76,6 +76,22 @@ def missing_protocols(features_path: Path, validation_protocols: list[str]) -> l
     ]
 
 
+def held_out_protocols(features_path: Path, configured: list[str]) -> list[str]:
+    """Return the protocols held out of the optimisation, for Task 2 and Task 3 alike.
+
+    Configured protocols that the target e-features lack are ignored, e.g. in a campaign
+    duplicated with other targets; if none is left, the ones Task 1 flagged are used.
+    """
+    missing = missing_protocols(features_path, configured)
+    if missing:
+        L.warning(
+            "Ignoring validation protocols that are not in the target e-features: %s",
+            ", ".join(missing),
+        )
+    present = [name for name in configured if name not in missing]
+    return present or flagged_validation_protocols(features_path)
+
+
 def remove_protocols(features_path: Path, names: list[str]) -> None:
     """Remove protocols and their e-features from a fitness-calculator configuration."""
     from bluepyemodel.tools.utils import (  # ruff: ignore[import-outside-top-level]

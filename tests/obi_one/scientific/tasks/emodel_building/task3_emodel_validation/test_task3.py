@@ -82,6 +82,15 @@ class TestResolveSettings:
         with pytest.raises(ValueError, match="No validation protocol to score"):
             staging.resolve_settings(make_config(), optimisation_config(("IDrest_300",)), features)
 
+    def test_flagged_protocols_when_no_listed_protocol_is_in_the_targets(self, tmp_path):
+        """Task 2 held out the flagged protocols in this case, so Task 3 must score them."""
+        features = tmp_path / "f.json"
+        write_features(features, ["IDrest_150", "IDrest_250"], validation=("IDrest_150",))
+        settings = staging.resolve_settings(
+            make_config(), optimisation_config(("IDrest_300",)), features
+        )
+        assert settings.validation_protocols == ["IDrest_150"]
+
     def test_dendritic_fits_are_scored_with_the_held_out_protocols(self, tmp_path):
         fit = "LocalInjectionIDrestapic[055,080]_100"
         held_out = "LocalInjectionIDrestapic080_100"
