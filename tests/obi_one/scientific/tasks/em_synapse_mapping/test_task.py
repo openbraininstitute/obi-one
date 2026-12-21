@@ -11,6 +11,7 @@ import pytest
 from obi_one.scientific.from_id.cell_morphology_from_id import CellMorphologyFromID
 from obi_one.scientific.from_id.memodel_from_id import MEModelFromID
 from obi_one.scientific.from_id.named_tuple_from_id import EMSynapseMappingInputNamedTuple
+from obi_one.scientific.library.map_em_synapses._defaults import sonata_config_for
 from obi_one.scientific.tasks.em_synapse_mapping.task import EMSynapseMappingTask
 
 _TASK_MODULE = "obi_one.scientific.tasks.em_synapse_mapping.task"
@@ -189,6 +190,8 @@ class TestEMSynapseMappingTask:
             mechanisms_dir = tmp_path / "out" / "SONATA" / "mod"
             mechanisms_dir.mkdir(parents=True)
             (mechanisms_dir / "Ca_HVA.mod").write_text("intrinsic")
+            custom_mechanism = mechanisms_dir / "ProbAMPANMDA_EMS.mod"
+            custom_mechanism.write_text("custom content")
             return [resolved_neuron], resolved_em_dataset, coll_bio, "mod"
 
         with (
@@ -221,6 +224,7 @@ class TestEMSynapseMappingTask:
             "ProbAMPANMDA_EMS.mod",
             "ProbGABAAB_EMS.mod",
         }
+        assert (config_path.parent / "mod" / "ProbAMPANMDA_EMS.mod").read_text() == "custom content"
 
     def test_execute_uses_custom_population_names(
         self,
@@ -275,6 +279,10 @@ class TestEMSynapseMappingTask:
             patch(f"{_TASK_MODULE}.write_nodes") as mock_write_nodes,
             patch(f"{_TASK_MODULE}.write_edges") as mock_write_edges,
             patch(
+                f"{_TASK_MODULE}.sonata_config_for",
+                wraps=sonata_config_for,
+            ) as mock_sonata,
+            patch(
                 f"{_TASK_MODULE}.register_output",
                 return_value="circuit-id-123",
             ),
@@ -293,6 +301,12 @@ class TestEMSynapseMappingTask:
         assert ext_call.args[1] == "my_virtual_edges"  # edge population name
         assert ext_call.args[4] == "my_virt_nodes"  # source (virtual) node population
         assert ext_call.args[5] == "my_bio_nodes"  # target (biophysical) node population
+
+        # The SONATA config is built with the custom names.
+        sonata_kwargs = mock_sonata.call_args.kwargs
+        assert sonata_kwargs["biophysical_population"] == "my_bio_nodes"
+        assert sonata_kwargs["virtual_population"] == "my_virt_nodes"
+        assert set(sonata_kwargs["edge_populations"]) == {"my_virtual_edges"}
 
         config_path = tmp_path / "out" / "SONATA" / "circuit_config.json"
         config = json.loads(config_path.read_text())
