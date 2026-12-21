@@ -59,6 +59,101 @@ def mark_validation_protocols(features_path: Path, validation_protocols: list[st
     features_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def missing_protocols(features_path: Path, validation_protocols: list[str]) -> list[str]:
+    """Return the validation protocols that the target e-features do not contain."""
+    from bluepyemodel.tools.utils import (  # ruff: ignore[import-outside-top-level]
+        are_same_protocol,
+    )
+
+    data = json.loads(features_path.read_text(encoding="utf-8"))
+    # Dendritic fits are only named by their e-features.
+    available = {p.get("name") for p in data.get("protocols", [])}
+    available |= {e.get("protocol_name") for e in data.get("efeatures", [])}
+    return [
+        name
+        for name in validation_protocols
+        if name not in available and not any(are_same_protocol(name, a) for a in available)
+    ]
+
+
+def held_out_protocols(features_path: Path, configured: list[str]) -> list[str]:
+    """Return the protocols held out of the optimisation, for Task 2 and Task 3 alike.
+
+    Configured protocols that the target e-features lack are ignored, e.g. in a campaign
+    duplicated with other targets; if none is left, the ones Task 1 flagged are used.
+    """
+    missing = missing_protocols(features_path, configured)
+    if missing:
+        L.warning(
+            "Ignoring validation protocols that are not in the target e-features: %s",
+            ", ".join(missing),
+        )
+    present = [name for name in configured if name not in missing]
+    return present or flagged_validation_protocols(features_path)
+
+
+def remove_protocols(features_path: Path, names: list[str]) -> None:
+    """Remove protocols and their e-features from a fitness-calculator configuration.
+
+    What is removed is logged, so it can be traced in the logs of the run.
+    """
+    from bluepyemodel.tools.utils import (  # ruff: ignore[import-outside-top-level]
+        are_same_protocol,
+    )
+
+    def keep(protocol_name: str) -> bool:
+        return protocol_name not in names and not any(
+            are_same_protocol(protocol_name, name) for name in names
+        )
+
+    data = json.loads(features_path.read_text(encoding="utf-8"))
+    # Dendritic fits are only named by their e-features.
+    removed = {p["name"]: [] for p in data.get("protocols", []) if not keep(p["name"])}
+    for e in data.get("efeatures", []):
+        if not keep(e["protocol_name"]):
+            removed.setdefault(e["protocol_name"], []).append(
+                f"{e.get('recording_name')}.{e.get('efel_feature_name')}"
+            )
+    L.warning(
+        "Removed protocols and their e-features from %s: %s",
+        features_path.name,
+        "; ".join(f"{name} ({', '.join(features)})" for name, features in removed.items()),
+    )
+    data["protocols"] = [p for p in data.get("protocols", []) if keep(p["name"])]
+    data["efeatures"] = [e for e in data.get("efeatures", []) if keep(e["protocol_name"])]
+    features_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def add_dependent_fits(features_path: Path, validation_protocols: list[str]) -> list[str]:
+    """Extend the validation protocols with the dendritic fits that depend on them.
+
+    A fit e-feature names several protocols at once, e.g.
+    ``LocalInjectionIDrestapic[055,080]_100``, and needs all of them (and the matching
+    somatic one), so it cannot be scored in the optimisation when one is held out.
+    """
+    from bluepyemodel.tools.multiprotocols_efeatures_utils import (  # ruff: ignore[import-outside-top-level]
+        get_protocol_list_from_protocol_name,
+    )
+    from bluepyemodel.tools.utils import (  # ruff: ignore[import-outside-top-level]
+        are_same_protocol,
+    )
+
+    data = json.loads(features_path.read_text(encoding="utf-8"))
+    fits = dict.fromkeys(
+        e["protocol_name"] for e in data.get("efeatures", []) if "[" in e["protocol_name"]
+    )
+    return validation_protocols + [
+        fit
+        for fit in fits
+        if fit not in validation_protocols
+        and any(
+            are_same_protocol(name, held_out)
+            for name in get_protocol_list_from_protocol_name(fit)
+            for held_out in validation_protocols
+        )
+    ]
+
+
 def aggregate(scores: list[float], validation_function: str) -> float:
     """Aggregate e-feature scores the way BluePyEModel's validation functions do."""
     from numpy import max as np_max, mean as np_mean  # ruff: ignore[import-outside-top-level]
@@ -150,6 +245,15 @@ def score_model(
         raise RuntimeError(msg)
     model = models[0]
     compute_scores(model, settings.validation_protocols)
+    if not model.scores_validation:
+        # A verdict would only rest on the data the model was optimised on.
+        msg = (
+            "None of the validation protocols could be scored: "
+            f"{', '.join(settings.validation_protocols)}. Either the morphology does not reach "
+            "their injection or recording sites, or they have no target e-features. Choose "
+            "target e-features with validation protocols that this morphology reaches."
+        )
+        raise RuntimeError(msg)
     summary = summarise_model(model, settings)
     model.passed_validation = bool(summary["passed"])
     access_point.store_or_update_emodel(model)

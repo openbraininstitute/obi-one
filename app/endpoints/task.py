@@ -145,6 +145,8 @@ def task_launch_endpoint(
             accounting_session.finish()
         else:
             accounting_session.finish(exc_type=type(exc))
+        if isinstance(exc, ApiError):
+            raise
         L.exception("Failed to submit task job")
         raise ApiError(
             message="Failed to submit task job",

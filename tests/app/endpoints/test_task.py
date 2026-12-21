@@ -159,6 +159,21 @@ def test_task_launch_success(
         assert resp.status_code == 500
 
         accounting_session.finish.assert_called_once_with(exc_type=RuntimeError)
+
+        # An ApiError reaches the client as it is, and still releases the reservation.
+        accounting_session.finish.reset_mock()
+        patched_task_job.side_effect = ApiError(
+            message="consent needed",
+            error_code=ApiErrorCode.OFFLINE_CONSENT_REQUIRED,
+            http_status_code=HTTPStatus.FORBIDDEN,
+        )
+        resp = client.post(
+            url="/declared/task/launch",
+            json={"task_type": task_type, "config_id": str(config_id)},
+        )
+        assert resp.status_code == HTTPStatus.FORBIDDEN
+        assert resp.json()["error_code"] == ApiErrorCode.OFFLINE_CONSENT_REQUIRED
+        accounting_session.finish.assert_called_once_with(exc_type=ApiError)
         assert patched_get_entity.called == (
             task_type == TaskType.circuit_simulation_neurodamus_cluster
         )

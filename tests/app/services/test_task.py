@@ -375,6 +375,56 @@ def test_submit_task_job__failure(
         )
 
 
+@pytest.mark.parametrize(
+    ("task_type", "expected"),
+    [
+        (TaskType.emodel_optimization, ApiError),
+        # Machine jobs use a refresh token, so a missing token is not a consent problem.
+        (TaskType.efeature_extraction, RuntimeError),
+    ],
+)
+def test_submit_task_job__missing_offline_consent(
+    task_type, expected, db_client, ls_client, project_context, httpx_mock, monkeypatch
+):
+    monkeypatch.setattr(
+        test_module.db_sdk,
+        "create_generic_activity",
+        Mock(return_value=SimpleNamespace(id=uuid4())),
+    )
+    monkeypatch.setattr(entitysdk.Client, "get_entity", Mock())
+    update_status = Mock()
+    monkeypatch.setattr(test_module.db_sdk, "update_activity_status", update_status)
+    httpx_mock.add_response(
+        url="http://my-launch-system-url/job",
+        method="POST",
+        status_code=500,
+        json={
+            "error_code": "GENERIC_ERROR",
+            "message": (
+                'HTTP status error 404: {"error":"No token found for the session/type requested",'
+                '"code":"token_not_found","reason":null,"details":null}'
+            ),
+            "details": None,
+        },
+    )
+
+    with pytest.raises(expected) as exc_info:
+        test_module.submit_task_job(
+            config_id=uuid4(),
+            db_client=db_client,
+            ls_client=ls_client,
+            task_definition=TASK_DEFINITIONS[task_type],
+            project_context=project_context,
+            callback_url="http://my-callback-url",
+            callbacks=[],
+        )
+
+    assert update_status.call_args.kwargs["status"] == ActivityStatus.error
+    if expected is ApiError:
+        assert exc_info.value.error_code == ApiErrorCode.OFFLINE_CONSENT_REQUIRED
+        assert exc_info.value.http_status_code == HTTPStatus.FORBIDDEN
+
+
 def test_inait_job_data(config_id, activity_id, callbacks):
     task_type = TaskType.circuit_simulation_inait_machine
     task_definition = TASK_DEFINITIONS[task_type]
