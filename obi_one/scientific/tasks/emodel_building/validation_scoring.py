@@ -59,6 +59,36 @@ def mark_validation_protocols(features_path: Path, validation_protocols: list[st
     features_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def add_dependent_fits(features_path: Path, validation_protocols: list[str]) -> list[str]:
+    """Extend the validation protocols with the dendritic fits that depend on them.
+
+    A fit e-feature names several protocols at once, e.g.
+    ``LocalInjectionIDrestapic[055,080]_100``, and needs all of them (and the matching
+    somatic one), so it cannot be scored in the optimisation when one is held out.
+    """
+    from bluepyemodel.tools.multiprotocols_efeatures_utils import (  # ruff: ignore[import-outside-top-level]
+        get_protocol_list_from_protocol_name,
+    )
+    from bluepyemodel.tools.utils import (  # ruff: ignore[import-outside-top-level]
+        are_same_protocol,
+    )
+
+    data = json.loads(features_path.read_text(encoding="utf-8"))
+    fits = dict.fromkeys(
+        e["protocol_name"] for e in data.get("efeatures", []) if "[" in e["protocol_name"]
+    )
+    return validation_protocols + [
+        fit
+        for fit in fits
+        if fit not in validation_protocols
+        and any(
+            are_same_protocol(name, held_out)
+            for name in get_protocol_list_from_protocol_name(fit)
+            for held_out in validation_protocols
+        )
+    ]
+
+
 def aggregate(scores: list[float], validation_function: str) -> float:
     """Aggregate e-feature scores the way BluePyEModel's validation functions do."""
     from numpy import max as np_max, mean as np_mean  # ruff: ignore[import-outside-top-level]

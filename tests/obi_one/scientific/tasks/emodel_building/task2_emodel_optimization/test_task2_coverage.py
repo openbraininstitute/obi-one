@@ -1038,6 +1038,8 @@ def _run_pipeline_with_fake_mapper(tmp_path, monkeypatch, *, offspring_size, cpu
         yield map
 
     monkeypatch.setattr(task_module, "candidate_mapper", fake_candidate_mapper)
+    align = Mock(return_value=[])
+    monkeypatch.setattr(task_module, "align_validation_protocols", align)
     setup_and_run = Mock()
     monkeypatch.setattr("bluepyemodel.optimisation.setup_and_run_optimisation", setup_and_run)
     monkeypatch.setattr("bluepyemodel.optimisation.store_best_model", Mock())
@@ -1064,6 +1066,8 @@ def _run_pipeline_with_fake_mapper(tmp_path, monkeypatch, *, offspring_size, cpu
             brain_region="SSCx",
             morphology_path=tmp_path / "morphology.swc",
         )
+    # Remote workers call the pipeline directly, so it must align the staged files itself.
+    align.assert_called_once()
     return used, setup_and_run
 
 

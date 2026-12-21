@@ -40,9 +40,10 @@ def make_config(targets=OPTIMISATION_TARGETS, **kwargs) -> EModelValidationSingl
     )
 
 
-def write_features(path, names, validation=()):
+def write_features(path, names, validation=(), efeature_protocols=()):
     protocols = [{"name": n, "stimuli": [], "validation": n in validation} for n in names]
-    path.write_text(json.dumps({"efeatures": [], "protocols": protocols}), encoding="utf-8")
+    efeatures = [{"protocol_name": n} for n in efeature_protocols]
+    path.write_text(json.dumps({"efeatures": efeatures, "protocols": protocols}), encoding="utf-8")
 
 
 def optimisation_config(validation_protocols=("IDrest_250",)):
@@ -71,6 +72,16 @@ class TestResolveSettings:
         write_features(features, ["IDrest_150", "IDrest_250"], validation=("IDrest_250",))
         settings = staging.resolve_settings(make_config(), optimisation_config(()), features)
         assert settings.validation_protocols == ["IDrest_250"]
+
+    def test_dendritic_fits_are_scored_with_the_held_out_protocols(self, tmp_path):
+        fit = "LocalInjectionIDrestapic[055,080]_100"
+        held_out = "LocalInjectionIDrestapic080_100"
+        features = tmp_path / "f.json"
+        write_features(
+            features, ["IDrest_100", held_out], validation=(held_out,), efeature_protocols=[fit]
+        )
+        settings = staging.resolve_settings(make_config(), optimisation_config(()), features)
+        assert settings.validation_protocols == [held_out, fit]
 
     def test_fresh_extraction_defaults_to_all_protocols(self, tmp_path):
         features = tmp_path / "f.json"
