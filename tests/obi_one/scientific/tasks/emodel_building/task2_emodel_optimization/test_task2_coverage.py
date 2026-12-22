@@ -1,6 +1,7 @@
 import contextlib
 import json
 import os
+import shutil
 import threading
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
@@ -774,19 +775,22 @@ def test_register_output_entities_raises_when_checkpoint_missing(tmp_path, monke
     db_client.update_entity.assert_not_called()
 
 
-def test_register_output_entities_raises_when_figures_missing(tmp_path, monkeypatch):
+def test_register_output_entities_registers_without_figures(tmp_path, monkeypatch, caplog):
     calls = {}
     _install_registration_helpers(monkeypatch, calls)
-    config, db_client, _, _, _, _ = _registration_fixture(tmp_path, complete=False)
-    (tmp_path / "checkpoints").mkdir()
-    (tmp_path / "checkpoints" / "model.h5").write_text("checkpoint", encoding="utf-8")
+    config, db_client, _, _, _, _ = _registration_fixture(tmp_path)
+    shutil.rmtree(tmp_path / "figures")
 
-    with pytest.raises(RuntimeError, match="No analysis figures found"):
-        registration.register_output_entities(
-            config, tmp_path, db_client, pipeline_results=_pipeline_results()
-        )
+    outputs = registration.register_output_entities(
+        config, tmp_path, db_client, pipeline_results=_pipeline_results()
+    )
 
-    db_client.register_entity.assert_not_called()
+    assert outputs.emodel_id == "emodel-id"
+    assert outputs.memodel_id == "memodel-id"
+    assert calls["emodel"]["validation_result_figure_files"] == []
+    assert db_client.upload_file.call_count == 2
+    db_client.upload_directory.assert_not_called()
+    assert "No analysis figures found" in caplog.text
 
 
 def test_register_output_entities_raises_when_summary_missing(tmp_path, monkeypatch):
@@ -1038,6 +1042,8 @@ def _run_pipeline_with_fake_mapper(tmp_path, monkeypatch, *, offspring_size, cpu
         yield map
 
     monkeypatch.setattr(task_module, "candidate_mapper", fake_candidate_mapper)
+    align = Mock(return_value=[])
+    monkeypatch.setattr(task_module, "align_validation_protocols", align)
     setup_and_run = Mock()
     monkeypatch.setattr("bluepyemodel.optimisation.setup_and_run_optimisation", setup_and_run)
     monkeypatch.setattr("bluepyemodel.optimisation.store_best_model", Mock())
@@ -1064,6 +1070,8 @@ def _run_pipeline_with_fake_mapper(tmp_path, monkeypatch, *, offspring_size, cpu
             brain_region="SSCx",
             morphology_path=tmp_path / "morphology.swc",
         )
+    # Remote workers call the pipeline directly, so it must align the staged files itself.
+    align.assert_called_once()
     return used, setup_and_run
 
 

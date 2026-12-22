@@ -159,6 +159,7 @@ _ALLOWED_NAMES = _ALLOWED_CALL_NAMES | _ALLOWED_MODULES
 # ``{value[0]}``, or a positional/empty field ``{0}``/``{}``) is rejected before parsing.
 _PLACEHOLDER_FIELD_PATTERN = re.compile(r"\{[^{}]*\}")
 _BARE_PLACEHOLDER_PATTERN = re.compile(r"\{[A-Za-z_]\w*\}")
+_FLOAT_CALL_PATTERN = re.compile(r"\bfloat\s*\(")
 
 
 def _distance_brace_or_comment_error(function: str) -> tuple[str, int, int] | None:
@@ -550,9 +551,17 @@ class DistanceDependentDistribution(Block):
         return self
 
     def to_bpem_payload(self) -> dict[str, Any]:
-        """Return the fields consumed by BluePyEModel's distribution schemas."""
+        """Return the fields consumed by BluePyEModel's distribution schemas.
+
+        ``float(...)`` is dropped from the function: the exported HOC contains the function
+        as text, and HOC has no ``float``. Its numbers are all floating point and comparisons
+        give 0 or 1, so the values do not change.
+        """
+        function = self.function
+        if function is not None:
+            function = _FLOAT_CALL_PATTERN.sub("(", function)
         payload: dict[str, Any] = {
-            "function": self.function,
+            "function": function,
             "soma_ref_location": self.soma_ref_location,
         }
         if self.declared_parameter_names:
@@ -2112,7 +2121,8 @@ class OptimizationSettings(Block):
         title="Validation protocols",
         description=(
             "Protocol names (e.g. ``APWaveform_300``) used only for validation and excluded "
-            "from optimisation. Empty holds out no protocol."
+            "from optimisation. Names that are not in the target e-features are ignored. If none "
+            "is left, the protocols marked for validation in the e-feature extraction are used."
         ),
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.STRING_LIST_INPUT},
     )

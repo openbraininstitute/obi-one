@@ -14,6 +14,9 @@ from obi_one.core.scan_generation import SCAN_GENERATION_TASKS, GridScanGenerati
 from obi_one.scientific.blocks.neuron_sets.predefined import (
     BiophysicalPopulationPredefinedNeuronSet,
 )
+from obi_one.scientific.blocks.stimuli.spike.sinusoidal_poisson import (
+    SinusoidalPoissonSpikeStimulus,
+)
 from obi_one.scientific.blocks.stimuli.stimulus import ConstantCurrentClampSomaticStimulus
 from obi_one.scientific.library.circuit import Circuit
 from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.protocols_and_features.protocols import (  # ruff: ignore[line-too-long]
@@ -24,6 +27,7 @@ from obi_one.scientific.tasks.generate_simulations.config.neuron.neuron_circuit 
 )
 from obi_one.types import ScanType
 
+from tests.ui_schema.validators.shared import openapi_schema
 from tests.utils import CIRCUIT_DIR, make_efeature_extraction_config
 
 COUNT_ENDPOINT = "/declared/scan_config/grid-scan-coordinate-count"
@@ -260,6 +264,19 @@ def test_a_successful_generation_deletes_nothing(client, monkeypatch, payload):
     assert db_client.deleted == []
 
 
+def test_a_sinusoidal_block_over_its_spike_limit_is_a_client_error(client, monkeypatch, payload):
+    _use_db_client(client, monkeypatch, RecordingDbClient())
+    stim = SinusoidalPoissonSpikeStimulus(duration=1000.0, minimum_rate=1.0, maximum_rate=50.0)
+    # 1,000,001 sources x 50 Hz x 1 s: one above the per-block limit
+    monkeypatch.setattr(
+        scan_config, "run_tasks_for_generated_scan", lambda *_a, **_k: stim.spike_chunks(1_000_001)
+    )
+
+    response = client.post(GENERATE_ENDPOINT, json=payload)
+
+    assert_error_envelope(response, status=422, reason="maximum allowed number of spikes")
+
+
 # The scan type travels in the config: absent (forms saved before it existed), unset, or named.
 COUPLED_FIELDS = {"scan_type": "coupled"}
 SCAN_TYPE_CASES = [
@@ -272,8 +289,10 @@ COORDINATES = {ScanType.grid: 9, ScanType.coupled: 3}
 
 
 class TestScanType:
-    def test_every_generate_endpoint_takes_a_hidden_nullable_scan_type(self, client):
-        openapi = client.app.openapi()
+    def test_every_generate_endpoint_takes_a_hidden_nullable_scan_type(self):
+        # The app's OpenAPI schema, already built for the UI schema tests; building it again
+        # with ``app.openapi()`` took seconds.
+        openapi = openapi_schema
         schemas = openapi["components"]["schemas"]
         bodies = [
             operation["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]

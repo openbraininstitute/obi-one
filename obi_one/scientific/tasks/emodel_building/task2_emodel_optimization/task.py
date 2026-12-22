@@ -57,6 +57,7 @@ from obi_one.utils.filesystem import chdir
 L = logging.getLogger(__name__)
 
 EMODEL_VALIDATION_FILENAME = "emodel_validation_results.json"
+RECIPES_RELPATH = "config/recipes.json"
 
 
 def tag_local_mechanisms(
@@ -137,6 +138,8 @@ def run_inline_validation(
     so the optimisation's NEURON state cannot change the result. Returns ``None`` when
     no protocol is held out. Like calibration, a failure is logged and does not abort
     the pipeline; the EModel is then registered without e-feature validation results.
+    When the validation fails, the held-out protocols are also removed from the staged
+    features, because plotting and export simulate them again and would fail the same way.
     """
     features_path = coord_root / "config" / "features" / f"{config.initialize.emodel}.json"
     settings = resolve_inline_validation_settings(config, access_point, features_path)
@@ -156,6 +159,7 @@ def run_inline_validation(
             "E-feature validation failed; the EModel is registered without it.",
             exc_info=True,
         )
+        validation_scoring.remove_protocols(features_path, settings.validation_protocols)
         return None
     return summary
 
@@ -249,28 +253,39 @@ def locate_hoc(coord_root: Path, seed: int) -> Path:
 
 
 def align_validation_protocols(
-    config: EModelOptimizationSingleConfig, coord_root: Path, recipes: dict
+    config: EModelOptimizationSingleConfig, coord_root: Path
 ) -> list[str]:
-    """Make the recipe and the staged features agree on the validation protocols.
+    """Make the staged recipe and features agree on the validation protocols.
 
     BluePyEModel skips protocols flagged ``validation`` in the features file but drops
     their e-features only when they are listed in the recipe's ``validation_protocols``;
     a mismatch fails with "Could not find protocol". The configured list wins, falling
-    back to the protocols Task 1 flagged.
+    back to the protocols Task 1 flagged. Dendritic fits that depend on a held-out
+    protocol are held out with it.
+
+    Configured protocols that the target e-features lack are ignored, e.g. in a campaign
+    duplicated with other targets; if none is left, the flagged ones are used.
     """
     features_path = coord_root / "config" / "features" / f"{config.initialize.emodel}.json"
     flagged = validation_scoring.flagged_validation_protocols(features_path)
-    protocols = list(config.optimization_settings.validation_protocols) or flagged
+    protocols = validation_scoring.held_out_protocols(
+        features_path, list(config.optimization_settings.validation_protocols)
+    )
     if dropped := [p for p in flagged if p not in protocols]:
         L.warning(
             "Protocols Task 1 held out for validation are not in the configured "
             "validation_protocols and become optimisation targets: %s",
             ", ".join(dropped),
         )
+    protocols = validation_scoring.add_dependent_fits(features_path, protocols)
     validation_scoring.mark_validation_protocols(features_path, protocols)
+
+    recipes_path = coord_root / RECIPES_RELPATH
+    recipes = json.loads(recipes_path.read_text(encoding="utf-8"))
     recipes[config.initialize.emodel].setdefault("pipeline_settings", {})[
         "validation_protocols"
     ] = protocols
+    recipes_path.write_text(json.dumps(recipes, indent=2), encoding="utf-8")
     return protocols
 
 
@@ -375,6 +390,8 @@ def run_optimization_pipeline(
         "species": species,
         "brain_region": brain_region,
     }
+    # Done here, not while staging, so that remote workers get it too.
+    align_validation_protocols(config, coord_root)
     with chdir(coord_root):
         access_point = create_entitycore_access_point(**access_point_kwargs)
 
@@ -555,7 +572,6 @@ class EModelOptimizationTask(Task):
             morphology_capabilities=morphology_capabilities,
             normalized_models=normalized_models,
         )
-        align_validation_protocols(self.config, coord_root, artifacts.recipes)
         artifacts.write(coord_root)
 
         # --- 6. Compile mechanisms ---

@@ -1,6 +1,7 @@
 """Launch-system job submission for circuit validation and asset generation."""
 
 import logging
+from dataclasses import dataclass
 from uuid import UUID
 
 import httpx
@@ -15,6 +16,35 @@ ASSET_GENERATION_LAUNCH_PATH = "launch_scripts/launch_circuit_asset_generation"
 VALIDATION_IMAGE_TYPE = "python_3_12_openmpi5_neuron9_neurodamus"
 
 
+@dataclass(frozen=True)
+class JobResources:
+    """Machine resources of a launch-system job."""
+
+    cores: int
+    memory_gb: int
+    timelimit: str  # "HH:MM"
+    extra_storage_gb: int | None = None  # None keeps the default disk space
+
+    def to_payload(self, compute_cell: str) -> dict:
+        """The ``resources`` entry of a launch-system job."""
+        payload: dict = {
+            "type": "machine",
+            "cores": self.cores,
+            "memory": self.memory_gb,
+            "timelimit": self.timelimit,
+            "compute_cell": compute_cell,
+        }
+        if self.extra_storage_gb is not None:
+            payload["ephemeral_storage"] = self.extra_storage_gb
+        return payload
+
+
+# Allocations used when no estimate is given, and the minimum of an estimate
+VALIDATION_JOB_RESOURCES = JobResources(cores=1, memory_gb=8, timelimit="00:30")
+# Launch-system valid combo for 16GB is 2 cores (1 core allows only ≤8GB).
+ASSET_GENERATION_JOB_RESOURCES = JobResources(cores=2, memory_gb=16, timelimit="01:00")
+
+
 def submit_circuit_validation_job(
     *,
     ls_client: httpx.Client,
@@ -27,6 +57,7 @@ def submit_circuit_validation_job(
     app_version: str | None = None,
     force: bool = False,
     generate_assets_on_success: bool = True,
+    resources: JobResources = VALIDATION_JOB_RESOURCES,
 ) -> UUID | None:
     """Submit a circuit validation job to the launch-system.
 
@@ -49,6 +80,7 @@ def submit_circuit_validation_job(
         force: When True, validate even if the circuit is not in ``draft`` status.
         generate_assets_on_success: When True, trigger asset generation after a
             successful validation. Disable for standalone re-validation.
+        resources: Machine resources of the job.
 
     Returns:
         Launch-system job ID if the job was accepted, otherwise ``None``.
@@ -79,14 +111,7 @@ def submit_circuit_validation_job(
             "path": f"{VALIDATION_LAUNCH_PATH}/main.py",
             "dependencies": f"{VALIDATION_LAUNCH_PATH}/dependencies/bluecellulab.txt",
         },
-        "resources": {
-            "type": "machine",
-            "image_type": VALIDATION_IMAGE_TYPE,
-            "cores": 1,
-            "memory": 8,
-            "timelimit": "00:30",
-            "compute_cell": compute_cell,
-        },
+        "resources": resources.to_payload(compute_cell) | {"image_type": VALIDATION_IMAGE_TYPE},
         "inputs": [
             f"--circuit_id {circuit_id}",
             f"--virtual_lab_id {virtual_lab_id}",
@@ -117,12 +142,13 @@ def submit_circuit_asset_generation_job(
     obi_one_repo: str = DEFAULT_OBI_ONE_REPO,
     app_version: str | None = None,
     force: bool = False,
+    resources: JobResources = ASSET_GENERATION_JOB_RESOURCES,
 ) -> UUID | None:
     """Submit a circuit asset-generation job to the launch-system.
 
     Stages the circuit and generates the compressed SONATA circuit, connectivity
-    matrices and plots, and the overview / sim-designer images (skipping any image the
-    user already uploaded at registration time).
+    matrices and plots, and the overview image (skipped if the user already uploaded one
+    at registration time). A sim-designer image is never generated.
 
     Args:
         ls_client: Launch-system HTTP client (authenticated).
@@ -133,6 +159,7 @@ def submit_circuit_asset_generation_job(
         obi_one_repo: Git repository URL for the launch script checkout.
         app_version: App version used to form ``tag:<version>``; defaults to ``0.0.0``.
         force: When True, regenerate compressed archive even if it already exists.
+        resources: Machine resources of the job.
 
     Returns:
         Launch-system job ID if the job was accepted, otherwise ``None``.
@@ -147,14 +174,7 @@ def submit_circuit_asset_generation_job(
             "path": f"{ASSET_GENERATION_LAUNCH_PATH}/main.py",
             "dependencies": f"{ASSET_GENERATION_LAUNCH_PATH}/dependencies/default.txt",
         },
-        "resources": {
-            "type": "machine",
-            # Launch-system valid combo for 16GB is 2 cores (1 core allows only ≤8GB).
-            "cores": 2,
-            "memory": 16,
-            "timelimit": "01:00",
-            "compute_cell": compute_cell,
-        },
+        "resources": resources.to_payload(compute_cell),
         "inputs": [
             f"--circuit_id {circuit_id}",
             f"--virtual_lab_id {virtual_lab_id}",

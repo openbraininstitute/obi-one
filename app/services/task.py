@@ -155,6 +155,19 @@ def submit_task_job(
             activity_type=activity_type,
             status=ActivityStatus.error,
         )
+        # Cluster jobs need an offline token, which auth-manager only has once the user consented.
+        if executor_type == ExecutorType.distributed_job and "token_not_found" in response.text:
+            L.warning("Job submission refused: no offline token for the session of the user")
+            raise ApiError(
+                message=(
+                    "This task runs on the cluster and needs offline access, granted for your "
+                    "current login session. In the web app, accept the consent prompt and launch "
+                    "again. Through the API, call auth-manager GET /v1/offline-token with the "
+                    "same token you launch with, open the returned URL, then launch again."
+                ),
+                error_code=ApiErrorCode.OFFLINE_CONSENT_REQUIRED,
+                http_status_code=HTTPStatus.FORBIDDEN,
+            )
         msg = f"Job submission failed!\n{json.loads(response.text)}"
         raise RuntimeError(msg)
     response_body = response.json()
