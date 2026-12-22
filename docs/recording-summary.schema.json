@@ -75,7 +75,7 @@
         },
         "rheobase": {
           "type": ["number", "null"],
-          "description": "Step protocols only (absent for any other): the smallest amp whose sweep fires at least one spike, from this protocol's sweeps alone (bluepyefe 'absolute' strategy with rheobase_efel_settings, read with the stored timing). null if no sweep fires; 0 or below if a sweep fires without current injected."
+          "description": "Step protocols only (absent for any other, and when bluepyefe could not read the sweeps): the smallest amp whose sweep fires at least one spike, from this protocol's sweeps alone (bluepyefe 'absolute' strategy with rheobase_efel_settings, read with the stored timing). null if no sweep fires; 0 or below if a sweep fires without current injected."
         }
       }
     }

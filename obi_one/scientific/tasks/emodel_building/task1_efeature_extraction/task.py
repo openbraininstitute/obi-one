@@ -427,6 +427,18 @@ def _target_unit(protocol_name: str, *, relative: bool) -> str:
     return "% of rheobase" if relative else "nA"
 
 
+def _report_unused_recordings(unused: dict[str, str], *, fail: bool) -> None:
+    """Fail or warn about the recordings in ``unused`` (``{file name: reason}``)."""
+    details = "; ".join(f"{name} ({reason})" for name, reason in unused.items())
+    msg = (
+        f"These recordings contributed to no extraction target: {details}. Choose"
+        " amplitudes they have, or leave them out."
+    )
+    if fail:
+        raise ValueError(msg)
+    L.warning(msg)
+
+
 def _check_extraction(
     cells: list,
     recordings: list[RecordingInput],
@@ -436,9 +448,13 @@ def _check_extraction(
 ) -> None:
     """Report what extraction left out, which bluepyefe does silently.
 
-    Warns for each target amplitude no sweep matched, and fails when a recording
-    contributed to no target at all: no rheobase in relative mode (bluepyefe drops the
-    cell), or no sweep at any selected amplitude.
+    Warns for each target amplitude no sweep matched, and for the recordings that
+    contributed to no target at all: no sweep at any selected amplitude, or no rheobase
+    in relative mode (bluepyefe drops the cell).
+
+    Fails instead when no recording contributed (nothing was extracted), and in relative
+    mode when any did not: bluepyefe still averages the holding current of such a
+    recording into the holding current target.
     """
     by_name = {cell.name: cell for cell in cells}
     amplitudes = sorted({(t["protocol"], t["amplitude"], t["tolerance"]) for t in targets})
@@ -471,12 +487,7 @@ def _check_extraction(
                 _target_unit(protocol, relative=relative),
             )
     if unused:
-        details = "; ".join(f"{name} ({reason})" for name, reason in unused.items())
-        msg = (
-            f"These recordings contributed to no extraction target: {details}. Choose"
-            " amplitudes they have, or leave them out."
-        )
-        raise ValueError(msg)
+        _report_unused_recordings(unused, fail=relative or not matched)
 
 
 class EModelEFeatureExtractionTask(Task):

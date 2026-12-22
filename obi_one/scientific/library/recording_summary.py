@@ -97,8 +97,9 @@ class ProtocolSummary(BaseModel):
     sweep; it has several values when the protocol's sweeps differ.
 
     ``rheobase`` is set for step protocols only (see :func:`gives_rheobase`): it is
-    left out of the JSON for any other protocol, and ``null`` for a step protocol whose
-    sweeps never fire. ``delta`` is set for SpikeRec only.
+    left out of the JSON for any other protocol and for a step protocol bluepyefe could
+    not read, and ``null`` for a step protocol whose sweeps never fire. ``delta`` is set
+    for SpikeRec only.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -458,7 +459,8 @@ def compute_recording_summary(
     3. Each step protocol's rheobase is computed from those bluepyefe recordings
        (``absolute`` strategy, ``efel_settings``, default
        :data:`RHEOBASE_EFEL_SETTINGS`). A step protocol whose sweeps differ in timing
-       is read without timing, as extraction then reads it.
+       is read without timing, as extraction then reads it. One bluepyefe cannot read
+       gets no rheobase, and a warning is logged.
     4. Each SpikeRec protocol is read with bluepyefe for its pulse gaps
        (:func:`_spikerec_summary`).
     """
@@ -477,8 +479,9 @@ def compute_recording_summary(
         recordings = _read_with_bluepyefe(nwb_path, name, timing or {}, settings)
         if timing and recordings:
             _check_amplitudes(nwb_path, name, protocol.amp, recordings)
-        if name in steps:
-            protocol.rheobase = _absolute_rheobase(recordings, name) if recordings else None
+        # Left unset when bluepyefe read no sweep: ``None`` means that none fires.
+        if name in steps and recordings:
+            protocol.rheobase = _absolute_rheobase(recordings, name)
     for name in sorted(protocol_names):
         if ecode_class_for(name) != "SpikeRec":
             continue

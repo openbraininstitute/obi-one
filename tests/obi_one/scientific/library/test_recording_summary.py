@@ -371,7 +371,8 @@ class TestComputeRecordingSummary:
         _write_bbp_nwb(path, [_step_trace(-400.0), _step_trace(400.0)])
         summary = compute_recording_summary(path)
         data = json.loads(summary.model_dump_json())
-        assert data["protocols"] == {"Step": {"amp": [-0.4, 0.4], "rheobase": None}}
+        # No voltage traces: bluepyefe reads no sweep, so the rheobase is unknown.
+        assert data["protocols"] == {"Step": {"amp": [-0.4, 0.4]}}
         assert data["rheobase_efel_settings"] == RHEOBASE_EFEL_SETTINGS
         jsonschema.validate(data, _SCHEMA)
 
@@ -501,6 +502,37 @@ class TestComputeRecordingSummary:
         assert rheobases == {"IDrest": 0.2, "IDthresh": 0.25, "IV": None}
         assert summary.rheobase_for({"IDThreshProtocol"}) == pytest.approx(0.25)
         assert summary.rheobase_for({"IDThreshProtocol", "IDRestProtocol"}) == pytest.approx(0.2)
+        jsonschema.validate(data, _SCHEMA)
+
+    def test_rheobase_is_left_out_when_bluepyefe_cannot_read_the_protocol(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """A failed read must not be stored as ``null``, which means no sweep fires."""
+        from bluepyefe.cell import Cell  # ruff: ignore[import-outside-top-level]
+
+        path = write_spiking_nwb(
+            tmp_path / "cell.nwb",
+            {"IDthresh": [0.25, 0.3], "IDrest": [0.2, 0.3], "IV": [-0.04, 0.0]},
+            rheobase_na=0.2,
+        )
+        read_recordings = Cell.read_recordings
+
+        def fail_on_idthresh(self, protocol_data, protocol_name, **kwargs):
+            if protocol_name == "IDthresh":
+                msg = "disk error"
+                raise OSError(msg)
+            return read_recordings(self, protocol_data, protocol_name, **kwargs)
+
+        monkeypatch.setattr(Cell, "read_recordings", fail_on_idthresh)
+        with caplog.at_level(logging.WARNING, logger=summary_module.__name__):
+            summary = compute_recording_summary(path)
+        data = json.loads(summary.model_dump_json())
+        assert data["protocols"]["IDthresh"]["amp"] == [0.25, 0.3]
+        assert "rheobase" not in data["protocols"]["IDthresh"]
+        assert data["protocols"]["IDrest"]["rheobase"] == pytest.approx(0.2)
+        assert data["protocols"]["IV"]["rheobase"] is None
+        assert "could not read the IDthresh sweeps" in caplog.text
+        assert RecordingSummary.model_validate(data) == summary
         jsonschema.validate(data, _SCHEMA)
 
     def test_timing_of_inspected_files(self, tmp_path):

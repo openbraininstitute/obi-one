@@ -774,17 +774,47 @@ class TestCheckExtraction:
                 cells, recordings, _targets(("IDrest", 150.0), tolerance=10.0), relative=True
             )
 
-    def test_recording_matching_nothing_fails(self):
+    @pytest.mark.parametrize(
+        ("other_cells", "reason"),
+        [
+            ([_cell("b", [_rec("IDrest", 0.9)])], "no sweep at the selected amplitudes"),
+            ([], "none of the selected protocols"),
+        ],
+    )
+    def test_unused_recording_is_only_warned_about_in_absolute_mode(
+        self, caplog, other_cells, reason
+    ):
+        """As bluepyefe does: the features come from the other recordings."""
         recordings = [_recording("a", {}), _recording("b", {})]
-        cells = [_cell("a", [_rec("IDrest", 0.3)]), _cell("b", [_rec("IDrest", 0.9)])]
-        with pytest.raises(ValueError, match="no sweep at the selected amplitudes"):
+        cells = [_cell("a", [_rec("IDrest", 0.3)]), *other_cells]
+        with caplog.at_level(logging.WARNING):
+            _check_extraction(cells, recordings, _targets(("IDrest", 0.3)), relative=False)
+        assert f"b.nwb ({reason})" in caplog.text
+        assert "a.nwb" not in caplog.text
+
+    def test_nothing_extracted_fails_in_absolute_mode(self):
+        recordings = [_recording("a", {}), _recording("b", {})]
+        cells = [_cell("a", [_rec("IDrest", 0.9)]), _cell("b", [_rec("IDrest", 0.9)])]
+        with pytest.raises(ValueError, match=r"a\.nwb .*; b\.nwb"):
             _check_extraction(cells, recordings, _targets(("IDrest", 0.3)), relative=False)
 
-    def test_recording_bluepyefe_never_read_fails(self):
+    @pytest.mark.parametrize(
+        ("other_cells", "reason"),
+        [
+            (
+                [_cell("b", [_rec("IDrest", 0.9, amp_rel=450.0)], rheobase=0.2)],
+                "no sweep at the selected amplitudes",
+            ),
+            ([], "none of the selected protocols"),
+        ],
+    )
+    def test_unused_recording_fails_in_relative_mode(self, other_cells, reason):
         recordings = [_recording("a", {}), _recording("b", {})]
-        cells = [_cell("a", [_rec("IDrest", 0.3)])]
-        with pytest.raises(ValueError, match="none of the selected protocols"):
-            _check_extraction(cells, recordings, _targets(("IDrest", 0.3)), relative=False)
+        cells = [_cell("a", [_rec("IDrest", 0.3, amp_rel=150.0)], rheobase=0.2), *other_cells]
+        with pytest.raises(ValueError, match=reason):
+            _check_extraction(
+                cells, recordings, _targets(("IDrest", 150.0), tolerance=10.0), relative=True
+            )
 
 
 def test_generic_step_and_sahp_are_known_types():

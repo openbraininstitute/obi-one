@@ -108,8 +108,9 @@ defined by [`recording-summary.schema.json`](recording-summary.schema.json) and 
   protocols; absent from any other protocol): the smallest amplitude whose sweep fires
   at least one spike, from that protocol's sweeps alone. It is computed by bluepyefe
   (`absolute` strategy, with `rheobase_efel_settings`) on the sweeps read with the
-  stored timing, as extraction reads them. `null` when no sweep fires. A value of 0 or
-  below means a sweep fires without current injected: bluepyefe then drops the cell
+  stored timing, as extraction reads them. `null` when no sweep fires; absent when
+  bluepyefe could not read the protocol's sweeps, so it is unknown. A value of 0 or below
+  means a sweep fires without current injected: bluepyefe then drops the cell
   from relative extraction.
 
   With several rheobase protocols, bluepyefe takes the smallest of their rheobases; a
