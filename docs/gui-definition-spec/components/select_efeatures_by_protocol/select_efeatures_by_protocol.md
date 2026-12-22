@@ -63,9 +63,9 @@ selected ones, at different amplitudes when they are the same protocol. With rel
 amplitudes, the targets are named by percent (e.g. `IDrest_250.0`), which is also how
 validation protocols are named.
 
-The task stops before extraction when a recording has no usable rheobase from the
-`rheobase_protocols` (`RheobaseByRecording` is `null` for it), and after extraction
-when a recording contributed to no target.
+The task warns before extraction when a recording has no usable rheobase from the
+`rheobase_protocols` (`RheobaseByRecording` is `null` for it), and fails after extraction
+when a recording contributed to no target (with absolute amplitudes, only when none did).
 
 ### Endpoint data
 
