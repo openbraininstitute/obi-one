@@ -6,13 +6,10 @@ has written checkpoints, figures, and ``final.json`` into the working directory.
 
 import json
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 from uuid import UUID
-
-if TYPE_CHECKING:
-    import os
 
 import entitysdk
 from bluepyemodel.emodel_pipeline.emodel import EModel as BPEMEModel, format_dict_for_resource
@@ -132,6 +129,19 @@ def find_emodel_data(data: dict, emodel_name: str, seed: int) -> dict | None:
         ):
             return entry
     return None
+
+
+def find_figure_files(figures_dir: Path) -> dict[os.PathLike, os.PathLike]:
+    """Return the analysis figures by path relative to ``figures_dir``; there may be none."""
+    figures: dict[os.PathLike, os.PathLike] = {
+        p.relative_to(figures_dir): p for p in sorted(figures_dir.rglob("*")) if p.is_file()
+    }
+    if not figures:
+        L.warning(
+            "No analysis figures found under %s; registering the e-model without them.",
+            figures_dir,
+        )
+    return figures
 
 
 def _figure_kind(figure: Path) -> str:
@@ -340,10 +350,10 @@ def register_output_entities(  # ruff: ignore[too-many-locals,too-many-statement
     # --- Collect file paths for helpers ---
     # Checkpoints: BluePyOpt writes .pkl files; task.py converts them to .h5
     # via bluepyemodel.tools.checkpoint_hdf5.convert_checkpoint before registration.
-    # A missing checkpoint/summary/figures set means optimisation, storage, or
-    # plotting did not actually succeed (BluePyEModel can fail some of these steps
-    # without raising — see plot_models/export_emodels_sonata), so we fail loudly
-    # here rather than silently registering an incomplete TaskResult.
+    # A missing checkpoint/summary means optimisation or storage did not actually
+    # succeed (BluePyEModel can fail some of these steps without raising), so we fail
+    # loudly here rather than silently registering an incomplete TaskResult. Figures are
+    # optional: they may be switched off or have failed, and the e-model is still valid.
     checkpoint_dir = coord_root / "checkpoints"
     checkpoint_file = next(checkpoint_dir.rglob("*.h5"), None) if checkpoint_dir.exists() else None
     if checkpoint_file is None:
@@ -354,17 +364,7 @@ def register_output_entities(  # ruff: ignore[too-many-locals,too-many-statement
         raise RuntimeError(msg)
 
     figures_dir = coord_root / "figures"
-    figure_files: dict[os.PathLike, os.PathLike] = {}
-    if figures_dir.exists():
-        figure_files = {
-            p.relative_to(figures_dir): p for p in sorted(figures_dir.rglob("*")) if p.is_file()
-        }
-    if not figure_files:
-        msg = (
-            f"No analysis figures found under {figures_dir}. Plotting did not produce "
-            "any output; refusing to register an incomplete TaskResult."
-        )
-        raise RuntimeError(msg)
+    figure_files = find_figure_files(figures_dir)
 
     # Summary file: use final.json (written by store_best_model)
     emodel_summary_file = final_path
@@ -406,14 +406,15 @@ def register_output_entities(  # ruff: ignore[too-many-locals,too-many-statement
         file_content_type=ContentType.application_x_hdf5,
         asset_label=AssetLabel.emodel_optimisation_checkpoint,
     )
-    db_client.upload_directory(
-        entity_id=task_result.id,
-        entity_type=TaskResult,
-        paths=figure_files,
-        name="analysis_figures",
-        label=AssetLabel.emodel_analysis_figures,
-        transfer_config=MultipartDirectoryUploadTransferConfig(),
-    )
+    if figure_files:
+        db_client.upload_directory(
+            entity_id=task_result.id,
+            entity_type=TaskResult,
+            paths=figure_files,
+            name="analysis_figures",
+            label=AssetLabel.emodel_analysis_figures,
+            transfer_config=MultipartDirectoryUploadTransferConfig(),
+        )
     db_client.upload_file(
         entity_id=task_result.id,
         entity_type=TaskResult,

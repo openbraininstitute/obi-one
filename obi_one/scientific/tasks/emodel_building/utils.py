@@ -115,42 +115,60 @@ def run_plot_models(
     """Run ``plotting.plot_models`` with all settings from the access point.
 
     Centralises the ~20 keyword arguments that ``plotting.plot_models`` expects,
-    reading them from ``access_point.pipeline_settings``. Only
-    ``only_validated`` differs between task2 (False) and task3 (True/user-set).
+    reading them from ``access_point.pipeline_settings``.
+
+    The figures are not needed to register the e-model, so one that cannot be made is
+    logged and does not fail the finished optimisation. The IV, FI, bAP/EPSP and sine
+    figures are made separately, so they cannot stop the others.
     """
     from bluepyemodel.emodel_pipeline import plotting  # ruff: ignore[import-outside-top-level]
 
     pp = access_point.pipeline_settings
-    plotting.plot_models(
-        access_point=access_point,
-        mapper=mapper,
-        seeds=seeds,
-        figures_dir=figures_dir,
-        plot_optimisation_progress=pp.plot_optimisation_progress,
-        optimiser=pp.optimiser,
-        plot_parameter_evolution=pp.plot_parameter_evolution,
-        plot_distributions=pp.plot_distributions,
-        plot_scores=pp.plot_scores,
-        plot_traces=pp.plot_traces,
-        plot_thumbnail=pp.plot_thumbnail,
-        plot_currentscape=pp.plot_currentscape,
-        plot_dendritic_ISI_CV=pp.plot_dendritic_ISI_CV,
-        plot_dendritic_rheobase=pp.plot_dendritic_rheobase,
-        plot_bAP_EPSP=pp.plot_bAP_EPSP,
-        plot_IV_curve=pp.plot_IV_curves,
-        plot_FI_curve_comparison=pp.plot_FI_curve_comparison,
-        plot_phase_plot=pp.plot_phase_plot,
-        plot_traces_comparison=pp.plot_traces_comparison,
-        run_plot_custom_sinspec=pp.run_plot_custom_sinspec,
-        IV_curve_prot_name=pp.IV_curve_prot_name,
-        FI_curve_prot_name=pp.FI_curve_prot_name,
-        phase_plot_settings=pp.phase_plot_settings,
-        sinespec_settings=pp.sinespec_settings,
-        custom_bluepyefe_cells_pklpath=pp.custom_bluepyefe_cells_pklpath,
-        custom_bluepyefe_protocols_pklpath=pp.custom_bluepyefe_protocols_pklpath,
-        only_validated=only_validated,
-        save_recordings=pp.save_recordings,
-    )
+    figures = {
+        "plot_optimisation_progress": pp.plot_optimisation_progress,
+        "plot_parameter_evolution": pp.plot_parameter_evolution,
+        "plot_distributions": pp.plot_distributions,
+        "plot_scores": pp.plot_scores,
+        "plot_traces": pp.plot_traces,
+        "plot_thumbnail": pp.plot_thumbnail,
+        "plot_currentscape": pp.plot_currentscape,
+        "plot_dendritic_ISI_CV": pp.plot_dendritic_ISI_CV,
+        "plot_dendritic_rheobase": pp.plot_dendritic_rheobase,
+        "plot_phase_plot": pp.plot_phase_plot,
+        "plot_traces_comparison": pp.plot_traces_comparison,
+    }
+    extra_figures = {
+        "plot_IV_curve": pp.plot_IV_curves,
+        "plot_FI_curve_comparison": pp.plot_FI_curve_comparison,
+        "plot_bAP_EPSP": pp.plot_bAP_EPSP,
+        "run_plot_custom_sinspec": pp.run_plot_custom_sinspec,
+    }
+    all_off = dict.fromkeys([*figures, *extra_figures], False)
+    groups = [figures, *({name: True} for name, wanted in extra_figures.items() if wanted)]
+    for group in groups:
+        try:
+            plotting.plot_models(
+                access_point=access_point,
+                mapper=mapper,
+                seeds=seeds,
+                figures_dir=figures_dir,
+                optimiser=pp.optimiser,
+                IV_curve_prot_name=pp.IV_curve_prot_name,
+                FI_curve_prot_name=pp.FI_curve_prot_name,
+                phase_plot_settings=pp.phase_plot_settings,
+                sinespec_settings=pp.sinespec_settings,
+                custom_bluepyefe_cells_pklpath=pp.custom_bluepyefe_cells_pklpath,
+                custom_bluepyefe_protocols_pklpath=pp.custom_bluepyefe_protocols_pklpath,
+                only_validated=only_validated,
+                save_recordings=pp.save_recordings,
+                **{**all_off, **group},
+            )
+        except Exception:  # ruff: ignore[blind-except]
+            L.warning(
+                "Some e-model figures could not be made (%s); continuing without them.",
+                ", ".join(name for name, wanted in group.items() if wanted),
+                exc_info=True,
+            )
 
 
 def convert_checkpoints_to_hdf5(checkpoint_dir: Path) -> None:

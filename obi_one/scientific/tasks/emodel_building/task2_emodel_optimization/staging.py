@@ -69,6 +69,9 @@ def stage_morphology(
                 "label": AssetLabel.morphology,
             },
             output_path=coord_root / "morphologies" / f"{cell_morphology.id}.swc",
+            # do not link: BluePyEModel rejects a morphology outside the working directory
+            # when the e-model has an iteration tag
+            strategy=FetchFileStrategy.copy_or_download,
         )
         .one()
         .path
