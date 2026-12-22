@@ -112,6 +112,8 @@ class Settings(Block):
     )
 
     # -- Amplitude mode and the relative (% of rheobase) protocols -----------
+    # Hidden in the web app until its amplitude picker supports relative mode: it offers
+    # nA values only, which relative mode would read as % of rheobase.
     amplitude_mode: Literal["absolute", "relative"] = Field(
         default="absolute",
         title="Amplitude mode",
@@ -123,7 +125,10 @@ class Settings(Block):
             " threshold current, which needs the RMP and input resistance targets set"
             " below."
         ),
-        json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.STRING_SELECTION},
+        json_schema_extra={
+            SchemaKey.UI_HIDDEN: True,
+            SchemaKey.UI_ELEMENT: UIElement.STRING_SELECTION,
+        },
     )
     rheobase_protocols: tuple[str, ...] = Field(
         default=("IDThreshProtocol",),
@@ -137,6 +142,7 @@ class Settings(Block):
             " ``/declared/mapped-electrical-cell-recording-properties``."
         ),
         json_schema_extra={
+            SchemaKey.UI_HIDDEN: True,
             SchemaKey.UI_ELEMENT: UIElement.ENTITY_PROPERTY_MULTI_SELECT,
             SchemaKey.PROPERTY_GROUP: MappedPropertiesGroup.ELECTRICAL_CELL_RECORDINGS,
             SchemaKey.PROPERTY: ElectricalCellRecordingMappedProperties.RHEOBASE_PROTOCOLS,
@@ -152,6 +158,7 @@ class Settings(Block):
             " membrane potential the e-model is fitted to."
         ),
         json_schema_extra={
+            SchemaKey.UI_HIDDEN: True,
             SchemaKey.UI_ELEMENT: UIElement.ENTITY_PROPERTY_DROPDOWN,
             SchemaKey.PROPERTY_GROUP: MappedPropertiesGroup.ELECTRICAL_CELL_RECORDINGS,
             SchemaKey.PROPERTY: ElectricalCellRecordingMappedProperties.PROTOCOLS,
@@ -162,6 +169,7 @@ class Settings(Block):
         title="RMP amplitude",
         description="Relative mode: amplitude (% of rheobase) of the RMP sweeps.",
         json_schema_extra={
+            SchemaKey.UI_HIDDEN: True,
             SchemaKey.UI_ELEMENT: UIElement.FLOAT_INPUT,
             SchemaKey.UNITS: Units.PERCENT,
         },
@@ -177,6 +185,7 @@ class Settings(Block):
             " e-model is fitted to."
         ),
         json_schema_extra={
+            SchemaKey.UI_HIDDEN: True,
             SchemaKey.UI_ELEMENT: UIElement.ENTITY_PROPERTY_DROPDOWN,
             SchemaKey.PROPERTY_GROUP: MappedPropertiesGroup.ELECTRICAL_CELL_RECORDINGS,
             SchemaKey.PROPERTY: ElectricalCellRecordingMappedProperties.PROTOCOLS,
@@ -191,6 +200,7 @@ class Settings(Block):
             " same protocol."
         ),
         json_schema_extra={
+            SchemaKey.UI_HIDDEN: True,
             SchemaKey.UI_ELEMENT: UIElement.FLOAT_INPUT,
             SchemaKey.UNITS: Units.PERCENT,
         },
@@ -203,6 +213,7 @@ class Settings(Block):
             " amplitude is within this many percentage points of rheobase of it."
         ),
         json_schema_extra={
+            SchemaKey.UI_HIDDEN: True,
             SchemaKey.UI_ELEMENT: UIElement.FLOAT_INPUT,
             SchemaKey.UNITS: Units.PERCENT,
         },
