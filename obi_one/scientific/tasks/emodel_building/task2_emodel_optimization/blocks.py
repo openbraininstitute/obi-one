@@ -36,6 +36,9 @@ from obi_one.scientific.from_id.cell_morphology_from_id import CellMorphologyFro
 from obi_one.scientific.from_id.etype_class_from_id import ETypeClassFromID
 from obi_one.scientific.from_id.ion_channel_model_from_id import IonChannelModelFromID
 from obi_one.scientific.from_id.task_result_from_id import TaskResultFromID
+from obi_one.scientific.tasks.emodel_building.task2_emodel_optimization.hoc_compatibility import (
+    hoc_compatibility_error,
+)
 
 MIN_CMA_OFFSPRING_SIZE = 2
 MAX_OFFSPRING_SIZE = 20
@@ -359,6 +362,10 @@ def check_distance_function(
     Mirrors :func:`validate_safe_distance_function` and the placeholder/declaration rules, but
     reports the character span of the first problem instead of raising, so an editor can highlight
     it. Placeholders are substituted with an equal-length token to keep offsets aligned.
+
+    Also reports what the exported HOC model would not evaluate as Python does (see
+    :func:`hoc_compatibility_error`). The block itself does not refuse those, so that configs
+    saved with such a function can still be read.
     """
     pre_parse = _distance_pre_parse_check(function)
     if pre_parse is not None:
@@ -400,11 +407,25 @@ def check_distance_function(
                 to=end,
             )
 
-    placeholder_error = _distance_placeholder_error(function, parameters)
-    if placeholder_error is not None:
-        return placeholder_error
+    return (
+        _distance_placeholder_error(function, parameters)
+        or _distance_hoc_error(function, tree)
+        or DistanceFunctionCheck(valid=True)
+    )
 
-    return DistanceFunctionCheck(valid=True)
+
+def _distance_hoc_error(function: str, tree: ast.Expression) -> DistanceFunctionCheck | None:
+    """Report the first part that the exported HOC model would not evaluate as Python does."""
+    hoc_error = hoc_compatibility_error(function, tree)
+    if hoc_error is None:
+        return None
+    reason, start, end = hoc_error
+    return DistanceFunctionCheck(
+        valid=False,
+        error=f"Distance function contains {reason}.",
+        **{"from": start},
+        to=end,
+    )
 
 
 def _distance_placeholder_error(

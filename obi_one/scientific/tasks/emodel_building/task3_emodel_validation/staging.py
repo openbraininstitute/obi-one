@@ -126,7 +126,9 @@ def _campaign_config(
         )
         raise ValueError(msg) from e
     scan = ScanGenerationTask.from_config(scan_config, output_root=Path())
-    if scan.coordinate_count() != 1:
+    # Not coordinate_count(): it also refuses configs that can no longer be launched, and this
+    # one has already run.
+    if len(scan.coordinate_parameters()) != 1:
         scanned = ", ".join(p.location_str for p in scan.multiple_value_parameters())
         msg = (
             f"TaskConfig {task_config.id} has no task_config asset and its campaign "
