@@ -1740,6 +1740,53 @@ def test_parse_final_json_reads_the_bluepyemodel_entry_of_the_seed(tmp_path):
         registration.parse_final_json(final_path, "test", seed=3)
 
 
+def _final_entry(seed: int, features: dict) -> dict:
+    """A ``final.json`` entry as BluePyEModel's LocalAccessPoint stores it."""
+    return {
+        "emodel": "L5PC",
+        "seed": seed,
+        "iteration": None,
+        "score": 6654.35,
+        "fitness": {"IDrest_150.0.soma.v.mean_frequency": 1.5},
+        "features": features,
+    }
+
+
+def test_parse_final_json_threshold_based_model(tmp_path):
+    """The model is keyed ``<emodel>__<seed>``; its currents are among its features."""
+    final_path = tmp_path / "final.json"
+    features = {
+        "SearchHoldingCurrent.soma.v.bpo_holding_current": -0.00625,
+        "SearchThresholdCurrent.soma.v.bpo_threshold_current": 0.267,
+        "IDrest_150.0.soma.v.mean_frequency": 12.0,
+    }
+    final_path.write_text(
+        json.dumps({"L5PC__1": _final_entry(1, features), "L5PC__2": _final_entry(2, {})}),
+        encoding="utf-8",
+    )
+
+    assert registration.parse_final_json(final_path, "L5PC", 1) == {
+        "name": "L5PC",
+        "total_score": 6654.35,
+        "holding_current": -0.00625,
+        "threshold_current": 0.267,
+        "iteration": "0",
+    }
+
+
+def test_parse_final_json_absolute_model_has_no_currents(tmp_path):
+    final_path = tmp_path / "final.json"
+    entry = _final_entry(1, {"IDrest_0.3.soma.v.mean_frequency": 12.0}) | {"iteration": "abc12"}
+    final_path.write_text(json.dumps({"L5PC__1": entry}), encoding="utf-8")
+
+    metrics = registration.parse_final_json(final_path, "L5PC", 1)
+
+    assert metrics["total_score"] == pytest.approx(6654.35)
+    assert metrics["holding_current"] is None
+    assert metrics["threshold_current"] is None
+    assert metrics["iteration"] == "abc12"
+
+
 def test_upload_optimization_assets_is_a_no_op_regardless_of_present_files(tmp_path, caplog):
     """entitycore has no allowed asset label for recipes/params/SONATA on TaskResult.
 

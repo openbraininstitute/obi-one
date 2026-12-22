@@ -3,7 +3,7 @@
 The hierarchy has three levels:
 
 * :class:`Protocol` — the base, holding the fields every protocol shares
-  (amplitudes, role flags, feature selection).
+  (amplitudes, feature selection).
 * a *shape* intermediate per BluePyEfe eCode class (:class:`StepShapeProtocol`,
   :class:`SAHPShapeProtocol`, …). The stimulus shape decides which timing
   parameters exist, so each intermediate fixes ``ecode_class`` and declares
@@ -60,8 +60,10 @@ class Protocol(OBIBaseModel, abc.ABC):
     variables; instances carry only what the user can edit.
 
     Protocol-level stimulus timing (``stim_start``/``stim_end``/``stim_mid``/``stim_mid_2``) may be
-    user-specified; when left at ``0.0`` it is auto-detected from each
-    ``ElectricalCellRecording``'s NWB asset at task execution time.
+    user-specified; when left at ``0.0``, each recording's own timing is taken from
+    its ``recording_summary`` (detected from the NWB file), or detected by bluepyefe
+    when the summary has none. bluepyefe cannot detect the ``required_timing`` keys:
+    they must come from the config or the summary.
 
     Per-feature eFEL detection knobs (spike_detection_threshold,
     trace_resampling_timestep, stim_start, stim_end) live on :class:`EFeature` and
@@ -73,17 +75,37 @@ class Protocol(OBIBaseModel, abc.ABC):
     protocol_name: ClassVar[str] = ""
     """Name of the BluePyEfe protocol name class implementing this stimulus shape."""
 
+    name_aliases: ClassVar[tuple[str, ...]] = ()
+    """Other stimulus names bluepyefe reads as this protocol's eCode (see ``eCodes`` in
+    ``bluepyefe.ecode``), matched like ``protocol_name``."""
+
+    ecode_class: ClassVar[str] = ""
+    """BluePyEfe eCode class of the stimulus shape, fixed by the shape intermediate."""
+
+    amplitude_targeted: ClassVar[bool] = True
+    """Whether the eCode's ``in_target`` compares an amplitude (nA, or % of rheobase).
+
+    ``SpikeRec`` matches the gap ``delta`` (ms) between its current pulses instead, in
+    absolute and relative mode alike: its ``extraction_amplitudes`` are pulse gaps.
+    """
+
+    required_timing: ClassVar[tuple[str, ...]] = ()
+    """bluepyefe timing keys the eCode does not detect: without them bluepyefe fails
+    or falls back to fixed default times."""
+
     # ------------------------------------------------------------------
-    # Per-protocol extraction amplitudes (threshold-based / relative mode)
+    # Extraction amplitudes (nA, or % of rheobase in relative mode)
     # ------------------------------------------------------------------
     extraction_amplitudes: tuple[tuple[float, bool], ...] = Field(
         default=(),
         title="Extraction amplitudes",
         description=(
-            "Step amplitudes (nA) to extract from this protocol, populated from the"
-            " recordings' NWBs via the ``AmplitudesByProtocol`` property of"
-            " ``/declared/mapped-electrical-cell-recording-properties``. Each amplitude is"
-            " paired with a boolean marking whether it is used for validation."
+            "Amplitudes to extract from this protocol, each paired with a boolean"
+            " marking whether it is used for validation. In nA, offered by the"
+            " ``AmplitudesByProtocol`` property of"
+            " ``/declared/mapped-electrical-cell-recording-properties``; when the"
+            " settings' ``amplitude_mode`` is ``relative``, in % of each recording's"
+            " rheobase instead, offered by ``RelativeAmplitudesByProtocol``."
         ),
         json_schema_extra={
             SchemaKey.PROPERTY_GROUP: MappedPropertiesGroup.ELECTRICAL_CELL_RECORDINGS,
@@ -141,8 +163,8 @@ class Protocol(OBIBaseModel, abc.ABC):
         """Return user-set stimulus timing, keyed as bluepyefe eCode metadata.
 
         Maps the shape's ``stim_start``/``stim_end``/``stim_mid``/``stim_mid_2`` to
-        bluepyefe's ``ton``/``toff``/``tmid``/``tmid2``; 0.0 values are omitted so
-        bluepyefe auto-detects them from the NWB.
+        bluepyefe's ``ton``/``toff``/``tmid``/``tmid2``; 0.0 values are omitted, so the
+        timing of each recording's summary applies instead.
         """
         mapping = {
             "stim_start": "ton",
@@ -159,7 +181,7 @@ class Protocol(OBIBaseModel, abc.ABC):
 
 
 def _timing_field(title: str, description: str) -> Any:
-    """Build a stimulus-timing field (ms); 0.0 means auto-detect from the NWB."""
+    """Build a stimulus-timing field (ms); 0.0 means each recording's detected timing."""
     return Field(
         default=0.0,
         title=title,
@@ -175,7 +197,7 @@ def stim_start_field() -> Any:
     """Stimulus onset, declared by shapes whose eCode reads ``stim_start``."""
     return _timing_field(
         "Stimulus onset (stim_start)",
-        "Stimulus onset time (ms). Set to 0 to auto-detect from the NWB.",
+        "Stimulus onset time (ms). Set to 0 to use the time detected in each recording.",
     )
 
 
@@ -183,7 +205,7 @@ def stim_end_field() -> Any:
     """Stimulus end, declared by shapes whose eCode reads ``stim_end``."""
     return _timing_field(
         "Stimulus end (stim_end)",
-        "Stimulus end time (ms). Set to 0 to auto-detect from the NWB.",
+        "Stimulus end time (ms). Set to 0 to use the time detected in each recording.",
     )
 
 
@@ -191,7 +213,8 @@ def stim_mid_field() -> Any:
     """First mid-transition, declared by two-step shapes."""
     return _timing_field(
         "Mid-transition 1 (stim_mid)",
-        "First mid-transition point for two-step protocols (ms). Set to 0 to auto-detect.",
+        "First mid-transition point for two-step protocols (ms). Set to 0 to use the time"
+        " detected in each recording.",
     )
 
 
@@ -199,7 +222,8 @@ def stim_mid_2_field() -> Any:
     """Second mid-transition, declared by the sAHP shape."""
     return _timing_field(
         "Mid-transition 2 (stim_mid_2)",
-        "Second mid-transition point for two-step protocols (ms). Set to 0 to auto-detect.",
+        "Second mid-transition point for two-step protocols (ms). Set to 0 to use the time"
+        " detected in each recording.",
     )
 
 
@@ -252,6 +276,7 @@ class RampShapeProtocol(Protocol, abc.ABC):
     """Linearly rising stimulus (``Ramp`` eCode): only the onset is configurable."""
 
     ecode_class: ClassVar[str] = "Ramp"
+    required_timing: ClassVar[tuple[str, ...]] = ("ton",)
 
     stim_start: float = stim_start_field()
 
@@ -260,6 +285,7 @@ class HyperDePolShapeProtocol(Protocol, abc.ABC):
     """Hyperpolarising then depolarising step (``HyperDePol`` eCode): 3 timing points."""
 
     ecode_class: ClassVar[str] = "HyperDePol"
+    required_timing: ClassVar[tuple[str, ...]] = ("ton", "tmid", "toff")
 
     stim_start: float = stim_start_field()
     stim_mid: float = stim_mid_field()
@@ -270,6 +296,7 @@ class DeHyperPolShapeProtocol(Protocol, abc.ABC):
     """Depolarising then hyperpolarising step (``DeHyperPol`` eCode): 3 timing points."""
 
     ecode_class: ClassVar[str] = "DeHyperPol"
+    required_timing: ClassVar[tuple[str, ...]] = ("ton", "tmid", "toff")
 
     stim_start: float = stim_start_field()
     stim_mid: float = stim_mid_field()
@@ -298,6 +325,26 @@ class SpikeRecShapeProtocol(Protocol, abc.ABC):
     """Train of short suprathreshold pulses (``SpikeRec`` eCode): timing is not configurable."""
 
     ecode_class: ClassVar[str] = "SpikeRec"
+    # ``in_target`` matches ``delta``, the ms gap between pulses, not an amplitude.
+    amplitude_targeted: ClassVar[bool] = False
+
+    extraction_amplitudes: tuple[tuple[float, bool], ...] = Field(
+        default=(),
+        title="Extraction pulse gaps",
+        description=(
+            "Gaps (ms) between the current pulses of the sweeps to extract, each paired"
+            " with a boolean marking whether it is used for validation. bluepyefe matches"
+            " SpikeRec sweeps on this gap, not on an amplitude, in absolute and relative"
+            " mode alike. Offered by the ``AmplitudesByProtocol`` (and"
+            " ``RelativeAmplitudesByProtocol``) property of"
+            " ``/declared/mapped-electrical-cell-recording-properties``."
+        ),
+        json_schema_extra={
+            SchemaKey.PROPERTY_GROUP: MappedPropertiesGroup.ELECTRICAL_CELL_RECORDINGS,
+            SchemaKey.PROPERTY: ElectricalCellRecordingMappedProperties.AMPLITUDES_BY_PROTOCOL,
+            SchemaKey.UNITS: Units.MILLISECONDS,
+        },
+    )
 
     # SpikeRec exposes no configurable stimulus timing.
 
@@ -345,6 +392,7 @@ class IDThreshProtocol(StepShapeProtocol):
     """IDthresh — near-rheobase step, normally the rheobase-search protocol."""
 
     protocol_name: ClassVar[str] = "IDthresh"
+    name_aliases: ClassVar[tuple[str, ...]] = ("IDthres",)
     features: tuple[efeatures.IDThreshFeatureUnion, ...] = _features_field(
         efeatures.IDTHRESH_FEATURES
     )
@@ -377,6 +425,12 @@ class SpontaneousProtocol(StepShapeProtocol):
     """Spontaneous — no injected current; spiking features on the resting trace."""
 
     protocol_name: ClassVar[str] = "Spontaneous"
+    name_aliases: ClassVar[tuple[str, ...]] = (
+        "SponNoHold30",
+        "SponHold30",
+        "SpontNoHold30",
+        "SpontHold30",
+    )
     features: tuple[efeatures.IDRestFeatureUnion, ...] = _features_field(efeatures.IDREST_FEATURES)
 
 
@@ -384,6 +438,7 @@ class SpontAPsProtocol(StepShapeProtocol):
     """SpontAPs — spontaneous action potentials."""
 
     protocol_name: ClassVar[str] = "SpontAPs"
+    name_aliases: ClassVar[tuple[str, ...]] = ("SponAPs",)
     features: tuple[efeatures.IDRestFeatureUnion, ...] = _features_field(efeatures.IDREST_FEATURES)
 
 
@@ -473,6 +528,7 @@ class APThresholdProtocol(RampShapeProtocol):
     """APThreshold — ramp to the first spike."""
 
     protocol_name: ClassVar[str] = "APThreshold"
+    name_aliases: ClassVar[tuple[str, ...]] = ("APThresh", "AP_thresh")
     features: tuple[efeatures.APWaveformFeatureUnion, ...] = _features_field(
         efeatures.APWAVEFORM_FEATURES
     )
@@ -576,8 +632,7 @@ ProtocolUnion = Annotated[
 ]
 
 
-# Concrete protocol classes, longest ``protocol_name`` first — used to map a
-# recording's stimulus name to the matching protocol class.
+# Concrete protocol classes, longest ``protocol_name`` first.
 _PROTOCOL_CLASSES: tuple[type[Protocol], ...] = tuple(
     sorted(
         get_args(get_args(ProtocolUnion)[0]),
@@ -586,20 +641,32 @@ _PROTOCOL_CLASSES: tuple[type[Protocol], ...] = tuple(
     )
 )
 
+# ``(lowercase name, protocol class)`` for every protocol name and alias, longest name
+# first — used to map a recording's stimulus name to the matching protocol class.
+_PROTOCOL_NAMES: tuple[tuple[str, type[Protocol]], ...] = tuple(
+    sorted(
+        (
+            (name.lower(), cls)
+            for cls in _PROTOCOL_CLASSES
+            for name in (cls.protocol_name, *cls.name_aliases)
+        ),
+        key=lambda pair: len(pair[0]),
+        reverse=True,
+    )
+)
+
 
 def protocol_class_for(stimulus_name: str) -> type[Protocol] | None:
     """Return the ``Protocol`` subclass matching a recording's stimulus name.
 
-    Mirrors BluePyEfe's lookup: the protocol whose ``protocol_name`` is a
-    case-insensitive substring of the stimulus name wins, longest name first (so
-    ``"IDthresh_250"`` resolves to ``IDThreshProtocol``, not ``IDRestProtocol``).
-    Returns ``None`` when no protocol matches.
+    Mirrors BluePyEfe's lookup: the protocol whose ``protocol_name`` or one of whose
+    ``name_aliases`` is a case-insensitive substring of the stimulus name wins, longest
+    name first (so ``"IDthresh_250"`` resolves to ``IDThreshProtocol``, not
+    ``IDRestProtocol``, and ``"SponAPs"`` to ``SpontAPsProtocol``). Returns ``None``
+    when no protocol matches.
     """
     lowered = stimulus_name.lower()
-    for cls in _PROTOCOL_CLASSES:
-        if cls.protocol_name.lower() in lowered:
-            return cls
-    return None
+    return next((cls for name, cls in _PROTOCOL_NAMES if name in lowered), None)
 
 
 def protocol_class_name_for(stimulus_name: str) -> str | None:
@@ -609,3 +676,8 @@ def protocol_class_name_for(stimulus_name: str) -> str | None:
     """
     cls = protocol_class_for(stimulus_name)
     return cls.__name__ if cls is not None else None
+
+
+def protocol_class_by_type(type_name: str) -> type[Protocol] | None:
+    """Return the ``Protocol`` subclass named ``type_name`` (e.g. ``"IVProtocol"``)."""
+    return next((cls for cls in _PROTOCOL_CLASSES if cls.__name__ == type_name), None)

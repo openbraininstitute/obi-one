@@ -77,18 +77,26 @@ class RegisteredOptimizationOutputs:
     generated_ids: list[str]
 
 
+def _feature_value(features: dict, efel_name: str) -> float | None:
+    """Value of the ``final.json`` feature ``<protocol>.<location>.<efel_name>``, if any."""
+    return next((v for k, v in features.items() if k.endswith(f".{efel_name}")), None)
+
+
 def parse_final_json(final_path: Path, emodel_name: str, seed: int) -> dict:
-    """Parse final.json (written by store_best_model) for the model's score and iteration.
+    """Parse final.json (written by store_best_model) for score, currents and iteration.
 
     BluePyEModel's ``store_best_model`` writes ``final.json`` at the coordinate
     output root, one entry per optimised model keyed ``{emodel}__{iteration}__{seed}``,
     or ``{emodel}__{seed}`` without an iteration tag::
 
         {"L5PC__1": {"emodel": "L5PC", "seed": 1, "score": <sum of the objective
-                     scores>, "fitness": {<objective>: <score>}, "iteration": ..., ...}}
+                     scores>, "fitness": {<objective>: <score>}, "features": {...},
+                     "iteration": ..., ...}}
 
-    ``final.json`` holds no holding/threshold currents, so those are ``None``; the
-    MEModel calibration computes them.
+    A threshold-based (relative-amplitude) model has the holding and threshold currents
+    its current searches found among the features (``bpo_holding_current``,
+    ``bpo_threshold_current``); an absolute-amplitude model has neither, and they are
+    ``None`` (the MEModel calibration computes them).
 
     Raises ValueError when the file or the seed's scored entry is missing: it is written
     just before, so either is a bug, and registering a default score would hide it.
@@ -109,12 +117,15 @@ def parse_final_json(final_path: Path, emodel_name: str, seed: int) -> dict:
         )
         raise ValueError(msg)
 
+    features = entry.get("features") or {}
+    holding = _feature_value(features, "bpo_holding_current")
+    threshold = _feature_value(features, "bpo_threshold_current")
     iteration = entry.get("iteration")
     return {
         "name": emodel_name,
         "total_score": float(entry["score"]),
-        "holding_current": entry.get("holding_current"),
-        "threshold_current": entry.get("threshold_current"),
+        "holding_current": entry.get("holding_current") if holding is None else holding,
+        "threshold_current": entry.get("threshold_current") if threshold is None else threshold,
         "iteration": "0" if iteration is None else str(iteration),
     }
 
