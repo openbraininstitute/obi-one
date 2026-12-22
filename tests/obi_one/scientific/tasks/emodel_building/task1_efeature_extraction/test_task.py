@@ -12,6 +12,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+import h5py
 import pytest
 from entitysdk.exception import EntitySDKError
 from pydantic import ValidationError
@@ -60,6 +61,7 @@ from obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.task imp
     _build_targets,
     _check_extraction,
     _used_protocols,
+    _warn_protocols_missing_from_summaries,
 )
 
 _TASK_MODULE = "obi_one.scientific.tasks.emodel_building.task1_efeature_extraction.task"
@@ -386,6 +388,48 @@ class TestBuildFilesMetadata:
             [recording], {"IDRestProtocol": ("IDrest", {}), "IVProtocol": ("IV", {})}
         )
         assert set(files[0]["ecodes"]) == {"IDrest"}
+
+
+class TestWarnProtocolsMissingFromSummaries:
+    @staticmethod
+    def _recording(path: Path, *summarised: str) -> RecordingInput:
+        protocols = {name: ProtocolSummary(amp=[0.1]) for name in summarised}
+        return RecordingInput(
+            path=path, ljp=14.0, summary=RecordingSummary(protocols=protocols), recording_id="id"
+        )
+
+    @pytest.fixture
+    def nwb_path(self, tmp_path):
+        path = tmp_path / "cell.nwb"
+        with h5py.File(path, "w") as f:
+            cell = f.create_group("data_organization").create_group("cell_0")
+            for name in ("IDRest", "IDThreshold", "sAHP"):
+                cell.create_group(name)
+        return path
+
+    def test_selected_protocol_only_the_file_has(self, nwb_path, caplog):
+        """IV is in neither, and sAHP is not selected: neither is reported."""
+        with caplog.at_level(logging.WARNING):
+            _warn_protocols_missing_from_summaries(
+                [self._recording(nwb_path, "IDRest")],
+                {"IDRestProtocol", "IDThreshProtocol", "IVProtocol"},
+            )
+        assert "not used: cell.nwb: IDThreshold." in caplog.text
+
+    def test_silent_when_the_summary_has_every_selected_protocol(self, nwb_path, caplog):
+        with caplog.at_level(logging.WARNING):
+            _warn_protocols_missing_from_summaries(
+                [self._recording(nwb_path, "IDRest", "IDThreshold")],
+                {"IDRestProtocol", "IDThreshProtocol", "IVProtocol"},
+            )
+        assert not caplog.text
+
+    def test_unreadable_file_does_not_stop_extraction(self, tmp_path, caplog):
+        with caplog.at_level(logging.WARNING):
+            _warn_protocols_missing_from_summaries(
+                [self._recording(tmp_path / "gone.nwb")], {"IVProtocol"}
+            )
+        assert "Could not read the protocol names of gone.nwb" in caplog.text
 
 
 def test_relative_mode_also_reads_the_rheobase_protocols():

@@ -1,7 +1,7 @@
 """Task wrapper for the experimental e-feature extraction step."""
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -12,6 +12,9 @@ from obi_one.core.task import Task
 from obi_one.db_sdk.db_sdk import fetch_recording_summary
 from obi_one.scientific.from_id.electrical_cell_recording_from_id import (
     ElectricalCellRecordingFromID,
+)
+from obi_one.scientific.library.electrical_cell_recording_properties import (
+    read_protocols_from_nwb,
 )
 from obi_one.scientific.library.recording_summary import (
     RecordingSummary,
@@ -204,6 +207,38 @@ def _build_files_metadata(
         )
         raise ValueError(msg)
     return rows
+
+
+def _warn_protocols_missing_from_summaries(
+    recordings: list[RecordingInput], used_protocols: Collection[str]
+) -> None:
+    """Warn about ``used_protocols`` a recording's NWB file has but its summary does not.
+
+    Extraction leaves them out of that recording: a summary lists the protocols with
+    sweeps extraction can use (e.g. no voltage clamp, no SpikeRec with single pulses).
+    An incomplete summary, e.g. written by hand, leaves out others.
+    """
+    left_out: dict[str, list[str]] = {}
+    for recording in recordings:
+        missing = set(used_protocols) - {
+            protocol_class_name_for(raw) for raw in recording.summary.protocols
+        }
+        if not missing:
+            continue
+        try:
+            names = read_protocols_from_nwb(recording.path)
+        except (OSError, KeyError, AttributeError) as e:
+            L.warning("Could not read the protocol names of %s: %s", recording.path.name, e)
+            continue
+        if found := [raw for raw in names if protocol_class_name_for(raw) in missing]:
+            left_out[recording.path.name] = found
+    if left_out:
+        L.warning(
+            "These selected protocols are in the NWB files but not in the recordings'"
+            " summaries, so they are not used: %s. Either they have no usable sweeps, or"
+            " the summary is incomplete and must be computed again.",
+            "; ".join(f"{name}: {', '.join(found)}" for name, found in left_out.items()),
+        )
 
 
 def _warn_missing_rheobases(recordings: list[RecordingInput], settings: Settings) -> None:
@@ -566,7 +601,8 @@ class EModelEFeatureExtractionTask(Task):
         """Assemble the BluePyEModel ``TargetsConfiguration`` from the recordings.
 
         Amplitudes come from the per-protocol config; protocol names and stimulus timing
-        per file from the recordings' summaries, so no NWB file is read here. In
+        per file from the recordings' summaries. Selected protocols that only the NWB
+        file has are reported (:func:`_warn_protocols_missing_from_summaries`). In
         relative mode the ``rheobase_protocols`` become the configuration's
         ``protocols_rheobase``, and recordings whose summary has no rheobase or one
         computed with other eFEL settings are reported first
@@ -597,7 +633,9 @@ class EModelEFeatureExtractionTask(Task):
             _warn_rheobase_settings_mismatch(recordings, settings)
             _warn_missing_rheobases(recordings, settings)
             protocols_rheobase = [_protocol_canonical_name(t) for t in settings.rheobase_protocols]
-        files = _build_files_metadata(recordings, _used_protocols(selection, settings))
+        used_protocols = _used_protocols(selection, settings)
+        _warn_protocols_missing_from_summaries(recordings, used_protocols)
+        files = _build_files_metadata(recordings, used_protocols)
         configuration = TargetsConfiguration(
             files=files, targets=targets, protocols_rheobase=protocols_rheobase
         )
