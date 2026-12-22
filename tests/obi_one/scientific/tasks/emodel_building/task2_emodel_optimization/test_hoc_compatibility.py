@@ -172,8 +172,11 @@ def _config_data(function):
     )
 
 
-def test_campaign_with_an_unsupported_function_is_refused(tmp_path):
-    config = EModelOptimizationScanConfig.model_validate(_config_data(CLIP))
+@pytest.mark.parametrize("scan_type", ["grid", "coupled"])
+def test_campaign_with_an_unsupported_function_is_refused(tmp_path, scan_type):
+    config = EModelOptimizationScanConfig.model_validate(
+        _config_data(CLIP) | {"scan_type": scan_type}
+    )
     scan = ScanGenerationTask.from_config(config, output_root=tmp_path / "scan")
     with pytest.raises(ConfigValidationError, match=r"'ramp': .*min\(\)"):
         scan.execute()

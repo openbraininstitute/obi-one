@@ -326,15 +326,22 @@ class TestCampaignConfig:
         config = self.rebuild(monkeypatch, emodel_optimisation_scan_data())
         assert isinstance(config, staging.EModelOptimizationSingleConfig)
 
-    def test_a_function_that_can_no_longer_be_launched_is_read(self, monkeypatch):
-        """The e-model exists: a rule for new campaigns must not stop its validation."""
-        scan = emodel_optimisation_scan_data()
+    @pytest.mark.parametrize("scan_type", ["grid", "coupled"])
+    @pytest.mark.parametrize("seed", [3, [3]])
+    def test_a_function_that_can_no_longer_be_launched_is_read(self, monkeypatch, scan_type, seed):
+        """The e-model exists: a rule for new campaigns must not stop its validation.
+
+        The one-value list matters: a coupled scan counts its coordinates only when a parameter
+        holds a list.
+        """
+        scan = emodel_optimisation_scan_data(seed=seed) | {"scan_type": scan_type}
         function = "{value}*min({distance}, 200.)"
         scan["distance_dependent_distributions"] = {
             "ramp": {"type": "CustomDistanceDependentDistribution", "function": function}
         }
         config = self.rebuild(monkeypatch, scan)
         assert config.distance_dependent_distributions["ramp"].function == function
+        assert config.optimization_settings.seed == 3
 
     def test_a_one_value_list_becomes_its_value(self, monkeypatch):
         config = self.rebuild(monkeypatch, emodel_optimisation_scan_data(seed=[3]))

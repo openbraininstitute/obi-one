@@ -442,10 +442,17 @@ class CoupledScanGenerationTask(ScanGenerationTask):
         return next(iter(lengths.values()), 1)
 
     def coordinate_parameters(self, *, display: bool = False) -> list[SingleCoordinateScanParams]:
-        """Description."""
+        """One coordinate per position in the scanned lists, pairing their values by position.
+
+        Like the grid scan, does not check that the config can run: ``coordinate_count()`` does,
+        and ``execute()`` calls it first. So the coordinates of a saved campaign can still be
+        rebuilt when its config can no longer be launched. Lists of different lengths are still
+        refused.
+        """
         multi_value_parameters = self.multiple_value_parameters()
         if len(multi_value_parameters):
-            n_coords = self.coordinate_count()
+            # Not coordinate_count(): it also runs check_runnable(), see the docstring.
+            n_coords = self._count_coordinates()
 
             self._coordinate_parameters = []
             for coord_i in range(n_coords):
