@@ -38,7 +38,7 @@ from app.endpoints import (
     mesh_validation,
     morphology_locations,
     morphology_metrics,
-    morphology_metrics_calculation,
+    morphology_registration,
     morphology_section_types,
     morphology_validation,
     multi_values,
@@ -285,7 +285,7 @@ app.include_router(morphology_locations.router)
 app.include_router(morphology_metrics.router)
 app.include_router(morphology_section_types.router)
 app.include_router(morphology_validation.router)
-app.include_router(morphology_metrics_calculation.router)
+app.include_router(morphology_registration.router)
 app.include_router(multi_values.router)
 app.include_router(validate_electrophysiology_protocol_nwb.router)
 activate_scan_config_endpoints()
