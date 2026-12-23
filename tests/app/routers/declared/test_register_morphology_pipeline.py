@@ -714,17 +714,20 @@ class TestFailureAfterRegistration:
         )
         assert list(temp_root.iterdir()) == []
 
-    def test_entity_id_is_reported_when_it_cannot_be_deleted(self, client, sdk, monkeypatch):
+    def test_failed_delete_is_logged_and_the_error_returned(self, client, sdk, monkeypatch, caplog):
         monkeypatch.setattr(
             f"{SERVICE}.register_morphometrics", MagicMock(side_effect=EntitySDKError("failed"))
         )
+        # As for a public morphology, which only service maintainers can delete.
         sdk.db_client.delete_entity.side_effect = EntitySDKError("delete failed")
 
         response = post(client, "cell.swc", read_morphology(".swc"))
 
         assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
         assert response.json()["error_code"] == ApiErrorCode.DATABASE_CLIENT_ERROR
-        assert response.json()["details"]["entity_id"] == str(sdk.entity_id)
+        assert response.json()["message"] == "failed"
+        sdk.db_client.delete_entity.assert_called_once()
+        assert f"Could not delete morphology {sdk.entity_id}" in caplog.text
 
     def test_nothing_is_deleted_when_registration_itself_fails(self, client, sdk):
         sdk.db_client.register_entity.side_effect = EntitySDKError("failed")
@@ -764,7 +767,7 @@ def test_disqualified_entity_is_deleted_when_its_upload_fails(client, sdk, monke
     )
 
 
-def test_disqualified_entity_id_is_reported_when_it_cannot_be_deleted(client, sdk, monkeypatch):
+def test_failed_delete_of_a_disqualified_entity_is_logged(client, sdk, monkeypatch, caplog):
     monkeypatch.setattr(
         f"{SERVICE}.upload_morphology_file", MagicMock(side_effect=EntitySDKError("failed"))
     )
@@ -773,7 +776,8 @@ def test_disqualified_entity_id_is_reported_when_it_cannot_be_deleted(client, sd
     response = post(client, "cell.swc", b"not a morphology", {"store_if_invalid": True})
 
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-    assert response.json()["details"]["entity_id"] == str(sdk.entity_id)
+    assert response.json()["message"] == "failed"
+    assert f"Could not delete morphology {sdk.entity_id}" in caplog.text
 
 
 @pytest.mark.parametrize("filename", ["../../dir/cell.swc", "C:\\Users\\me\\cell.swc"])

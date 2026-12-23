@@ -15,7 +15,6 @@ from entitysdk.models.asset import Asset
 from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import AssetLabel, ContentType, MeasurableEntity
 
-from obi_one.core.exception import OBIONEError
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 
 L = logging.getLogger(__name__)
@@ -100,31 +99,24 @@ def register_morphometrics(
     return client.register_entity(entity=measurement_annotation)
 
 
-class IncompleteMorphologyError(OBIONEError):
-    """A morphology left without all of its assets that could not be deleted either."""
-
-    def __init__(self, entity_id: UUID, error: Exception) -> None:
-        """Keep the id of the morphology to clean up and the error that left it incomplete."""
-        super().__init__(f"Registration failed and the entity was not removed: {error}")
-        self.entity_id = entity_id
-        self.error = error
-
-
 @contextmanager
 def delete_morphology_on_error(client: Client, entity_id: UUID) -> Generator[None]:
     """Delete a registered morphology if the block fails, since it would be left incomplete.
 
-    The error of the block is re-raised. If the morphology cannot be deleted either, an
-    IncompleteMorphologyError with its id is raised instead, so that it can be cleaned up.
+    The error of the block is re-raised. A failed delete is only logged as a warning: entitycore
+    lets only service maintainers delete a public entity, so it is expected for public ones.
     """
     try:
         yield
-    except Exception as err:
+    except Exception:
         try:
             client.delete_entity(entity_id=entity_id, entity_type=CellMorphology)
-        except EntitySDKError as delete_error:
-            L.exception("Could not remove morphology %s after a failed registration", entity_id)
-            raise IncompleteMorphologyError(entity_id, err) from delete_error
+        except EntitySDKError:
+            L.warning(
+                "Could not delete morphology %s after a failed registration",
+                entity_id,
+                exc_info=True,
+            )
         raise
 
 

@@ -57,7 +57,7 @@ Callers must read `lifecycle_status` rather than treating any 2xx as a valid mor
 The flag applies when the failure is a property of the file (a 422): it cannot be parsed, converted or analysed, or it has no soma.
 Everything else is still an error regardless of the flag:
 
-- empty uploads, files over the size limit, unsupported file extensions and unusable file names → 400 `INVALID_REQUEST`, bad requests rather than bad morphologies, with `details` `null`; the 422s and other server errors have a list of `{type, loc, msg}` as `details`, except for a `DATABASE_CLIENT_ERROR`, which has no `details` or the `entity_id` described below
+- empty uploads, files over the size limit, unsupported file extensions and unusable file names → 400 `INVALID_REQUEST`, bad requests rather than bad morphologies, with `details` `null`; the 422s and other server errors have a list of `{type, loc, msg}` as `details`, except for a `DATABASE_CLIENT_ERROR`, which has no `details`
 - invalid metadata or an unknown referenced entity → 422
 - system errors during conversion or analysis → 500 (507 for a full disk), since these are server problems rather than anything wrong with the uploaded file
 
@@ -66,7 +66,7 @@ Each converted file is read back and must have the sections and points of the up
 ## Failures after the entity is registered
 
 If the entity is registered but its assets or morphometrics cannot be stored, the entity is deleted again and the request fails with the error of the failed step (a 500, or a 507 for a full disk), so no incomplete morphology is left behind.
-If the entity cannot be deleted either, the response is a 500 `DATABASE_CLIENT_ERROR` that includes its `entity_id` in `details`, so that it can be removed.
+If the entity cannot be deleted either, a warning with its id is logged and the response is still the error of the failed step. This is always the case for a morphology registered with `authorized_public: true`, since entitycore lets only service maintainers delete a public entity; morphologies are private unless it is sent.
 
 ## Morphology metrics endpoints
 
