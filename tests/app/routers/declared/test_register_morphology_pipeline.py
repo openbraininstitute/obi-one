@@ -17,6 +17,8 @@ from unittest.mock import MagicMock
 
 import entitysdk.client
 import morph_tool
+import morphio
+import morphio.mut
 import pytest
 from entitysdk.exception import EntitySDKError
 from entitysdk.models import (
@@ -531,6 +533,65 @@ def test_unparsable_morphology_is_rejected(client, sdk, temp_root):
     # Named as uploaded, without the server path or morphio's colour codes.
     assert response.json()["message"] == UNPARSABLE_MESSAGE
     assert sdk.registered == []
+    assert list(temp_root.iterdir()) == []
+
+
+# A dendrite with one bifurcation and no soma.
+NO_SOMA_ASC = """("Dendrite"
+  (Dendrite)
+  (0 0 0 1) (0 5 0 1) (0 10 0 1)
+  ((0 10 0 1) (3 13 0 0.8) | (0 10 0 1) (-3 13 0 0.8))
+)
+"""
+
+
+@pytest.fixture(scope="module")
+def no_soma_morphologies(tmp_path_factory) -> dict[str, bytes]:
+    directory = tmp_path_factory.mktemp("no_soma")
+    asc = directory / "cell.asc"
+    asc.write_text(NO_SOMA_ASC)
+    morphology = morphio.mut.Morphology(asc, warning_handler=morphio.WarningHandlerCollector())
+    for extension in ALL_EXTENSIONS - {".asc"}:
+        morphology.write(directory / f"cell{extension}")
+    return {
+        extension: (directory / f"cell{extension}").read_bytes() for extension in ALL_EXTENSIONS
+    }
+
+
+@pytest.mark.parametrize("extension", sorted(ALL_EXTENSIONS))
+def test_morphology_without_soma_is_rejected(
+    client, sdk, temp_root, no_soma_morphologies, extension
+):
+    response = post(client, f"cell{extension}", no_soma_morphologies[extension])
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
+    assert (
+        response.json()["message"] == f"Morphology validation failed: cell{extension} has no soma"
+    )
+    assert sdk.registered == []
+    assert list(temp_root.iterdir()) == []
+
+
+@pytest.mark.parametrize("extension", sorted(ALL_EXTENSIONS))
+def test_morphology_without_soma_is_disqualified_on_opt_in(
+    client, sdk, temp_root, no_soma_morphologies, extension
+):
+    content = no_soma_morphologies[extension]
+
+    response = post(client, f"cell{extension}", content, {"store_if_invalid": True})
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert response.json()["lifecycle_status"] == "disqualified"
+    assert response.json()["validation_error"] == (
+        f"Morphology validation failed: cell{extension} has no soma"
+    )
+    assert sdk.registered[0][1] == EntityLifecycleStatus.disqualified
+    # Nothing is converted or analysed: only the upload is kept.
+    assert sdk.content_uploads == [(f"cell{extension}", content)]
+    assert sdk.file_uploads == []
+    assert sdk.analyzed_suffixes == []
+    assert sdk.morphometrics == []
     assert list(temp_root.iterdir()) == []
 
 

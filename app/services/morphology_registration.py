@@ -22,6 +22,7 @@ from app.schemas.morphology_registration import MorphologyMetadata, MorphologyRe
 from app.services.morphology import (
     DEFAULT_SINGLE_POINT_SOMA_BY_EXT,
     MorphologyFileError,
+    check_has_soma,
     convert_morphology,
     load_morphio_morphology,
     name_files_as_uploaded,
@@ -198,7 +199,7 @@ def register_morphology_file(
     morphology = build_morphology(client, metadata, morphology_name)
 
     try:
-        load_morphio_morphology(file_path=input_file, raise_warnings=False)
+        check_has_soma(load_morphio_morphology(input_file, raise_warnings=False), input_file)
         converted_files = convert_morphology(
             input_file=input_file,
             output_dir=input_file.parent,

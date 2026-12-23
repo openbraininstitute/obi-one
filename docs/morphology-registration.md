@@ -29,7 +29,7 @@ Invalid metadata (malformed JSON, wrong types, an unknown `repair_pipeline_state
 
 ## Storing morphologies that fail validation
 
-Some morphology files cannot be parsed, converted or analysed.
+Some morphology files cannot be parsed, converted or analysed, or have no soma.
 By default these are rejected outright, so there is no way to store them.
 
 Send `store_if_invalid: true` in the `metadata` form field to register them anyway:
@@ -40,6 +40,7 @@ Send `store_if_invalid: true` in the `metadata` form field to register them anyw
 
 With the opt-in, a file whose problem is intrinsic to the file itself is registered with `lifecycle_status = disqualified`, and the original upload is kept as an asset.
 This covers files morphio cannot parse, files that parse but cannot be converted (an unsupported soma type, for example), and files whose morphometrics NeuroM cannot compute.
+It also covers files without a soma (`Morphology validation failed: <file> has no soma`): the soma morphometrics are meaningless without one, and morph-tool writes a single-point soma for them with NaN coordinates, which morphio cannot read back on every platform.
 Only the original file is kept: no converted files and no morphometrics are registered.
 
 ## Response
@@ -53,7 +54,7 @@ Only the original file is kept: no converted files and no morphometrics are regi
 Note that with the opt-in a failed morphology returns **200**, not 422.
 Callers must read `lifecycle_status` rather than treating any 2xx as a valid morphology.
 
-The flag applies when the failure is a property of the file (a 422): it cannot be parsed, converted or analysed.
+The flag applies when the failure is a property of the file (a 422): it cannot be parsed, converted or analysed, or it has no soma.
 Everything else is still an error regardless of the flag:
 
 - empty uploads, files over the size limit, unsupported file extensions and unusable file names → 400 `INVALID_REQUEST`, bad requests rather than bad morphologies, with `details` `null`; the 422s and other server errors have a list of `{type, loc, msg}` as `details`, except for a `DATABASE_CLIENT_ERROR`, which has no `details` or the `entity_id` described below

@@ -129,6 +129,20 @@ def load_morphio_morphology(file_path: Path, *, raise_warnings: bool) -> morphio
     return morphology
 
 
+def check_has_soma(morphology: morphio.Morphology, file_path: Path) -> None:
+    """Check that a morphology has a soma.
+
+    Without one, the soma morphometrics are meaningless and a single-point soma is written with
+    NaN coordinates, which morphio cannot always read back.
+
+    Raises:
+        MorphologyFileError: when the morphology has no soma points.
+    """
+    if len(morphology.soma.points) == 0:
+        msg = f"Morphology validation failed: {file_path.name} has no soma"
+        raise MorphologyFileError(msg)
+
+
 def _check_soma_radius(radius: float | None, threshold: float) -> None:
     if radius is None or not (0 < float(radius) <= threshold):
         msg = "Unrealistic soma diameter detected."
