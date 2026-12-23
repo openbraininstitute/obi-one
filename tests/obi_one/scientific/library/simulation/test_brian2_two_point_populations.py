@@ -139,7 +139,8 @@ def test_a_clamp_and_a_report_of_one_population(tmp_path, circuit_config):
             "module": "linear",
             "amp_start": 1e12,
             "delay": 1.0,
-            "duration": 0.5,
+            # Six steps of 0.1 V each, from 0.5 V: enough to cross the 1 V threshold.
+            "duration": 0.6,
             "node_set": POINT_B,
         }
     }
