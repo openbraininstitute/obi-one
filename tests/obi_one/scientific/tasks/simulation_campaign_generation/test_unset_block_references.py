@@ -70,7 +70,6 @@ from tests.obi_one.scientific.tasks.simulation_campaign_generation.conftest impo
 
 # Most blocks in these unions are constructible with no arguments, so "all references unset" is
 # the default construction. Required-target blocks are kept out of the untargeted sweeps below.
-CIRCUIT_STIMULI = sorted(union_member_names(CircuitStimulusUnion))
 RECORDINGS = sorted(union_member_names(RecordingUnion))
 # Kept only so old configs load; it refuses to generate.
 DEPRECATED_SYNAPTIC_MANIPULATIONS = {"ScaleAcetylcholineUSESynapticManipulation"}
@@ -119,6 +118,14 @@ def _block_class(name: str) -> type:
 BLOCK_CLASSES = {
     name: _block_class(name) for union in ALL_BLOCK_UNIONS for name in union_member_names(union)
 }
+
+# A stimulus with a required field, such as the spike file of SpikeFileStimulus, cannot be built
+# with every field left at default, so it is derived out of the untargeted sweeps below.
+CIRCUIT_STIMULI = sorted(
+    name
+    for name in union_member_names(CircuitStimulusUnion)
+    if not any(field.is_required() for field in BLOCK_CLASSES[name].model_fields.values())
+)
 
 # A recording whose reference field has no default cannot be constructed untargeted, so it is
 # derived rather than listed: a new such block excludes itself from the sweeps below.
