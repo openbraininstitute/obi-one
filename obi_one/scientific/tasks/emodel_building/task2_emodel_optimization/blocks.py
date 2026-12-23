@@ -38,8 +38,8 @@ from obi_one.scientific.from_id.ion_channel_model_from_id import IonChannelModel
 from obi_one.scientific.from_id.task_result_from_id import TaskResultFromID
 
 MIN_CMA_OFFSPRING_SIZE = 2
-MAX_OFFSPRING_SIZE = 20
-MAX_NGEN = 50
+MAX_OFFSPRING_SIZE = 100
+MAX_NGEN = 100
 
 OffspringSize = Annotated[PositiveInt, Field(le=MAX_OFFSPRING_SIZE)]
 GenerationCount = Annotated[PositiveInt, Field(le=MAX_NGEN)]
@@ -1924,8 +1924,8 @@ class OptimizationSettings(Block):
         default=20,
         title="Max generations",
         description=(
-            f"Maximum number of optimisation generations (at most {MAX_NGEN}); more "
-            "generations increase runtime."
+            f"Maximum number of optimisation generations (at most {MAX_NGEN}). Generations run "
+            "one after another, so doubling them roughly doubles the runtime."
         ),
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.INT_PARAMETER_SWEEP},
     )
@@ -1934,8 +1934,8 @@ class OptimizationSettings(Block):
         title="Offspring size",
         description=(
             "Candidate models tested per generation (all optimisers). 20 is typical for CMA, "
-            "100 for IBEA; the small default keeps the example fast. Capped at "
-            f"{MAX_OFFSPRING_SIZE}; CMA optimisers need at least 2."
+            "100 for IBEA; the small default keeps the example fast. At most "
+            f"{MAX_OFFSPRING_SIZE}; CMA optimisers need at least {MIN_CMA_OFFSPRING_SIZE}."
         ),
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.INT_PARAMETER_SWEEP},
     )
@@ -1978,7 +1978,8 @@ class OptimizationSettings(Block):
         title="Use stagnation criterion",
         description=(
             "SO-CMA and MO-CMA only: also stop when the optimisation stagnates, on top of the "
-            "maximum-generation criterion. Ignored by IBEA."
+            "maximum-generation criterion. It needs more than 120 generations of history, so it "
+            f"has no effect within the current maximum of {MAX_NGEN}. Ignored by IBEA."
         ),
         json_schema_extra={SchemaKey.UI_ELEMENT: UIElement.BOOLEAN_INPUT},
     )

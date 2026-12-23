@@ -347,14 +347,16 @@ def test_optimization_value_rejects_nonfinite_values(kwargs, message):
 def test_optimization_params_validates_limits_and_serializes_all_algorithms():
     with pytest.raises(ValueError, match="centroids"):
         OptimizationParams(centroids=(float("nan"),))
-    with pytest.raises(ValueError, match="less than or equal to 20"):
-        OptimizationSettings(offspring_size=21)
-    with pytest.raises(ValueError, match="less than or equal to 20"):
-        OptimizationSettings(offspring_size=[10, 21])
-    with pytest.raises(ValueError, match="less than or equal to 50"):
-        OptimizationSettings(max_ngen=51)
-    with pytest.raises(ValueError, match="less than or equal to 50"):
-        OptimizationSettings(max_ngen=[20, 51])
+    with pytest.raises(ValueError, match="less than or equal to 100"):
+        OptimizationSettings(offspring_size=101)
+    with pytest.raises(ValueError, match="less than or equal to 100"):
+        OptimizationSettings(offspring_size=[10, 101])
+    assert OptimizationSettings(optimiser="IBEA", offspring_size=100).offspring_size == 100
+    with pytest.raises(ValueError, match="less than or equal to 100"):
+        OptimizationSettings(max_ngen=101)
+    with pytest.raises(ValueError, match="less than or equal to 100"):
+        OptimizationSettings(max_ngen=[20, 101])
+    assert OptimizationSettings(max_ngen=100).max_ngen == 100
 
     cma = OptimizationParams(sigma=[0.1, 0.2], centroids=(1.0, 2.0))
     assert OptimizationSettings(offspring_size=[2, 4]).to_dict(cma)["optimisation_params"] == {
@@ -1077,7 +1079,7 @@ def _run_pipeline_with_fake_mapper(tmp_path, monkeypatch, *, offspring_size, cpu
 
 @pytest.mark.parametrize(
     ("offspring_size", "cpus", "expected_processes"),
-    [(20, 192, 20), (20, 8, 8)],
+    [(20, 192, 20), (100, 192, 100), (20, 8, 8)],
 )
 def test_run_optimization_pipeline_evaluates_candidates_with_the_candidate_mapper(
     tmp_path, monkeypatch, offspring_size, cpus, expected_processes
