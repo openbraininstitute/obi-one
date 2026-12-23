@@ -160,6 +160,21 @@ class TestDeleteMorphologyOnError:
         assert caplog.records[0].getMessage() == (
             f"Could not delete morphology {entity_id} after a failed registration"
         )
+        # The traceback names the delete error, chained to the error of the block.
+        assert "delete failed" in caplog.text
+        assert "upload failed" in caplog.text
+
+
+@pytest.mark.parametrize(("delete_error", "deleted"), [(None, True), (EntitySDKError("no"), False)])
+def test_delete_morphology_reports_whether_it_deleted(delete_error, deleted):
+    client = MagicMock()
+    client.delete_entity.side_effect = delete_error
+    entity_id = uuid.uuid4()
+
+    assert register_module.delete_morphology(client, entity_id) is deleted
+    client.delete_entity.assert_called_once_with(
+        entity_id=entity_id, entity_type=register_module.CellMorphology
+    )
 
 
 @pytest.mark.parametrize("failing_upload", [1, 3])

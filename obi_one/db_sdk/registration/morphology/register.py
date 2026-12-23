@@ -99,24 +99,32 @@ def register_morphometrics(
     return client.register_entity(entity=measurement_annotation)
 
 
+def delete_morphology(client: Client, entity_id: UUID) -> bool:
+    """Delete a morphology left incomplete by a failed registration.
+
+    A failed delete is logged as a warning: entitycore lets only service maintainers delete a
+    public entity, so it is expected for public ones.
+
+    Returns:
+        Whether the morphology was deleted.
+    """
+    try:
+        client.delete_entity(entity_id=entity_id, entity_type=CellMorphology)
+    except EntitySDKError:
+        L.warning(
+            "Could not delete morphology %s after a failed registration", entity_id, exc_info=True
+        )
+        return False
+    return True
+
+
 @contextmanager
 def delete_morphology_on_error(client: Client, entity_id: UUID) -> Generator[None]:
-    """Delete a registered morphology if the block fails, since it would be left incomplete.
-
-    The error of the block is re-raised. A failed delete is only logged as a warning: entitycore
-    lets only service maintainers delete a public entity, so it is expected for public ones.
-    """
+    """Delete a registered morphology if the block fails, and re-raise the error of the block."""
     try:
         yield
     except Exception:
-        try:
-            client.delete_entity(entity_id=entity_id, entity_type=CellMorphology)
-        except EntitySDKError:
-            L.warning(
-                "Could not delete morphology %s after a failed registration",
-                entity_id,
-                exc_info=True,
-            )
+        delete_morphology(client, entity_id)
         raise
 
 
