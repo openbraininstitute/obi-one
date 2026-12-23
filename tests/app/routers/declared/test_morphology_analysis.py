@@ -5,9 +5,22 @@ import json
 import pytest
 
 import obi_one.scientific.library.morphology_measurement_annotation as uf
-from app.endpoints.morphology_metrics_calculation import run_morphology_analysis
+from app.services.morphology import run_morphology_analysis
 
 from tests.utils import DATA_DIR
+
+# Bound at import, since some tests replace the module attributes with plain functions.
+CACHED_FUNCTIONS = (uf.get_morphology_template, uf.get_morphology_analysis_dict)
+
+
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]
+def _clear_template_caches():
+    """The cached template and analysis dict must not leak between tests, patched or not."""
+    for function in CACHED_FUNCTIONS:
+        function.cache_clear()
+    yield
+    for function in CACHED_FUNCTIONS:
+        function.cache_clear()
 
 
 def _flatten_measurements(measurements):
@@ -30,7 +43,10 @@ def _flatten_measurements(measurements):
 
 
 def test_real_morphology_metrics_match_golden_values():
-    actual_measurements = run_morphology_analysis(str(DATA_DIR / "ch150801A1.swc"))
+    actual_measurements = [
+        kind.model_dump(mode="json")
+        for kind in run_morphology_analysis(DATA_DIR / "ch150801A1.swc")
+    ]
 
     expected_measurements = json.loads(
         (DATA_DIR / "measurement_kinds_ch150801A1_swc.json").read_text()
@@ -166,3 +182,37 @@ def test_incomplete_aggregate_measurement_is_filtered():
 
     assert result == []
     json.dumps(result, allow_nan=False)
+
+
+def test_get_morphology_template_caches():
+    uf.get_morphology_template.cache_clear()
+
+    result1 = uf.get_morphology_template()
+    result2 = uf.get_morphology_template()
+    assert result1 is result2
+
+
+def test_get_morphology_analysis_dict_caches():
+    uf.get_morphology_analysis_dict.cache_clear()
+
+    result1 = uf.get_morphology_analysis_dict()
+    result2 = uf.get_morphology_analysis_dict()
+    assert result1 is result2
+
+
+def test_get_morphology_analysis_dict_extends_neurite_domains(monkeypatch):
+    uf.get_morphology_template.cache_clear()
+    uf.get_morphology_analysis_dict.cache_clear()
+
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.get_morphology_template",
+        lambda: {"data": []},
+    )
+    monkeypatch.setattr(
+        "obi_one.scientific.library.morphology_measurement_annotation.create_analysis_dict",
+        lambda _t: {"basal_dendrite": [["metric", "μm"]]},
+    )
+
+    result = uf.get_morphology_analysis_dict()
+    assert "apical_dendrite" in result
+    assert "axon" in result

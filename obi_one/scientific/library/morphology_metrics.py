@@ -1,12 +1,8 @@
-import io
 import logging
+from collections.abc import Iterable
 from typing import Annotated, Self
-from uuid import UUID
 
-import entitysdk
 import neurom
-from entitysdk.models.cell_morphology import CellMorphology
-from neurom import load_morphology
 from pydantic import BaseModel, Field
 
 L = logging.getLogger(__name__)
@@ -220,37 +216,12 @@ class MorphologyMetricsOutput(BaseModel):
     ]
 
     @classmethod
-    def from_morphology(cls, neurom_morphology: neurom.core.Morphology) -> Self:
-        values = {metric: neurom.get(metric, neurom_morphology) for metric in MORPHOLOGY_METRICS}
+    def from_morphology(
+        cls, neurom_morphology: neurom.core.Morphology, metrics: Iterable[str] | None = None
+    ) -> Self:
+        """Compute the given metrics of a morphology, or all of them if none are given."""
+        values = {
+            metric: neurom.get(metric, neurom_morphology)
+            for metric in (metrics or MORPHOLOGY_METRICS)
+        }
         return cls(**values)
-
-
-def get_morphology_metrics(
-    cell_morphology_id: str,
-    db_client: entitysdk.client.Client,
-    requested_metrics: list[str] | None = None,
-) -> MorphologyMetricsOutput:
-    morphology = db_client.get_entity(
-        entity_id=UUID(cell_morphology_id), entity_type=CellMorphology
-    )
-
-    for asset in morphology.assets:
-        if asset.content_type == "application/swc":
-            if asset.id is None:
-                msg = "Asset must have an id"
-                raise ValueError(msg)
-            content = db_client.download_content(
-                entity_id=morphology.id,
-                entity_type=CellMorphology,
-                asset_id=asset.id,
-            ).decode(encoding="utf-8")
-
-            neurom_morphology = load_morphology(io.StringIO(content), reader="swc")
-
-            if requested_metrics:
-                values = {
-                    metric: neurom.get(metric, neurom_morphology) for metric in requested_metrics
-                }
-                return MorphologyMetricsOutput(**values)
-            return MorphologyMetricsOutput.from_morphology(neurom_morphology)
-    return None  # ty:ignore[invalid-return-type]

@@ -103,6 +103,52 @@ def test_validate_neuron_file_invalid_morphology(client):
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert get_error_code(response.json()) == ApiErrorCode.INVALID_REQUEST
     assert "Morphology validation failed" in get_error_detail(response.json())
+    body = response.json()
+    assert body["details"] == [{"type": "value_error", "loc": ["body"], "msg": body["message"]}]
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "message"),
+    [
+        (
+            "MyCell.SWC",
+            b"invalid data",
+            "Morphology validation failed: MyCell.SWC:1:error Unable to parse this line",
+        ),
+        (
+            "dir/MyCell.swc",
+            b"1 1 0 0 0 1 -1\n2 3 0 1 0 0.5 7\n",
+            (
+                "Morphology validation failed: MyCell.swc:2:error Sample id: 2 refers to "
+                "non-existant parent ID: 7"
+            ),
+        ),
+        (
+            # Warnings are errors here; their messages are reported, not their object reprs.
+            "dir/MyCell.swc",
+            b"2 3 0 1 0 0.5 -1\n3 3 0 2 0 0.5 2\n",
+            (
+                "Morphology validation failed: MyCell.swc:1:warning Warning: found a disconnected "
+                "neurite. Neurites are not supposed to have parentId: -1 (although this is normal "
+                "if this neuron has no soma); MyCell.swc:0:warning Warning: no soma found in file"
+            ),
+        ),
+    ],
+)
+def test_validate_neuron_file_errors_name_the_uploaded_file(client, filename, content, message):
+    files = {"file": (filename, BytesIO(content), "application/octet-stream")}
+    response = client.post(ROUTE, files=files)
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["message"] == message
+
+
+def test_validate_neuron_file_unusable_name(client, morphology_swc):
+    files = {"file": ("..swc", BytesIO(morphology_swc), "application/octet-stream")}
+    response = client.post(ROUTE, files=files)
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert response.json()["message"] == "Invalid file name: '..swc'"
 
 
 def test_validate_neuron_file_asc_format(client, morphology_asc):

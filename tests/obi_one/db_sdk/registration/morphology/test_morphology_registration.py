@@ -1,4 +1,5 @@
 import uuid
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -7,9 +8,9 @@ from entitysdk.models import MeasurementAnnotation
 from entitysdk.types import AssetLabel
 
 from obi_one.db_sdk.registration.morphology import (
+    register as register_module,
     register_morphology_with_assets_and_metrics,
     register_morphometrics,
-    upload_morphology_content,
     upload_morphology_file,
 )
 
@@ -29,13 +30,6 @@ def test_upload_morphology_file_entity_sdk_error(tmp_path):
     file_path.write_bytes(b"data")
     with pytest.raises(EntitySDKError):
         upload_morphology_file(client, uuid.uuid4(), file_path)
-
-
-def test_upload_morphology_content_entity_sdk_error():
-    client = MagicMock()
-    client.upload_content.side_effect = EntitySDKError("upload failed")
-    with pytest.raises(EntitySDKError):
-        upload_morphology_content(client, uuid.uuid4(), "file.swc", b"data")
 
 
 def test_register_morphometrics_success():
@@ -98,4 +92,157 @@ def test_register_morphology_with_assets_and_metrics_metrics_failure(morphology_
         result = register_morphology_with_assets_and_metrics(client, MagicMock(), morphology_files)
 
     assert result is registered
+    client.register_entity.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("file_stem", "expected_names"),
+    [(None, [None, None]), ("cell", ["cell.h5", "cell.asc"])],
+)
+def test_upload_morphology_files_names_the_assets(tmp_path, file_stem, expected_names):
+    client = MagicMock()
+    entity_id = uuid.uuid4()
+    paths = [tmp_path / "input.h5", tmp_path / "input.asc"]
+
+    assets = register_module.upload_morphology_files(client, entity_id, paths, file_stem=file_stem)
+
+    assert assets == [client.upload_file.return_value] * 2
+    assert [call.kwargs["file_path"] for call in client.upload_file.call_args_list] == paths
+    assert [
+        call.kwargs["file_name"] for call in client.upload_file.call_args_list
+    ] == expected_names
+    assert [call.kwargs["file_content_type"] for call in client.upload_file.call_args_list] == [
+        "application/x-hdf5",
+        "application/asc",
+    ]
+
+
+class TestDeleteMorphologyOnError:
+    def test_nothing_is_deleted_without_an_error(self):
+        client = MagicMock()
+
+        with register_module.delete_morphology_on_error(client, uuid.uuid4()):
+            pass
+
+        client.delete_entity.assert_not_called()
+
+    def test_morphology_is_deleted_and_the_error_reraised(self):
+        client = MagicMock()
+        entity_id = uuid.uuid4()
+        error = EntitySDKError("upload failed")
+
+        with (
+            pytest.raises(EntitySDKError) as excinfo,
+            register_module.delete_morphology_on_error(client, entity_id),
+        ):
+            raise error
+
+        assert excinfo.value is error
+        client.delete_entity.assert_called_once_with(
+            entity_id=entity_id, entity_type=register_module.CellMorphology
+        )
+
+    def test_failed_delete_is_a_warning_and_the_error_reraised(self, caplog):
+        client = MagicMock()
+        entity_id = uuid.uuid4()
+        client.delete_entity.side_effect = EntitySDKError("delete failed")
+        error = RuntimeError("upload failed")
+
+        with (
+            pytest.raises(RuntimeError) as excinfo,
+            register_module.delete_morphology_on_error(client, entity_id),
+        ):
+            raise error
+
+        assert excinfo.value is error
+        client.delete_entity.assert_called_once()
+        assert [record.levelname for record in caplog.records] == ["WARNING"]
+        assert caplog.records[0].getMessage() == (
+            f"Could not delete morphology {entity_id} after a failed registration"
+        )
+        # The traceback names the delete error, chained to the error of the block.
+        assert "delete failed" in caplog.text
+        assert "upload failed" in caplog.text
+
+
+@pytest.mark.parametrize(("delete_error", "deleted"), [(None, True), (EntitySDKError("no"), False)])
+def test_delete_morphology_reports_whether_it_deleted(delete_error, deleted):
+    client = MagicMock()
+    client.delete_entity.side_effect = delete_error
+    entity_id = uuid.uuid4()
+
+    assert register_module.delete_morphology(client, entity_id) is deleted
+    client.delete_entity.assert_called_once_with(
+        entity_id=entity_id, entity_type=register_module.CellMorphology
+    )
+
+
+@pytest.mark.parametrize("failing_upload", [1, 3])
+def test_register_morphology_with_assets_and_metrics_deletes_on_upload_failure(
+    morphology_files, tmp_path, failing_upload
+):
+    """A failed morphology or extra asset upload removes the morphology, without morphometrics."""
+    client = MagicMock()
+    registered = MagicMock(id=uuid.uuid4())
+    client.register_entity.return_value = registered
+    client.upload_file.side_effect = [
+        MagicMock() if call != failing_upload else EntitySDKError("upload failed")
+        for call in range(1, 4)
+    ]
+    spines_file = tmp_path / "spines.h5"
+    spines_file.write_bytes(b"data")
+
+    with (
+        patch(COMPUTE_MORPHOMETRICS) as compute,
+        pytest.raises(EntitySDKError, match="upload failed"),
+    ):
+        register_morphology_with_assets_and_metrics(
+            client,
+            MagicMock(),
+            morphology_files,
+            extra_assets={AssetLabel.morphology_with_spines: spines_file},
+        )
+
+    client.delete_entity.assert_called_once_with(
+        entity_id=registered.id, entity_type=register_module.CellMorphology
+    )
+    compute.assert_not_called()
+
+
+def test_register_morphology_with_assets_and_metrics_requires_an_id(morphology_files):
+    client = MagicMock()
+    client.register_entity.return_value = MagicMock(id=None)
+
+    with pytest.raises(RuntimeError, match="Registered morphology entity has no id"):
+        register_morphology_with_assets_and_metrics(client, MagicMock(), morphology_files)
+
+    client.upload_file.assert_not_called()
+
+
+def test_register_morphology_with_assets_and_metrics_uses_the_given_metrics_source(
+    morphology_files, tmp_path
+):
+    client = MagicMock()
+    client.register_entity.return_value = MagicMock(id=uuid.uuid4())
+    source = tmp_path / "source.swc"
+    source.write_bytes(b"data")
+
+    with patch(COMPUTE_MORPHOMETRICS, return_value=[]) as compute:
+        register_morphology_with_assets_and_metrics(
+            client, MagicMock(), morphology_files, metrics_source_path=source
+        )
+
+    compute.assert_called_once_with(source)
+
+
+@pytest.mark.parametrize("files", [{}, {".asc": Path("missing.asc")}])
+def test_register_morphology_with_assets_and_metrics_without_a_file_to_analyse(tmp_path, files):
+    client = MagicMock()
+    client.register_entity.return_value = MagicMock(id=uuid.uuid4())
+    files = {ext: tmp_path / path for ext, path in files.items()}
+
+    with patch(COMPUTE_MORPHOMETRICS) as compute:
+        register_morphology_with_assets_and_metrics(client, MagicMock(), files)
+
+    compute.assert_not_called()
     client.register_entity.assert_called_once()
