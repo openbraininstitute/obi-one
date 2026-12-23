@@ -106,7 +106,8 @@ L = logging.getLogger(__name__)
 def _check_warnings(warning_handler: morphio.WarningHandlerCollector) -> None:
     warnings = warning_handler.get_all()
     if warnings:
-        msg = "; ".join(str(w.warning) for w in warnings)
+        # str() of a morphio warning is its object repr; msg() is its message.
+        msg = "; ".join(w.warning.msg() for w in warnings)
         raise morphio.MorphioError(msg)
 
 

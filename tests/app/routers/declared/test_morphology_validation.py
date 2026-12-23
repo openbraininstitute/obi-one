@@ -123,6 +123,16 @@ def test_validate_neuron_file_invalid_morphology(client):
                 "non-existant parent ID: 7"
             ),
         ),
+        (
+            # Warnings are errors here; their messages are reported, not their object reprs.
+            "dir/MyCell.swc",
+            b"2 3 0 1 0 0.5 -1\n3 3 0 2 0 0.5 2\n",
+            (
+                "Morphology validation failed: MyCell.swc:1:warning Warning: found a disconnected "
+                "neurite. Neurites are not supposed to have parentId: -1 (although this is normal "
+                "if this neuron has no soma); MyCell.swc:0:warning Warning: no soma found in file"
+            ),
+        ),
     ],
 )
 def test_validate_neuron_file_errors_name_the_uploaded_file(client, filename, content, message):

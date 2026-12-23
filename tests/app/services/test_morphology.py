@@ -40,6 +40,10 @@ Y_SWC = (
     "1 1 0 0 0 1 -1\n2 3 0 1 0 0.5 1\n3 3 0 2 0 0.5 2\n4 3 1 2 0 0.5 3\n5 3 -1 2 0 0.5 3\n"
     "6 3 -2 2 0 0.5 5\n"
 )
+# Y_SWC without its soma: the dendrite starts at the root.
+NO_SOMA_SWC = (
+    "2 3 0 1 0 0.5 -1\n3 3 0 2 0 0.5 2\n4 3 1 2 0 0.5 3\n5 3 -1 2 0 0.5 3\n6 3 -2 2 0 0.5 5\n"
+)
 # The same number of points without a bifurcation: 1 section and 7 points.
 CHAIN_SWC = "1 1 0 0 0 1 -1\n" + "".join(f"{i} 3 0 {i - 1} 0 0.5 {i - 1}\n" for i in range(2, 9))
 # The bifurcation with one more point: 3 sections and 8 points.
@@ -58,24 +62,20 @@ class TestCheckWarnings:
         handler.get_all.return_value = []
         _check_warnings(handler)
 
-    def test_warnings_raises_morphio_error(self):
-        warning = MagicMock()
-        warning.warning = "SomeWarning"
-        handler = MagicMock()
-        handler.get_all.return_value = [warning]
+    def test_warning_messages_are_joined(self, tmp_path):
+        # A soma-less file with an unconnected neurite raises two warnings.
+        path = tmp_path / "neuron.swc"
+        path.write_text(NO_SOMA_SWC + "8 3 9 9 0 0.5 -1\n")
+        handler = morphio.WarningHandlerCollector()
+        morphio.Morphology(path, warning_handler=handler)
 
-        with pytest.raises(morphio.MorphioError):
+        with pytest.raises(morphio.MorphioError) as excinfo:
             _check_warnings(handler)
 
-    def test_multiple_warnings_joined_in_message(self):
-        w1, w2 = MagicMock(), MagicMock()
-        w1.warning = "WarningOne"
-        w2.warning = "WarningTwo"
-        handler = MagicMock()
-        handler.get_all.return_value = [w1, w2]
-
-        with pytest.raises(morphio.MorphioError, match="WarningOne"):
-            _check_warnings(handler)
+        message = describe_error(excinfo.value, path)
+        assert "Warning: no soma found in file" in message
+        assert "; " in message
+        assert "object at" not in message
 
 
 class TestLoadMorphioMorphology:
