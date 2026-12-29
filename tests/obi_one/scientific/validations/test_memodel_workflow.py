@@ -581,7 +581,7 @@ class TestMEModelValidationWorkflow:
         test_results = [TestResult(name="X", passed=True, details="y")]
         client = MagicMock()
 
-        workflow.register(test_results, context, client)
+        workflow.register(test_results, context, client, execution_activity=MagicMock())
 
         mock_reg.assert_called_once_with(
             client=client,

@@ -3,10 +3,12 @@
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from bluecellulab.validation.base import TestResult, ValidationTest
 from entitysdk import Client
+from entitysdk.models import TaskActivity
 from pydantic import Field
 
 from obi_one.core.base import OBIBaseModel
@@ -50,10 +52,13 @@ class WorkflowContext:
     Attributes:
         entity_id: The platform entity ID being validated.
         extra: Additional context specific to the entity type.
+        started_at: When the run started, recorded as the start of its TaskActivity.
+            Workflows set it at the beginning of setup().
     """
 
     entity_id: str
     extra: dict = field(default_factory=dict)
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 class ValidationWorkflow[ContextT: WorkflowContext](ABC):
@@ -100,6 +105,7 @@ class ValidationWorkflow[ContextT: WorkflowContext](ABC):
         client: Client,
         *,
         overwrite_existing: bool = False,
+        execution_activity: TaskActivity | None = None,
     ) -> list[Any]:
         """Register test results on the platform.
 
@@ -109,6 +115,9 @@ class ValidationWorkflow[ContextT: WorkflowContext](ABC):
             client: entitysdk Client instance.
             overwrite_existing: If True, update matching results in place; otherwise
                 skip them.
+            execution_activity: An activity created and updated by the caller, as
+                the launched task does. When None, the workflow registers its own
+                TaskActivity linking the validated entity to the results.
 
         Returns:
             Registered result records produced by the entity-specific workflow.
@@ -210,16 +219,18 @@ class ValidationTask(Task):
             context=context,
             client=db_client,
             overwrite_existing=self.config.overwrite_existing,
+            execution_activity=execution_activity,
         )
 
         generated_ids = [r.entity_id for r in registered if r.entity_id]
 
         failed = [r for r in registered if r.entity_id is None]
 
+        # Skipped results already existed and were not produced by this run.
         self._update_execution_activity(
             db_client=db_client,
             execution_activity=execution_activity,
-            generated=generated_ids,
+            generated=[r.entity_id for r in registered if r.entity_id and not r.skipped],
         )
 
         if failed:
