@@ -7,6 +7,7 @@ from entitysdk.exception import EntitySDKError
 from entitysdk.models import MeasurementAnnotation
 from entitysdk.types import AssetLabel
 
+from obi_one.core.exception import OBIONEError
 from obi_one.db_sdk.registration.morphology import (
     register as register_module,
     register_morphology_with_assets_and_metrics,
@@ -142,19 +143,24 @@ class TestDeleteMorphologyOnError:
             entity_id=entity_id, entity_type=register_module.CellMorphology
         )
 
-    def test_failed_delete_is_a_warning_and_the_error_reraised(self, caplog):
+    def test_failed_delete_is_a_warning_and_names_the_morphology(self, caplog):
         client = MagicMock()
         entity_id = uuid.uuid4()
         client.delete_entity.side_effect = EntitySDKError("delete failed")
         error = RuntimeError("upload failed")
 
         with (
-            pytest.raises(RuntimeError) as excinfo,
+            pytest.raises(register_module.MorphologyNotDeletedError) as excinfo,
             register_module.delete_morphology_on_error(client, entity_id),
         ):
             raise error
 
-        assert excinfo.value is error
+        assert excinfo.value.entity_id == entity_id
+        assert excinfo.value.__cause__ is error
+        assert str(excinfo.value) == (
+            f"Could not delete morphology {entity_id} after a failed registration: upload failed"
+        )
+        assert isinstance(excinfo.value, OBIONEError)
         client.delete_entity.assert_called_once()
         assert [record.levelname for record in caplog.records] == ["WARNING"]
         assert caplog.records[0].getMessage() == (

@@ -1,12 +1,8 @@
-import dataclasses
-from collections.abc import Generator, Iterable
-from contextlib import contextmanager
-from http import HTTPStatus
+from collections.abc import Iterable
 from pathlib import Path
 from uuid import UUID
 
 from entitysdk import Client
-from entitysdk.exception import EntitySDKError
 from entitysdk.models import (
     BrainRegion,
     CellMorphology,
@@ -18,7 +14,7 @@ from entitysdk.models.core import Identifiable
 from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import EntityLifecycleStatus
 
-from app.errors import ApiError, ApiErrorCode, invalid_config_error
+from app.errors import invalid_config_error
 from app.logger import L
 from app.schemas.morphology_registration import MorphologyMetadata, MorphologyRegistrationResponse
 from app.services.morphology import (
@@ -32,7 +28,7 @@ from app.services.morphology import (
 )
 from obi_one.db_sdk.db_sdk import get_identifiable_or_none
 from obi_one.db_sdk.registration.morphology.register import (
-    delete_morphology,
+    delete_morphology_on_error,
     register_morphometrics,
     upload_morphology_file,
     upload_morphology_files,
@@ -110,35 +106,6 @@ def _register(client: Client, morphology: CellMorphology) -> UUID:
     return registered.id
 
 
-@contextmanager
-def _delete_entity_on_error(client: Client, entity_id: UUID) -> Generator[None]:
-    """Delete a registered morphology if the block fails, and re-raise the error of the block.
-
-    If the morphology cannot be deleted, the error also gives its id in ``details``, so that it
-    can be removed.
-    """
-    try:
-        yield
-    except Exception as err:
-        if delete_morphology(client, entity_id):
-            raise
-        details = {"entity_id": str(entity_id)}
-        if isinstance(err, ApiError):
-            raise dataclasses.replace(err, details=details) from err
-        # As the global handlers answer these errors.
-        error_code = (
-            ApiErrorCode.DATABASE_CLIENT_ERROR
-            if isinstance(err, EntitySDKError)
-            else ApiErrorCode.INTERNAL_ERROR
-        )
-        raise ApiError(
-            message=str(err) or err.__class__.__name__,
-            error_code=error_code,
-            http_status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            details=details,
-        ) from err
-
-
 def _register_disqualified_morphology(
     client: Client,
     morphology: CellMorphology,
@@ -160,7 +127,7 @@ def _register_disqualified_morphology(
         client,
         morphology.model_copy(update={"lifecycle_status": EntityLifecycleStatus.disqualified}),
     )
-    with _delete_entity_on_error(client, entity_id):
+    with delete_morphology_on_error(client, entity_id):
         upload_morphology_file(client, entity_id, input_file, file_name=morphology_name)
 
     return MorphologyRegistrationResponse(
@@ -182,7 +149,7 @@ def _register_valid_morphology(
 ) -> MorphologyRegistrationResponse:
     """Register a morphology with its original and converted files and its morphometrics."""
     entity_id = _register(client, morphology)
-    with _delete_entity_on_error(client, entity_id):
+    with delete_morphology_on_error(client, entity_id):
         upload_morphology_file(client, entity_id, input_file, file_name=morphology_name)
         # The .asc variant is required by the simulator (bluecellulab).
         upload_morphology_files(

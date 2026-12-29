@@ -15,6 +15,7 @@ from entitysdk.models.asset import Asset
 from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import AssetLabel, ContentType, MeasurableEntity
 
+from obi_one.core.exception import OBIONEError
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 
 L = logging.getLogger(__name__)
@@ -118,13 +119,32 @@ def delete_morphology(client: Client, entity_id: UUID) -> bool:
     return True
 
 
+class MorphologyNotDeletedError(OBIONEError):
+    """A registration failed, and the morphology it registered could not be deleted again.
+
+    Chained from the error of the failed step.
+    """
+
+    def __init__(self, entity_id: UUID, error: Exception) -> None:
+        """Name the morphology left behind and the error of the failed step."""
+        super().__init__(
+            f"Could not delete morphology {entity_id} after a failed registration: {error}"
+        )
+        self.entity_id = entity_id
+
+
 @contextmanager
 def delete_morphology_on_error(client: Client, entity_id: UUID) -> Generator[None]:
-    """Delete a registered morphology if the block fails, and re-raise the error of the block."""
+    """Delete a registered morphology if the block fails, and re-raise the error of the block.
+
+    Raises:
+        MorphologyNotDeletedError: when the morphology cannot be deleted either.
+    """
     try:
         yield
-    except Exception:
-        delete_morphology(client, entity_id)
+    except Exception as err:
+        if not delete_morphology(client, entity_id):
+            raise MorphologyNotDeletedError(entity_id, err) from err
         raise
 
 

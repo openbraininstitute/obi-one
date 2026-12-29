@@ -67,7 +67,7 @@ Each converted file is read back and must have the sections and points of the up
 ## Failures after the entity is registered
 
 If the entity is registered but its assets or morphometrics cannot be stored, the entity is deleted again and the request fails with the error of the failed step (a 500, or a 507 for a full disk).
-If the entity cannot be deleted either, a warning is logged and the error of the failed step also gives the entity's id, as `details` `{"entity_id": …}`, so that it can be removed. This is always the case for a morphology registered with `authorized_public: true`, since entitycore lets only service maintainers delete a public entity; morphologies are private unless it is sent.
+If the entity cannot be deleted either, a warning is logged and the response keeps the message, code and status of the failed step (507 for a full disk), with the entity's id in `details` as `{"entity_id": …}` (added to `details` when they already are an object), so that it can be removed. Other callers of the registration helpers in `obi_one.db_sdk.registration.morphology`, such as skeletonization, get a `MorphologyNotDeletedError` with the `entity_id`, chained from the error of the failed step. This is always the case for a morphology registered with `authorized_public: true`, since entitycore lets only service maintainers delete a public entity; morphologies are private unless it is sent.
 
 ## Validation endpoint
 

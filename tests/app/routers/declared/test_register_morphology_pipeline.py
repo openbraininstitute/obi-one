@@ -7,6 +7,7 @@ morphologies, so the assertions are on behavior; moving those helpers means upda
 targets.
 """
 
+import errno
 import json
 import tempfile
 import uuid
@@ -33,6 +34,7 @@ from entitysdk.models.cell_morphology_protocol import PlaceholderCellMorphologyP
 from entitysdk.types import EntityLifecycleStatus
 from fastapi.testclient import TestClient
 
+from app.application import DISK_FULL_MESSAGE
 from app.dependencies.entitysdk import get_client
 from app.errors import ApiError, ApiErrorCode
 from app.services import morphology as morphology_service
@@ -722,6 +724,12 @@ class TestFailureAfterRegistration:
                 ApiErrorCode.INTERNAL_ERROR,
                 "RuntimeError",
             ),
+            (
+                OSError(errno.ENOSPC, "No space left on device"),
+                HTTPStatus.INSUFFICIENT_STORAGE,
+                ApiErrorCode.INTERNAL_ERROR,
+                DISK_FULL_MESSAGE,
+            ),
         ],
     )
     def test_entity_id_is_reported_when_it_cannot_be_deleted(
@@ -741,6 +749,26 @@ class TestFailureAfterRegistration:
         }
         sdk.db_client.delete_entity.assert_called_once()
         assert f"Could not delete morphology {sdk.entity_id}" in caplog.text
+        (logged,) = [record for record in caplog.records if record.levelname == "ERROR"]
+        assert logged.exc_info[1].__cause__ is error
+
+    def test_details_of_the_error_are_kept_with_the_entity_id(self, client, sdk, monkeypatch):
+        error = ApiError(
+            message="failed",
+            error_code=ApiErrorCode.INTERNAL_ERROR,
+            http_status_code=HTTPStatus.BAD_GATEWAY,
+            details={"step": "morphometrics"},
+        )
+        monkeypatch.setattr(f"{SERVICE}.register_morphometrics", MagicMock(side_effect=error))
+        sdk.db_client.delete_entity.side_effect = EntitySDKError("delete failed")
+
+        response = post(client, "cell.swc", read_morphology(".swc"))
+
+        assert response.status_code == HTTPStatus.BAD_GATEWAY
+        assert response.json()["details"] == {
+            "step": "morphometrics",
+            "entity_id": str(sdk.entity_id),
+        }
 
     def test_nothing_is_deleted_when_registration_itself_fails(self, client, sdk):
         sdk.db_client.register_entity.side_effect = EntitySDKError("failed")

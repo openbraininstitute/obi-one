@@ -52,6 +52,7 @@ from app.endpoints.scan_config import activate_scan_config_endpoints
 from app.errors import ApiError, ApiErrorCode
 from app.logger import L
 from app.schemas.base import ErrorResponse
+from obi_one.db_sdk.registration.morphology.register import MorphologyNotDeletedError
 from obi_one.utils.log_redaction import RedactPresignedCredentials
 
 # Configure logging here (not only in app/__main__) so the level applies in the uvicorn worker
@@ -90,19 +91,19 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[dict[str, Any], None]:
         L.info("Stopping application")
 
 
-async def api_error_handler(request: Request, exception: ApiError) -> Response:
-    """Handle API errors to be returned to the client."""
-    err_content = ErrorResponse(
-        message=exception.message,
-        error_code=exception.error_code,
-        details=exception.details,
-    )
-    L.warning("API error in %s %s: %s", request.method, request.url, err_content)
+def _json_response(status: int, err_content: ErrorResponse) -> Response:
     return Response(
         media_type="application/json",
-        status_code=int(exception.http_status_code),
+        status_code=status,
         content=err_content.model_dump_json(),
     )
+
+
+async def api_error_handler(request: Request, exception: ApiError) -> Response:
+    """Handle API errors to be returned to the client."""
+    status, err_content = _error_response(exception)
+    L.warning("API error in %s %s: %s", request.method, request.url, err_content)
+    return _json_response(status, err_content)
 
 
 async def validation_exception_handler(
@@ -123,7 +124,7 @@ async def validation_exception_handler(
     )
 
 
-async def entity_sdk_error_handler(request: Request, exc: EntitySDKError) -> None:
+async def entity_sdk_error_handler(request: Request, exc: EntitySDKError) -> Response:
     """Handle database client errors globally.
 
     Allows using the sdk anywhere in the service without having to handle EntitySDKError that are
@@ -134,11 +135,7 @@ async def entity_sdk_error_handler(request: Request, exc: EntitySDKError) -> Non
         request.method,
         request.url,
     )
-    raise ApiError(
-        message=str(exc),
-        error_code=ApiErrorCode.DATABASE_CLIENT_ERROR,
-        http_status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-    ) from exc
+    return _json_response(*_error_response(exc))
 
 
 def _error_response_for_http_detail(detail: Any) -> ErrorResponse:
@@ -195,20 +192,52 @@ async def unhandled_exception_handler(request: Request, exception: Exception) ->
     Lets endpoints propagate server failures (for example ``OSError`` during file conversion)
     instead of catching them only to rebuild an HTTP error by hand.
     """
+    status, err_content = _error_response(exception)
+    L.exception("Unhandled error in %s %s: %s", request.method, request.url, err_content)
+    return _json_response(status, err_content)
+
+
+def _error_response(exception: Exception) -> tuple[int, ErrorResponse]:
+    """The status and body the handlers answer an error with."""
+    if isinstance(exception, EntitySDKError):
+        return HTTPStatus.INTERNAL_SERVER_ERROR, ErrorResponse(
+            message=str(exception), error_code=ApiErrorCode.DATABASE_CLIENT_ERROR
+        )
+    if isinstance(exception, ApiError):
+        return int(exception.http_status_code), ErrorResponse(
+            message=exception.message,
+            error_code=exception.error_code,
+            details=exception.details,
+        )
     disk_full = _is_disk_full(exception)
     message = DISK_FULL_MESSAGE if disk_full else str(exception) or exception.__class__.__name__
     status = HTTPStatus.INSUFFICIENT_STORAGE if disk_full else HTTPStatus.INTERNAL_SERVER_ERROR
-    err_content = ErrorResponse(
+    return status, ErrorResponse(
         message=message,
         error_code=ApiErrorCode.INTERNAL_ERROR,
         details=[{"type": "value_error", "loc": ["body"], "msg": message}],
     )
-    L.exception("Unhandled error in %s %s: %s", request.method, request.url, err_content)
-    return Response(
-        media_type="application/json",
-        status_code=status,
-        content=err_content.model_dump_json(),
+
+
+async def morphology_not_deleted_handler(
+    request: Request, exception: MorphologyNotDeletedError
+) -> Response:
+    """Answer with the error of the failed registration step, adding the id of the morphology.
+
+    The id, in ``details``, lets the morphology left behind be removed.
+    """
+    cause = exception.__cause__
+    status, err_content = _error_response(cause if isinstance(cause, Exception) else exception)
+    details = err_content.details if isinstance(err_content.details, dict) else {}
+    err_content.details = {**details, "entity_id": str(exception.entity_id)}
+    L.error(
+        "Registration error in %s %s: %s",
+        request.method,
+        request.url,
+        err_content,
+        exc_info=exception,
     )
+    return _json_response(status, err_content)
 
 
 app = FastAPI(
@@ -220,9 +249,10 @@ app = FastAPI(
         ApiError: api_error_handler,
         RequestValidationError: validation_exception_handler,
         EntitySDKError: entity_sdk_error_handler,
+        MorphologyNotDeletedError: morphology_not_deleted_handler,
         StarletteHTTPException: http_exception_handler,
         Exception: unhandled_exception_handler,
-    },  # ty:ignore[invalid-argument-type]
+    },
     root_path=settings.ROOT_PATH,
     strict_content_type=False,
 )
