@@ -904,14 +904,37 @@ def test_non_finite_brain_location_is_rejected(client, sdk, temp_root, coordinat
     assert list(temp_root.iterdir()) == []
 
 
-# species_id and strain_id were accepted and never used on main: the species is the subject's.
-@pytest.mark.parametrize("field", ["subjectid", "species_id", "strain_id"])
-def test_unknown_metadata_field_is_rejected(client, sdk, field):
-    response = post(client, "cell.swc", read_morphology(".swc"), {field: str(uuid.uuid4())})
+def test_unknown_metadata_field_is_rejected(client, sdk):
+    response = post(client, "cell.swc", read_morphology(".swc"), {"subjectid": str(uuid.uuid4())})
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-    assert response.json()["details"][0]["loc"] == ["body", "metadata", field]
+    assert response.json()["details"][0]["loc"] == ["body", "metadata", "subjectid"]
     assert sdk.registered == []
+
+
+# Sent by UploadScripts and accepted on main, though a morphology's species is its subject's.
+@pytest.mark.parametrize(
+    ("fields", "logged"),
+    [
+        ({"species_id": "a-species"}, "species_id"),
+        ({"strain_id": "a-strain"}, "strain_id"),
+        ({"species_id": "a-species", "strain_id": "a-strain"}, "species_id and strain_id"),
+    ],
+)
+def test_species_and_strain_are_ignored_with_a_warning(client, sdk, caplog, fields, logged):
+    response = post(client, "cell.swc", read_morphology(".swc"), fields)
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert sdk.registered[0][1] == EntityLifecycleStatus.active
+    assert not {"species_id", "strain_id"} & sdk.registered[0][0].keys()
+    assert f"Ignoring {logged} of morphology 'cell.swc'" in caplog.text
+
+
+def test_species_and_strain_are_not_logged_when_absent(client, sdk, caplog):
+    post(client, "cell.swc", read_morphology(".swc"))
+
+    assert sdk.registered
+    assert "Ignoring" not in caplog.text
 
 
 def test_unknown_single_point_soma_extension_is_rejected(client, sdk):

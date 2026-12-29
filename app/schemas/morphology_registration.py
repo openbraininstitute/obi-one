@@ -76,6 +76,14 @@ class MorphologyMetadata(Schema):
     # Sent by core-web-app but not used: the project and virtual lab come from the request headers.
     project_id: UUID | None = None
     virtual_lab_id: UUID | None = None
+    # Sent by UploadScripts and accepted on main, but a morphology has no species or strain: they
+    # are its subject's. Ignored with a warning until the clients stop sending them.
+    species_id: str | None = Field(
+        default=None, deprecated=True, description="Ignored: give the subject as `subject_id`."
+    )
+    strain_id: str | None = Field(
+        default=None, deprecated=True, description="Ignored: give the subject as `subject_id`."
+    )
     # Merged over DEFAULT_SINGLE_POINT_SOMA_BY_EXT.
     single_point_soma_by_ext: dict[MorphologyExtension, bool] | None = Field(
         default=None,

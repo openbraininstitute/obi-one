@@ -69,6 +69,13 @@ def build_morphology(
     resolved fails the request early. Unless a name is given, the morphology is named after the
     file.
     """
+    if ignored := sorted({"species_id", "strain_id"} & metadata.model_fields_set):
+        L.warning(
+            "Ignoring %s of morphology '%s': a morphology's species and strain are those of its "
+            "subject, given as subject_id",
+            " and ".join(ignored),
+            morphology_name,
+        )
     return CellMorphology(
         name=(
             metadata.name
