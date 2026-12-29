@@ -225,6 +225,65 @@ class TestConvertMorphology:
             assert len(converted.sections) == len(expected.sections)
             assert len(converted.points) == len(expected.points)
 
+    @staticmethod
+    def _contour_soma_asc(tmp_path: Path, contour: list[str]) -> Path:
+        input_file = tmp_path / "neuron.asc"
+        points = "".join(f" ({point} 1)\n" for point in contour)
+        input_file.write_text(
+            f'("CellBody"\n (CellBody)\n{points})\n'
+            '("Dendrite"\n (Dendrite)\n (0 0 0 1)\n (0 5 0 1)\n (5 10 0 1)\n)\n'
+        )
+        return input_file
+
+    @pytest.mark.parametrize(
+        "contour",
+        [
+            ["0 0 0"] * 3,  # one distinct point: morph-tool raises an IndexError
+            ["0 0 0", "0 0 0", "1 0 0"],  # two distinct points: NaN diameters
+            ["0 0 0", "1 0 0", "2 0 0"],  # on a line in the xy plane: NaN diameters
+            ["0 0 0", "0 0 1", "0 0 2"],  # on a line along z: an IndexError
+        ],
+    )
+    def test_soma_contour_without_an_area_is_refused(self, tmp_path, contour):
+        input_file = self._contour_soma_asc(tmp_path, contour)
+
+        with pytest.raises(MorphologyFileError) as excinfo:
+            convert_morphology(
+                input_file, output_dir=tmp_path, single_point_soma_by_ext=NO_SINGLE_POINT_SOMA
+            )
+
+        assert str(excinfo.value) == (
+            "Failed to convert the file: the soma contour of neuron.asc does not outline an area, "
+            "so it cannot be converted to the soma of an .swc file"
+        )
+        assert list(tmp_path.iterdir()) == [input_file]
+
+    @pytest.mark.parametrize(
+        "contour",
+        [["0 0 0", "1 0 0", "0 1 0"], ["0 0 0", "1 0 1", "2 0 -1"]],  # in the xy or the xz plane
+    )
+    def test_soma_contour_with_an_area_is_converted(self, tmp_path, contour):
+        input_file = self._contour_soma_asc(tmp_path, contour)
+
+        result = convert_morphology(
+            input_file, output_dir=tmp_path, single_point_soma_by_ext=NO_SINGLE_POINT_SOMA
+        )
+
+        assert sorted(result) == [".h5", ".swc"]
+        assert morphio.Morphology(result[".swc"]).soma.points.size > 0
+
+    def test_soma_contour_is_only_fitted_for_an_swc_target(self, tmp_path):
+        input_file = self._contour_soma_asc(tmp_path, ["0 0 0"] * 3)
+
+        result = convert_morphology(
+            input_file,
+            output_dir=tmp_path,
+            single_point_soma_by_ext=NO_SINGLE_POINT_SOMA,
+            target_exts=[".h5"],
+        )
+
+        assert sorted(result) == [".h5"]
+
     def test_uses_target_extensions_and_output_stem(self, tmp_path):
         input_file = self._input(tmp_path, ".swc")
 

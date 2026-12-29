@@ -9,8 +9,10 @@ from typing import Final
 
 import morph_tool
 import morph_tool.exceptions
+import morph_tool.soma
 import morphio
 import neurom
+import numpy as np
 from entitysdk.models.measurement_annotation import MeasurementKind
 from neurom.exceptions import NeuroMError
 
@@ -191,10 +193,13 @@ def convert_morphology(
     output_stem = output_stem or input_file.stem
     target_exts = target_exts or sorted(MORPHOLOGY_EXTENSIONS - {file_extension})
     try:
-        expected_size = _morphology_size(morphio.Morphology(input_file))
+        morphology = morphio.Morphology(input_file)
     except morphio.MorphioError as e:
         msg = f"Failed to convert the file: {describe_error(e, input_file)}"
         raise MorphologyFileError(msg) from e
+    if ".swc" in target_exts:
+        _check_soma_contour_fits(morphology, input_file)
+    expected_size = _morphology_size(morphology)
 
     output_paths: dict[MorphologyExtension, Path] = {}
     for ext in target_exts:
@@ -225,6 +230,29 @@ def convert_morphology(
         output_paths[ext] = output_file
 
     return output_paths
+
+
+def _check_soma_contour_fits(morphology: morphio.Morphology, input_file: Path) -> None:
+    """Fail unless morph-tool can fit the cylinders of an .swc soma to a soma contour.
+
+    It cannot when the points of the contour do not outline an area, e.g. fewer than three
+    distinct points, or points on a line: the fit then raises an IndexError, or gives NaN
+    diameters that make the .swc unreadable.
+    """
+    if morphology.soma_type != morphio.SomaType.SOMA_SIMPLE_CONTOUR:
+        return
+    try:
+        mean, contour = morph_tool.soma.contourcenter(morphology.soma.points)
+        points, diameters = morph_tool.soma.contour2centroid(mean, contour)
+        fits = bool(np.isfinite(points).all() and np.isfinite(diameters).all())
+    except IndexError:
+        fits = False
+    if not fits:
+        msg = (
+            f"Failed to convert the file: the soma contour of {input_file.name} does not outline "
+            "an area, so it cannot be converted to the soma of an .swc file"
+        )
+        raise MorphologyFileError(msg)
 
 
 def _morphology_size(morphology: morphio.Morphology) -> tuple[int, int]:

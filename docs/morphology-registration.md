@@ -39,7 +39,8 @@ Send `store_if_invalid: true` in the `metadata` form field to register them anyw
 ```
 
 With the opt-in, a file whose problem is intrinsic to the file itself is registered with `lifecycle_status = disqualified`, and the original upload is kept as an asset.
-This covers files morphio cannot parse, files that parse but cannot be converted (an unsupported soma type, for example), and files whose morphometrics NeuroM cannot compute.
+This covers files morphio cannot parse, files that parse but cannot be converted (an unsupported soma type, or a soma contour that does not outline an area, such as fewer than three distinct points or points on a line, which cannot be converted to an `.swc` soma), and files on which the morphometrics fail with a NeuroM or morphio error.
+Any other error during the analysis is a server error (500), whatever the flag.
 It also covers files without a soma (`Morphology validation failed: <file> has no soma`): the soma morphometrics are meaningless without one, and morph-tool writes a single-point soma for them with NaN coordinates, which morphio cannot read back on every platform.
 Only the original file is kept: no converted files and no morphometrics are registered.
 

@@ -598,29 +598,6 @@ def test_morphology_without_soma_is_disqualified_on_opt_in(
     assert list(temp_root.iterdir()) == []
 
 
-def test_unconvertible_morphology_is_rejected(client, sdk, monkeypatch):
-    error = MorphologyFileError("Failed to convert the file: unsupported soma type")
-    monkeypatch.setattr(f"{SERVICE}.convert_morphology", MagicMock(side_effect=error))
-
-    response = post(client, "cell.swc", read_morphology(".swc"))
-
-    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-    assert response.json()["message"] == str(error)
-    assert sdk.registered == []
-
-
-def test_unconvertible_morphology_is_disqualified_on_opt_in(client, sdk, monkeypatch):
-    error = MorphologyFileError("Failed to convert the file: unsupported soma type")
-    monkeypatch.setattr(f"{SERVICE}.convert_morphology", MagicMock(side_effect=error))
-
-    response = post(client, "cell.swc", read_morphology(".swc"), {"store_if_invalid": True})
-
-    assert response.status_code == HTTPStatus.OK, response.json()
-    assert response.json()["lifecycle_status"] == "disqualified"
-    assert response.json()["validation_error"] == str(error)
-    assert sdk.registered[0][1] == EntityLifecycleStatus.disqualified
-
-
 def test_system_error_during_conversion_is_not_a_file_error(client, sdk, monkeypatch):
     """A server problem such as a full disk must not create a disqualified entity."""
     monkeypatch.setattr(
@@ -989,30 +966,53 @@ def test_single_point_soma_options_as_sent_by_upload_scripts_are_accepted(client
     assert response.json()["lifecycle_status"] == "active"
 
 
-def test_unanalysable_morphology_is_rejected(client, sdk, monkeypatch):
+# A contour soma of one distinct point, which morph-tool cannot convert to an .swc soma.
+DEGENERATE_CONTOUR_ASC = (
+    '("CellBody"\n (CellBody)\n (0 0 0 1)\n (0 0 0 1)\n (0 0 0 1)\n)\n'
+    '("Dendrite"\n (Dendrite)\n (0 0 0 1)\n (0 5 0 1)\n (5 10 0 1)\n)\n'
+)
+UNCONVERTIBLE_MESSAGE = (
+    "Failed to convert the file: the soma contour of cell.asc does not outline an area, so it "
+    "cannot be converted to the soma of an .swc file"
+)
+UNANALYSABLE_MESSAGE = "Morphology analysis failed: bad"
+
+
+@pytest.fixture(params=["unconvertible", "unanalysable"])
+def invalid_morphology(request, monkeypatch) -> tuple[str, bytes, str]:
+    """The name, content and validation error of a file that fails conversion or analysis."""
+    if request.param == "unconvertible":
+        return "cell.asc", DEGENERATE_CONTOUR_ASC.encode(), UNCONVERTIBLE_MESSAGE
     monkeypatch.setattr(
         f"{SERVICE}.run_morphology_analysis",
-        MagicMock(side_effect=MorphologyFileError("Morphology analysis failed: bad")),
+        MagicMock(side_effect=MorphologyFileError(UNANALYSABLE_MESSAGE)),
     )
+    return "cell.swc", read_morphology(".swc"), UNANALYSABLE_MESSAGE
 
-    response = post(client, "cell.swc", read_morphology(".swc"))
+
+def test_invalid_morphology_is_rejected(client, sdk, temp_root, invalid_morphology):
+    filename, content, message = invalid_morphology
+
+    response = post(client, filename, content)
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-    assert response.json()["message"] == "Morphology analysis failed: bad"
+    assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
+    assert response.json()["message"] == message
     assert sdk.registered == []
+    assert sdk.content_uploads == []
+    assert list(temp_root.iterdir()) == []
 
 
-def test_unanalysable_morphology_is_disqualified_on_opt_in(client, sdk, monkeypatch):
-    monkeypatch.setattr(
-        f"{SERVICE}.run_morphology_analysis",
-        MagicMock(side_effect=MorphologyFileError("Morphology analysis failed: bad")),
-    )
-    content = read_morphology(".swc")
+def test_invalid_morphology_is_disqualified_on_opt_in(client, sdk, temp_root, invalid_morphology):
+    filename, content, message = invalid_morphology
 
-    response = post(client, "cell.swc", content, {"store_if_invalid": True})
+    response = post(client, filename, content, {"store_if_invalid": True})
 
-    assert response.status_code == HTTPStatus.OK
+    assert response.status_code == HTTPStatus.OK, response.json()
     assert response.json()["lifecycle_status"] == "disqualified"
-    assert response.json()["validation_error"] == "Morphology analysis failed: bad"
-    assert sdk.content_uploads == [("cell.swc", content)]
+    assert response.json()["validation_error"] == message
+    assert sdk.registered[0][1] == EntityLifecycleStatus.disqualified
+    assert sdk.content_uploads == [(filename, content)]
     assert sdk.file_uploads == []
+    assert sdk.morphometrics == []
+    assert list(temp_root.iterdir()) == []
