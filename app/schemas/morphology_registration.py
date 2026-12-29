@@ -39,7 +39,14 @@ def _position_to_brain_location(value: Any) -> Any:
     return value
 
 
-BrainLocationInput = Annotated[BrainLocation | None, BeforeValidator(_position_to_brain_location)]
+# An [x, y, z] position, as the OpenAPI schema shows it.
+Position = Annotated[list[float], Field(min_length=3, max_length=3)]
+BrainLocationInput = Annotated[
+    BrainLocation | None,
+    BeforeValidator(
+        _position_to_brain_location, json_schema_input_type=BrainLocation | Position | None
+    ),
+]
 
 
 class MorphologyRegistrationResponse(Schema):
