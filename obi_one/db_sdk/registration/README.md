@@ -70,8 +70,7 @@ BlueRecording weight computation.
 
 - `tasks/em_synapse_mapping/register.py` (78 lines) — already a thin adapter over
   `circuit.register_circuit`; moving it buys nothing.
-- `app/endpoints/publication.py`, `contributor.py`, `mesh_registration.py` — registration
-  entangled with request handling.
+- `app/endpoints/publication.py`, `contributor.py`, `mesh_registration.py` — registration entangled with request handling.
 
 ## Gotchas
 
