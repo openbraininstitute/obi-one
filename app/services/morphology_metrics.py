@@ -7,10 +7,9 @@ from entitysdk.downloaders.cell_morphology import MORPHOLOGY_CONTENT_TYPES
 from entitysdk.exception import EntitySDKError
 from entitysdk.models.cell_morphology import CellMorphology
 from entitysdk.models.measurement_annotation import MeasurementKind
-from entitysdk.types import AssetLabel
+from entitysdk.types import AssetLabel, MorphologyFormat
 
 from app.errors import ApiError, ApiErrorCode
-from app.schemas.morphology_format import MorphologyFormat
 from app.schemas.morphology_metrics import (
     MorphologyMeasurementKindsPreview,
     MorphologyMetric,
@@ -101,7 +100,9 @@ def calculate_morphology_metrics(
     requested_metrics: list[MorphologyMetric] | None,
 ) -> MorphologyMetricsOutput:
     """Calculate the metrics of a cell morphology from its SWC asset."""
-    morphology_file = fetch_morphology_asset(cell_morphology_id, db_client, temp_dir, "swc")
+    morphology_file = fetch_morphology_asset(
+        cell_morphology_id, db_client, temp_dir, MorphologyFormat.swc
+    )
     with file_errors_as_invalid_request():
         return compute_morphology_metrics(
             load_neurom_morphology(morphology_file), requested_metrics
@@ -152,7 +153,7 @@ def register_measurement_kinds(
         cell_morphology_id,
         db_client,
         temp_dir,
-        morphology_format="h5",
+        morphology_format=MorphologyFormat.h5,
     )
     registered = register_morphometrics(db_client, cell_morphology_id, measurement_kinds)
     return MorphologyMetricsRegistration(

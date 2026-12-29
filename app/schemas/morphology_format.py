@@ -1,11 +1,10 @@
 from typing import Annotated
 
+from entitysdk.types import MorphologyFormat
 from pydantic import BeforeValidator
 
-from obi_one.scientific.library.morphology_formats import MorphologyFormatName
-
-# A format name in a request, accepted in any case and with surrounding whitespace.
-MorphologyFormat = Annotated[
-    MorphologyFormatName,
+# A format in a request, accepted in any case and with surrounding whitespace.
+MorphologyFormatInput = Annotated[
+    MorphologyFormat,
     BeforeValidator(lambda value: value.strip().lower() if isinstance(value, str) else value),
 ]

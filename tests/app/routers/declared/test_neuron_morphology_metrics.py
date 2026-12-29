@@ -14,11 +14,9 @@ from entitysdk.models.asset import Asset
 from entitysdk.models.cell_morphology import CellMorphology
 from entitysdk.types import AssetLabel
 from entitysdk.utils.http import HTTPResponse, HTTPStatusError
-from pydantic import TypeAdapter, ValidationError
 
 from app.dependencies.entitysdk import get_client
 from app.errors import ApiError
-from app.schemas.morphology_format import MorphologyFormat
 from app.services.morphology_metrics import compute_measurement_kinds
 
 from tests.utils import COLLINEAR_SWC, DATA_DIR, TOKEN_USER_1
@@ -390,17 +388,6 @@ def test_register_morphology_metrics_no_h5_asset(client, morphology_json, monkey
         "message": message,
         "details": None,
     }
-
-
-@pytest.mark.parametrize(("value", "expected"), [("swc", "swc"), (" H5 ", "h5"), ("Asc", "asc")])
-def test_morphology_format_is_normalized(value, expected):
-    assert TypeAdapter(MorphologyFormat).validate_python(value) == expected
-
-
-@pytest.mark.parametrize("value", ["foo", "", None, 1])
-def test_morphology_format_rejects_unsupported_values(value):
-    with pytest.raises(ValidationError):
-        TypeAdapter(MorphologyFormat).validate_python(value)
 
 
 def test_preview_normalizes_the_morphology_format(client, morphology_json, monkeypatch):

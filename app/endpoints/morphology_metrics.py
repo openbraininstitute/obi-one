@@ -2,12 +2,13 @@ from typing import Annotated
 from uuid import UUID
 
 import entitysdk.client
+from entitysdk.types import MorphologyFormat
 from fastapi import APIRouter, Depends, Query
 
 from app.dependencies.auth import user_verified
 from app.dependencies.entitysdk import get_client
 from app.dependencies.file import TempDirDep
-from app.schemas.morphology_format import MorphologyFormat
+from app.schemas.morphology_format import MorphologyFormatInput
 from app.schemas.morphology_metrics import (
     MorphologyMeasurementKindsPreview,
     MorphologyMetric,
@@ -49,9 +50,9 @@ def preview_morphology_measurement_kinds(
     db_client: Annotated[entitysdk.client.Client, Depends(get_client)],
     temp_dir: TempDirDep,
     morphology_format: Annotated[
-        MorphologyFormat,
+        MorphologyFormatInput,
         Query(description="Morphology asset format to use for computation"),
-    ] = "swc",
+    ] = MorphologyFormat.swc,
 ) -> MorphologyMeasurementKindsPreview:
     return morphology_metrics_service.preview_measurement_kinds(
         cell_morphology_id, db_client, temp_dir, morphology_format

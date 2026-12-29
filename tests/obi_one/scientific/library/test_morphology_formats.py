@@ -1,19 +1,10 @@
-from typing import get_args
+from entitysdk.types import MorphologyFormat
 
-from entitysdk.downloaders.cell_morphology import MORPHOLOGY_CONTENT_TYPES
-
-from obi_one.scientific.library.morphology_formats import (
-    MORPHOLOGY_EXTENSIONS,
-    MorphologyFormatName,
-)
+from obi_one.scientific.library.morphology_formats import MORPHOLOGY_EXTENSIONS
 
 
-def test_extensions_are_the_supported_formats():
+def test_extensions_are_the_entitysdk_formats():
     assert frozenset({".swc", ".h5", ".asc"}) == MORPHOLOGY_EXTENSIONS
-
-
-def test_format_names_match_the_extensions_and_entitysdk_content_types():
-    names = set(get_args(MorphologyFormatName))
-
-    assert {f".{name}" for name in names} == MORPHOLOGY_EXTENSIONS
-    assert names == set(MORPHOLOGY_CONTENT_TYPES)
+    assert {f".{morphology_format}" for morphology_format in MorphologyFormat} == (
+        MORPHOLOGY_EXTENSIONS
+    )

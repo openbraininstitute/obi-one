@@ -3,9 +3,9 @@ from typing import Literal
 from uuid import UUID
 
 from entitysdk.models.measurement_annotation import MeasurementKind
+from entitysdk.types import MorphologyFormat
 
 from app.schemas.base import Schema
-from app.schemas.morphology_format import MorphologyFormat
 from obi_one.scientific.library.morphology_metrics import MORPHOLOGY_METRICS
 
 MorphologyMetric = StrEnum("MorphologyMetric", {m: m for m in MORPHOLOGY_METRICS})
