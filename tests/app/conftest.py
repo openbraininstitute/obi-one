@@ -155,6 +155,22 @@ def client(client_user_1):
 
 
 @pytest.fixture
+def client_without_raise(client, session_client):
+    """The client of the app, returning the response of an unhandled error instead of raising it.
+
+    FastAPI answers unhandled errors in ServerErrorMiddleware, which re-raises them after writing
+    the response. It shares the state of the session client, so the lifespan does not run again.
+    """
+    test_client = TestClient(
+        client.app,
+        raise_server_exceptions=False,
+        headers=AUTH_HEADER_USER_1 | PROJECT_HEADERS,
+    )
+    test_client.app_state.update(session_client.app_state)
+    return test_client
+
+
+@pytest.fixture
 def project_context(user_context_user_1):
     return ProjectContext(
         virtual_lab_id=user_context_user_1.virtual_lab_id, project_id=user_context_user_1.project_id

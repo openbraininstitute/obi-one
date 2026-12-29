@@ -32,7 +32,6 @@ from entitysdk.models import (
 )
 from entitysdk.models.cell_morphology_protocol import PlaceholderCellMorphologyProtocol
 from entitysdk.types import EntityLifecycleStatus
-from fastapi.testclient import TestClient
 
 from app.application import DISK_FULL_MESSAGE
 from app.dependencies.entitysdk import get_client
@@ -41,9 +40,7 @@ from app.services import morphology as morphology_service
 from app.services.morphology import MorphologyFileError
 
 from tests.utils import (
-    AUTH_HEADER_USER_1,
     DATA_DIR,
-    PROJECT_HEADERS,
     failing_writes,
     ignored_file_size_signal,
     sdk_error,
@@ -410,22 +407,14 @@ def test_missing_protocol_id_is_rejected_before_the_file_is_saved(client, sdk, t
     assert list(temp_root.iterdir()) == []
 
 
-def test_unknown_protocol_is_rejected_before_processing_the_file(client, sdk, monkeypatch):
-    sdk.missing.add(CellMorphologyProtocol)
-    convert = MagicMock()
-    monkeypatch.setattr(f"{SERVICE}.convert_morphology", convert)
-
-    response = post(client, "cell.swc", read_morphology(".swc"))
-
-    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-    assert response.json()["message"] == f"cell_morphology_protocol_id {PROTOCOL_ID} not found."
-    convert.assert_not_called()
-    assert sdk.registered == []
-
-
 @pytest.mark.parametrize(
     ("field", "entity_type"),
-    [("subject_id", Subject), ("brain_region_id", BrainRegion), ("license_id", License)],
+    [
+        ("cell_morphology_protocol_id", CellMorphologyProtocol),
+        ("subject_id", Subject),
+        ("brain_region_id", BrainRegion),
+        ("license_id", License),
+    ],
 )
 def test_unknown_reference_is_rejected_before_processing_the_file(
     client, sdk, monkeypatch, field, entity_type
@@ -616,21 +605,6 @@ def test_system_error_during_conversion_is_not_a_file_error(client, sdk, monkeyp
         post(client, "cell.swc", read_morphology(".swc"), {"store_if_invalid": True})
 
     assert sdk.registered == []
-
-
-@pytest.fixture
-def client_without_raise(client, session_client):
-    """The same app, returning the response of an unhandled error instead of raising it.
-
-    It shares the state of the session client, so the lifespan does not run again.
-    """
-    test_client = TestClient(
-        client.app,
-        raise_server_exceptions=False,
-        headers=AUTH_HEADER_USER_1 | PROJECT_HEADERS,
-    )
-    test_client.app_state.update(session_client.app_state)
-    return test_client
 
 
 @pytest.mark.parametrize("extension", [".swc", ".h5"])

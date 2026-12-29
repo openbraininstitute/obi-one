@@ -4,12 +4,10 @@ from io import BytesIO
 
 import morphio
 import pytest
-from fastapi.testclient import TestClient
 
-from app.application import app
 from app.errors import ApiErrorCode
 
-from tests.utils import AUTH_HEADER_USER_1, DATA_DIR, PROJECT_HEADERS
+from tests.utils import DATA_DIR
 
 ROUTE = "/declared/test-neuron-file"
 
@@ -183,14 +181,10 @@ def test_validate_neuron_file_empty_file(client):
     assert "File size is 0" in get_error_detail(response.json())
 
 
-@pytest.mark.usefixtures("_override_check_user_info")
-def test_validate_neuron_file_os_error_is_structured_500(morphology_swc, monkeypatch):
-    """Server-side conversion failures propagate to the catch-all structured 500.
-
-    FastAPI installs ``Exception`` handlers on ServerErrorMiddleware, which always
-    re-raises after writing the response. TestClient must disable
-    ``raise_server_exceptions`` to observe that body.
-    """
+def test_validate_neuron_file_os_error_is_structured_500(
+    client_without_raise, morphology_swc, monkeypatch
+):
+    """Server-side conversion failures propagate to the catch-all structured 500."""
 
     def _fail(*_args, **_kwargs):
         msg = "No space left on device"
@@ -210,10 +204,7 @@ def test_validate_neuron_file_os_error_is_structured_500(morphology_swc, monkeyp
     )
 
     files = {"file": ("neuron.swc", BytesIO(morphology_swc), "application/octet-stream")}
-    with TestClient(app, raise_server_exceptions=False) as test_client:
-        response = test_client.post(
-            ROUTE, files=files, headers={**AUTH_HEADER_USER_1, **PROJECT_HEADERS}
-        )
+    response = client_without_raise.post(ROUTE, files=files)
 
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
     body = response.json()

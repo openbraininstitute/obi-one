@@ -104,6 +104,14 @@ def make_morphology(morphology_json, assets) -> CellMorphology:
 
 
 @pytest.fixture
+def sdk_client(client, monkeypatch):
+    """The mock entitysdk client of the requests."""
+    sdk_client = make_sdk_client()
+    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: sdk_client)
+    return sdk_client
+
+
+@pytest.fixture
 def morphology_json():
     return json.loads((DATA_DIR / "cell_morphology.json").read_bytes())
 
@@ -113,12 +121,10 @@ def morphology_swc():
     return (DATA_DIR / "cell_morphology.swc").read_bytes()
 
 
-def test_get(client, morphology_json, morphology_swc, monkeypatch):
+def test_get(client, sdk_client, morphology_json, morphology_swc):
     morphology = CellMorphology.model_validate(morphology_json)
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = morphology
-    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(morphology_swc)
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    sdk_client.get_entity.return_value = morphology
+    sdk_client.fetch_file.side_effect = fake_fetch(morphology_swc)
 
     entity_id = uuid.uuid4()
     response = client.get(f"{ROUTE}/{entity_id}")
@@ -129,16 +135,14 @@ def test_get(client, morphology_json, morphology_swc, monkeypatch):
     for name, (count, total) in LIST_METRICS.items():
         assert len(data[name]) == count, name
         assert sum(data[name]) == pytest.approx(total), name
-    assert entitysdk_client_mock.get_entity.call_count == 1
-    assert entitysdk_client_mock.fetch_file.call_count == 1
+    assert sdk_client.get_entity.call_count == 1
+    assert sdk_client.fetch_file.call_count == 1
 
 
-def test_get_with_requested_metrics(client, morphology_json, morphology_swc, monkeypatch):
+def test_get_with_requested_metrics(client, sdk_client, morphology_json, morphology_swc):
     morphology = CellMorphology.model_validate(morphology_json)
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = morphology
-    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(morphology_swc)
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    sdk_client.get_entity.return_value = morphology
+    sdk_client.fetch_file.side_effect = fake_fetch(morphology_swc)
 
     entity_id = uuid.uuid4()
     response = client.get(
@@ -154,11 +158,9 @@ def test_get_with_requested_metrics(client, morphology_json, morphology_swc, mon
     }
 
 
-def test_get_unloadable_morphology_is_rejected(client, morphology_json, monkeypatch):
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = CellMorphology.model_validate(morphology_json)
-    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(b"garbage (((")
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+def test_get_unloadable_morphology_is_rejected(client, sdk_client, morphology_json):
+    sdk_client.get_entity.return_value = CellMorphology.model_validate(morphology_json)
+    sdk_client.fetch_file.side_effect = fake_fetch(b"garbage (((")
 
     response = client.get(f"{ROUTE}/{uuid.uuid4()}")
 
@@ -180,12 +182,10 @@ def test_get_unloadable_morphology_is_rejected(client, morphology_json, monkeypa
     ],
 )
 def test_get_soma_metrics_of_a_morphology_without_soma_are_rejected(
-    client, morphology_json, monkeypatch, params, missing
+    client, sdk_client, morphology_json, params, missing
 ):
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = CellMorphology.model_validate(morphology_json)
-    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(SOMALESS_SWC)
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    sdk_client.get_entity.return_value = CellMorphology.model_validate(morphology_json)
+    sdk_client.fetch_file.side_effect = fake_fetch(SOMALESS_SWC)
 
     response = client.get(f"{ROUTE}/{uuid.uuid4()}", params=params)
 
@@ -195,12 +195,10 @@ def test_get_soma_metrics_of_a_morphology_without_soma_are_rejected(
 
 
 def test_get_circularity_of_a_morphology_without_an_area_is_rejected(
-    client, morphology_json, monkeypatch
+    client, sdk_client, morphology_json
 ):
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = CellMorphology.model_validate(morphology_json)
-    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(COLLINEAR_SWC.encode())
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    sdk_client.get_entity.return_value = CellMorphology.model_validate(morphology_json)
+    sdk_client.fetch_file.side_effect = fake_fetch(COLLINEAR_SWC.encode())
 
     response = client.get(f"{ROUTE}/{uuid.uuid4()}")
 
@@ -212,11 +210,9 @@ def test_get_circularity_of_a_morphology_without_an_area_is_rejected(
     )
 
 
-def test_get_other_metrics_of_a_morphology_without_soma(client, morphology_json, monkeypatch):
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = CellMorphology.model_validate(morphology_json)
-    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(SOMALESS_SWC)
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+def test_get_other_metrics_of_a_morphology_without_soma(client, sdk_client, morphology_json):
+    sdk_client.get_entity.return_value = CellMorphology.model_validate(morphology_json)
+    sdk_client.fetch_file.side_effect = fake_fetch(SOMALESS_SWC)
 
     response = client.get(f"{ROUTE}/{uuid.uuid4()}", params={"requested_metrics": ["total_length"]})
 
@@ -224,11 +220,9 @@ def test_get_other_metrics_of_a_morphology_without_soma(client, morphology_json,
     assert response.json()["total_length"] == pytest.approx(20.0)
 
 
-def test_get_not_found(client, morphology_json, monkeypatch):
+def test_get_not_found(client, sdk_client, morphology_json):
     morphology = make_morphology(morphology_json, [])
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = morphology
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    sdk_client.get_entity.return_value = morphology
 
     entity_id = uuid.uuid4()
     response = client.get(f"{ROUTE}/{entity_id}")
@@ -250,10 +244,8 @@ METRICS_ENDPOINTS = [
 
 
 @pytest.mark.parametrize(("method", "suffix"), METRICS_ENDPOINTS)
-def test_unknown_morphology_is_not_found(client, monkeypatch, method, suffix):
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.side_effect = sdk_error(HTTPStatus.NOT_FOUND)
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+def test_unknown_morphology_is_not_found(client, sdk_client, method, suffix):
+    sdk_client.get_entity.side_effect = sdk_error(HTTPStatus.NOT_FOUND)
     entity_id = uuid.uuid4()
 
     response = client.request(method, f"{ROUTE}/{entity_id}{suffix}")
@@ -265,23 +257,21 @@ def test_unknown_morphology_is_not_found(client, monkeypatch, method, suffix):
         "error_code": "NOT_FOUND",
         "details": None,
     }
-    entitysdk_client_mock.search_entity.assert_not_called()
+    sdk_client.search_entity.assert_not_called()
 
 
 @pytest.mark.parametrize(("method", "suffix"), METRICS_ENDPOINTS)
 @pytest.mark.parametrize("status", [None, HTTPStatus.FORBIDDEN, HTTPStatus.INTERNAL_SERVER_ERROR])
-def test_other_sdk_errors_are_kept(client, monkeypatch, method, suffix, status):
+def test_other_sdk_errors_are_kept(client, sdk_client, method, suffix, status):
     """A failure without a response (e.g. a connection error) or with another status."""
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.side_effect = sdk_error(status)
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    sdk_client.get_entity.side_effect = sdk_error(status)
 
     response = client.request(method, f"{ROUTE}/{uuid.uuid4()}{suffix}")
 
     assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
     assert response.json()["error_code"] == "DATABASE_CLIENT_ERROR"
     assert response.json()["message"] == f"HTTP error {status}"
-    entitysdk_client_mock.search_entity.assert_not_called()
+    sdk_client.search_entity.assert_not_called()
 
 
 class _NotFoundHandler(BaseHTTPRequestHandler):
@@ -323,7 +313,7 @@ def test_unknown_morphology_is_not_found_through_the_real_client(
     assert response.json()["message"] == f"Cell morphology {entity_id} not found."
 
 
-def test_register_morphology_metrics_success(client, morphology_json, monkeypatch):
+def test_register_morphology_metrics_success(client, sdk_client, morphology_json):
     entity_id = uuid.uuid4()
     measurement_id = uuid.uuid4()
 
@@ -331,10 +321,7 @@ def test_register_morphology_metrics_success(client, morphology_json, monkeypatc
 
     morphology = make_morphology(morphology_json, [h5_asset])
 
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = morphology
-
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    sdk_client.get_entity.return_value = morphology
 
     with (
         patch("app.services.morphology_metrics.run_morphology_analysis") as mock_run,
@@ -350,7 +337,7 @@ def test_register_morphology_metrics_success(client, morphology_json, monkeypatc
     assert response.status_code == 200
     (analysed_file,) = mock_run.call_args.args
     assert analysed_file.name == "morphology.h5"
-    mock_reg.assert_called_once_with(entitysdk_client_mock, entity_id, KINDS)
+    mock_reg.assert_called_once_with(sdk_client, entity_id, KINDS)
     assert response.json() == {
         "measurement_entity_id": str(measurement_id),
         "measurement_kinds": KINDS,
@@ -358,13 +345,11 @@ def test_register_morphology_metrics_success(client, morphology_json, monkeypatc
     }
 
 
-def test_register_morphology_metrics_no_h5_asset(client, morphology_json, monkeypatch):
+def test_register_morphology_metrics_no_h5_asset(client, sdk_client, morphology_json):
     entity_id = uuid.uuid4()
     morphology = make_morphology(morphology_json, [])
 
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = morphology
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    sdk_client.get_entity.return_value = morphology
 
     response = client.post(f"{ROUTE}/{entity_id}/register")
     assert response.status_code == HTTPStatus.BAD_REQUEST
@@ -376,12 +361,10 @@ def test_register_morphology_metrics_no_h5_asset(client, morphology_json, monkey
     }
 
 
-def test_preview_normalizes_the_morphology_format(client, morphology_json, monkeypatch):
+def test_preview_normalizes_the_morphology_format(client, sdk_client, morphology_json, monkeypatch):
     asset = make_asset("application/swc", label="morphology", asset_id=uuid.uuid4())
     morphology = make_morphology(morphology_json, [asset])
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = morphology
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    sdk_client.get_entity.return_value = morphology
     monkeypatch.setattr("app.services.morphology_metrics.run_morphology_analysis", lambda _: KINDS)
 
     response = client.get(
@@ -550,12 +533,10 @@ def test_compute_measurement_kinds_analyses_asset_under_its_format_extension(
     assert analyzed == [("morphology.h5", b"h5 content")]
 
 
-def test_preview_unanalysable_morphology_is_rejected(client, morphology_json, monkeypatch):
+def test_preview_unanalysable_morphology_is_rejected(client, sdk_client, morphology_json):
     asset = make_asset("application/swc", asset_id=uuid.uuid4(), path="cell.swc")
-    entitysdk_client_mock = make_sdk_client()
-    entitysdk_client_mock.get_entity.return_value = make_morphology(morphology_json, [asset])
-    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(b"garbage (((")
-    monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
+    sdk_client.get_entity.return_value = make_morphology(morphology_json, [asset])
+    sdk_client.fetch_file.side_effect = fake_fetch(b"garbage (((")
 
     response = client.get(f"{ROUTE}/{uuid.uuid4()}/measurement-kinds")
 
