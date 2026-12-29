@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, UploadFile
@@ -47,6 +48,7 @@ def validate_neuron_file(
             input_file=input_morphology,
             output_dir=input_morphology.parent,
             single_point_soma_by_ext=DEFAULT_SINGLE_POINT_SOMA_BY_EXT,
+            output_stem=Path(upload_name).stem,
         )
 
     zip_file = temp_dir / "morph_archive.zip"

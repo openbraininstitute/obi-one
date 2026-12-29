@@ -68,6 +68,10 @@ Each converted file is read back and must have the sections and points of the up
 If the entity is registered but its assets or morphometrics cannot be stored, the entity is deleted again and the request fails with the error of the failed step (a 500, or a 507 for a full disk).
 If the entity cannot be deleted either, a warning is logged and the error of the failed step also gives the entity's id, as `details` `{"entity_id": …}`, so that it can be removed. This is always the case for a morphology registered with `authorized_public: true`, since entitycore lets only service maintainers delete a public entity; morphologies are private unless it is sent.
 
+## Validation endpoint
+
+`POST /declared/test-neuron-file` validates an uploaded neuron file and returns `morph_archive.zip` with its conversion to the other formats, named after the upload (`cell_42.h5` and `cell_42.asc` for `cell_42.swc`).
+
 ## Morphology metrics endpoints
 
 The metrics endpoints compute metrics of a morphology already registered:

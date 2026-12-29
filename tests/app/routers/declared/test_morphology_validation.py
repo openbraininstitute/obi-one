@@ -55,9 +55,18 @@ def test_validate_neuron_file_success(client, morphology_swc):
     assert response.headers["content-type"] == "application/zip"
 
     with zipfile.ZipFile(BytesIO(response.content)) as zf:
-        names = zf.namelist()
-        assert "input.h5" in names
-        assert "input.asc" in names
+        assert sorted(zf.namelist()) == ["neuron.asc", "neuron.h5"]
+
+
+def test_validate_neuron_file_names_the_files_after_the_upload(client, morphology_swc):
+    files = {
+        "file": ("C:\\cells\\Cell 42.SWC", BytesIO(morphology_swc), "application/octet-stream")
+    }
+    response = client.post(ROUTE, files=files)
+
+    assert response.status_code == HTTPStatus.OK
+    with zipfile.ZipFile(BytesIO(response.content)) as zf:
+        assert sorted(zf.namelist()) == ["Cell 42.asc", "Cell 42.h5"]
 
 
 def test_validate_neuron_file_converts_to_readable_files(client, morphology_asc, tmp_path):
@@ -163,9 +172,7 @@ def test_validate_neuron_file_asc_format(client, morphology_asc):
 
     assert response.status_code == HTTPStatus.OK
     with zipfile.ZipFile(BytesIO(response.content)) as zf:
-        names = zf.namelist()
-        assert "input.swc" in names
-        assert "input.h5" in names
+        assert sorted(zf.namelist()) == ["neuron.h5", "neuron.swc"]
 
 
 def test_validate_neuron_file_empty_file(client):
