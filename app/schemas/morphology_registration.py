@@ -5,10 +5,13 @@ from uuid import UUID
 
 from entitysdk.models import BrainLocation
 from entitysdk.types import EntityLifecycleStatus, RepairPipelineType
-from pydantic import AliasChoices, BeforeValidator, Field, model_validator
+from pydantic import AliasChoices, BeforeValidator, Field, field_validator, model_validator
 
 from app.schemas.base import Schema
-from obi_one.scientific.library.morphology_formats import MorphologyExtension
+from obi_one.scientific.library.morphology_formats import (
+    SINGLE_POINT_SOMA_EXTENSIONS,
+    MorphologyExtension,
+)
 
 
 def _is_finite_number(value: Any) -> bool:
@@ -74,8 +77,28 @@ class MorphologyMetadata(Schema):
     project_id: UUID | None = None
     virtual_lab_id: UUID | None = None
     # Merged over DEFAULT_SINGLE_POINT_SOMA_BY_EXT.
-    single_point_soma_by_ext: dict[MorphologyExtension, bool] | None = None
+    single_point_soma_by_ext: dict[MorphologyExtension, bool] | None = Field(
+        default=None,
+        description="Whether to write a single-point soma, per extension; only .swc can hold one.",
+    )
     store_if_invalid: bool = False
+
+    @field_validator("single_point_soma_by_ext")
+    @classmethod
+    def reject_unreadable_single_point_soma(
+        cls, value: dict[MorphologyExtension, bool] | None
+    ) -> dict[MorphologyExtension, bool] | None:
+        """Reject a single-point soma for .asc and .h5, which morphio could not read back."""
+        if value and (
+            unsupported := sorted(
+                ext
+                for ext, single in value.items()
+                if single and ext not in SINGLE_POINT_SOMA_EXTENSIONS
+            )
+        ):
+            msg = f"A single-point soma can only be written to .swc, not {', '.join(unsupported)}"
+            raise ValueError(msg)
+        return value
 
     @model_validator(mode="before")
     @classmethod

@@ -17,6 +17,7 @@ from neurom.exceptions import NeuroMError
 from app.errors import invalid_config_error
 from obi_one.scientific.library.morphology_formats import (
     MORPHOLOGY_EXTENSIONS,
+    SINGLE_POINT_SOMA_EXTENSIONS,
     MorphologyExtension,
 )
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
@@ -93,9 +94,6 @@ SOMA_METRICS: Final[frozenset[str]] = frozenset({"circularity", "length_fraction
 # collinear), and the metric then fails on the hull's attributes.
 HULL_METRICS: Final[frozenset[str]] = frozenset({"circularity"})
 
-# morphio cannot read a single-point soma back from these formats, since it takes a soma contour
-# of one point as invalid, so files written with one are not checked by reloading them.
-UNCHECKED_SINGLE_POINT_SOMA_EXTENSIONS: Final[frozenset[str]] = frozenset({".asc", ".h5"})
 ANSI_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;]*m")
 # A write that fails with less free space than this is attributed to a full disk.
 DISK_FULL_THRESHOLD = 1024 * 1024  # bytes
@@ -185,8 +183,16 @@ def convert_morphology(
         MorphologyFileError: when the file cannot be loaded or converted (bad structure).
         OSError: for server-side failures, such as a file that could not be written, with errno
             ENOSPC when the disk is full.
+        ValueError: when a single-point soma is asked for a format that cannot hold one.
 
     """
+    if unsupported := sorted(
+        ext
+        for ext, single in single_point_soma_by_ext.items()
+        if single and ext not in SINGLE_POINT_SOMA_EXTENSIONS
+    ):
+        msg = f"A single-point soma cannot be written to {', '.join(unsupported)}"
+        raise ValueError(msg)
     file_extension = input_file.suffix
     output_stem = output_stem or input_file.stem
     target_exts = target_exts or sorted(MORPHOLOGY_EXTENSIONS - {file_extension})
@@ -221,8 +227,7 @@ def convert_morphology(
         except RuntimeError as e:
             # The .h5 writer reports a failed write, e.g. on a full disk, as a RuntimeError.
             raise _write_error(output_file, describe_error(e, input_file, output_file)) from e
-        if not (single_point_soma and ext in UNCHECKED_SINGLE_POINT_SOMA_EXTENSIONS):
-            _check_written(output_file, expected_size)
+        _check_written(output_file, expected_size)
         output_paths[ext] = output_file
 
     return output_paths

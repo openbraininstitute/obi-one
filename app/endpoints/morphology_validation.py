@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import FileResponse
 
 from app.dependencies.auth import user_verified
@@ -26,8 +26,6 @@ router = APIRouter(prefix="/declared", tags=["declared"], dependencies=[Depends(
 def validate_neuron_file(
     file: Annotated[UploadFile, File(description="Neuron file to upload (.swc, .h5, or .asc)")],
     temp_dir: TempDirDep,
-    *,
-    single_point_soma: Annotated[bool, Query(description="Convert soma to single point")] = False,
 ) -> FileResponse:
     upload_name = file_service.upload_base_name(file.filename)
     input_morphology = file_service.save_upload_file(
@@ -37,11 +35,6 @@ def validate_neuron_file(
         allowed_extensions=MORPHOLOGY_EXTENSIONS,
         force_lower_case=True,
     )
-
-    if single_point_soma:
-        single_point_soma_by_ext = dict.fromkeys(DEFAULT_SINGLE_POINT_SOMA_BY_EXT, True)
-    else:
-        single_point_soma_by_ext = DEFAULT_SINGLE_POINT_SOMA_BY_EXT
 
     # Server-side failures during conversion (OSError, e.g. a full disk) are not file errors:
     # they propagate to the application catch-all and become a structured 500 (507).
@@ -53,7 +46,7 @@ def validate_neuron_file(
         morphology = morphology_service.convert_morphology(
             input_file=input_morphology,
             output_dir=input_morphology.parent,
-            single_point_soma_by_ext=single_point_soma_by_ext,
+            single_point_soma_by_ext=DEFAULT_SINGLE_POINT_SOMA_BY_EXT,
         )
 
     zip_file = temp_dir / "morph_archive.zip"

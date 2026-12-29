@@ -22,7 +22,7 @@ The request is `multipart/form-data` with two fields:
 | `subject_id`, `brain_region_id`, `license_id` | Optional. Resolved to entities before the file is processed; a malformed or unknown id is rejected with a 422, and a lookup that fails (e.g. a network error) is a 500 `DATABASE_CLIENT_ERROR` |
 | `brain_location` | `[x, y, z]` or `{"x": …, "y": …, "z": …}`, also accepted as `location` (the name core-web-app sends); both names together are rejected with a 422. Any other length, or a coordinate that is not a finite number (including `true`, `"1"`, `NaN` and `Infinity`), is rejected with a 422 |
 | `project_id`, `virtual_lab_id` | Accepted, as core-web-app sends them, and ignored: the project and virtual lab come from the request headers. A value that is not a UUID is rejected with a 422 |
-| `single_point_soma_by_ext` | Whether to convert the soma to a single point, per target extension (`.swc`, `.h5` or `.asc`), merged over the defaults `{".swc": true, ".h5": false, ".asc": false}`. Any other key is rejected with a 422 |
+| `single_point_soma_by_ext` | Whether to convert the soma to a single point, per target extension (`.swc`, `.h5` or `.asc`), merged over the defaults `{".swc": true, ".h5": false, ".asc": false}`. Any other key is rejected with a 422, and so is `true` for `.h5` or `.asc`: morphio cannot read a single-point soma back from those formats, and the morphometrics are computed on the `.h5` |
 | `store_if_invalid` | See below. A request control, not stored on the entity |
 
 Invalid metadata (malformed JSON, wrong types, an unknown `repair_pipeline_state`) is rejected with a 422.
@@ -61,7 +61,7 @@ Everything else is still an error regardless of the flag:
 - invalid metadata or an unknown referenced entity → 422
 - system errors during conversion or analysis → 500 (507 for a full disk), since these are server problems rather than anything wrong with the uploaded file
 
-Each converted file is read back and must have the sections and points of the upload, because morph-tool does not report a failed `.swc` or `.asc` write and would leave a truncated file. A file that was not written completely is a server error (507 when less than 1 MiB is free on its disk), and nothing is registered. morphio cannot read back a single-point soma from `.asc` or `.h5`, so files converted with `single_point_soma_by_ext` set for those extensions are not checked.
+Each converted file is read back and must have the sections and points of the upload, because morph-tool does not report a failed `.swc` or `.asc` write and would leave a truncated file. A file that was not written completely is a server error (507 when less than 1 MiB is free on its disk), and nothing is registered.
 
 ## Failures after the entity is registered
 

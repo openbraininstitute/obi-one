@@ -252,19 +252,18 @@ class TestConvertMorphology:
             for call in convert.call_args_list
         } == {".swc": True, ".asc": False}
 
-    def test_single_point_soma_in_asc_or_h5_is_not_read_back(self, tmp_path):
-        """morphio cannot read a single-point soma from .asc or .h5, so the check is skipped."""
+    def test_single_point_soma_in_asc_or_h5_is_refused(self, tmp_path):
+        """morphio could not read back a single-point soma written to .asc or .h5."""
         input_file = self._input(tmp_path, ".swc")
 
-        result = convert_morphology(
-            input_file,
-            output_dir=tmp_path,
-            single_point_soma_by_ext={".asc": True, ".h5": True},
-        )
+        with pytest.raises(ValueError, match=r"cannot be written to \.asc, \.h5"):
+            convert_morphology(
+                input_file,
+                output_dir=tmp_path,
+                single_point_soma_by_ext={".asc": True, ".h5": True, ".swc": True},
+            )
 
-        for path in result.values():
-            with pytest.raises(morphio.RawDataError, match="contour with only a single point"):
-                morphio.Morphology(path)
+        assert [path.name for path in tmp_path.iterdir()] == [input_file.name]
 
     def test_unloadable_input_is_a_file_error(self, tmp_path):
         input_file = tmp_path / "neuron.swc"

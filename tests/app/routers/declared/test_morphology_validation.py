@@ -2,6 +2,7 @@ import zipfile
 from http import HTTPStatus
 from io import BytesIO
 
+import morphio
 import pytest
 from fastapi.testclient import TestClient
 
@@ -59,13 +60,18 @@ def test_validate_neuron_file_success(client, morphology_swc):
         assert "input.asc" in names
 
 
-def test_validate_neuron_file_with_single_point_soma(client, morphology_swc):
-    files = {"file": ("neuron.swc", BytesIO(morphology_swc), "application/octet-stream")}
+def test_validate_neuron_file_converts_to_readable_files(client, morphology_asc, tmp_path):
+    """The removed single_point_soma flag is ignored, so no unreadable .h5 is returned."""
+    files = {"file": ("neuron.asc", BytesIO(morphology_asc), "application/octet-stream")}
     response = client.post(ROUTE, files=files, params={"single_point_soma": True})
 
     assert response.status_code == HTTPStatus.OK
     with zipfile.ZipFile(BytesIO(response.content)) as zf:
-        assert len(zf.namelist()) == 2
+        zf.extractall(tmp_path)
+        names = zf.namelist()
+    assert len(names) == 2
+    for name in names:
+        assert len(morphio.Morphology(tmp_path / name).sections) > 0
 
 
 def test_validate_neuron_file_invalid_extension(client):

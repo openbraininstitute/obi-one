@@ -934,9 +934,33 @@ def test_single_point_soma_options_are_merged_over_the_defaults(client, monkeypa
 
     monkeypatch.setattr(f"{SERVICE}.convert_morphology", convert)
 
-    post(client, "cell.h5", read_morphology(".h5"), {"single_point_soma_by_ext": {".asc": True}})
+    post(client, "cell.h5", read_morphology(".h5"), {"single_point_soma_by_ext": {".swc": False}})
 
-    assert received == [{".h5": False, ".swc": True, ".asc": True}]
+    assert received == [{".h5": False, ".swc": False, ".asc": False}]
+
+
+@pytest.mark.parametrize("extension", [".h5", ".asc"])
+def test_single_point_soma_is_rejected_where_it_cannot_be_read_back(client, sdk, extension):
+    """morphio cannot read a single-point soma from .h5 or .asc, and the analysis reads the .h5."""
+    response = post(
+        client, "cell.swc", read_morphology(".swc"), {"single_point_soma_by_ext": {extension: True}}
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["details"][0]["msg"] == (
+        f"Value error, A single-point soma can only be written to .swc, not {extension}"
+    )
+    assert sdk.registered == []
+
+
+@pytest.mark.usefixtures("sdk")
+def test_single_point_soma_options_as_sent_by_upload_scripts_are_accepted(client):
+    metadata = {"single_point_soma_by_ext": {".h5": False, ".swc": True, ".asc": False}}
+
+    response = post(client, "cell.asc", read_morphology(".asc"), metadata)
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert response.json()["lifecycle_status"] == "active"
 
 
 def test_unanalysable_morphology_is_rejected(client, sdk, monkeypatch):
