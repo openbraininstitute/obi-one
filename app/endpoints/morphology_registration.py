@@ -31,6 +31,7 @@ def morphology_metrics_calculation(
         Form(description="JSON object with the morphology metadata, see MorphologyMetadata."),
     ],
 ) -> MorphologyRegistrationResponse:
+    upload_name = file_service.upload_base_name(file.filename)
     input_file = file_service.save_upload_file(
         upload_file=file,
         output_dir=temp_dir,
@@ -41,6 +42,6 @@ def morphology_metrics_calculation(
     return registration_service.register_morphology_file(
         client,
         input_file,
-        morphology_name=file_service.upload_base_name(file.filename),
+        morphology_name=upload_name,
         metadata=metadata,
     )

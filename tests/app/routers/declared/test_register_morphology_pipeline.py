@@ -481,6 +481,9 @@ def test_malformed_reference_id_is_rejected_without_a_lookup(client, sdk, field)
                 "é" * 126 + ".swc",  # 256 bytes in UTF-8
             ]
         ),
+        # The name is checked before the extension and the content, as by /test-neuron-file.
+        ("..txt", b"content", VALID_METADATA, HTTPStatus.BAD_REQUEST, "Invalid file name"),
+        ("..swc", b"", VALID_METADATA, HTTPStatus.BAD_REQUEST, "Invalid file name"),
         ("cell.swc", b"content", "{not json", HTTPStatus.UNPROCESSABLE_ENTITY, VALIDATION_ERROR),
         ("cell.swc", b"content", "[1]", HTTPStatus.UNPROCESSABLE_ENTITY, VALIDATION_ERROR),
         (
