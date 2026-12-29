@@ -28,6 +28,7 @@ from app.services.morphology import (
 )
 from obi_one.db_sdk.db_sdk import get_identifiable_or_none
 from obi_one.db_sdk.registration.morphology.register import (
+    MetricsMode,
     register_morphology_with_assets_and_metrics,
 )
 
@@ -113,7 +114,7 @@ def _register_disqualified_morphology(
         morphology.model_copy(update={"lifecycle_status": EntityLifecycleStatus.disqualified}),
         {},
         named_files={morphology_name: input_file},
-        strict_metrics=True,
+        metrics=MetricsMode.skip,
     )
 
     return MorphologyRegistrationResponse(
@@ -142,7 +143,7 @@ def _register_valid_morphology(
         named_files={morphology_name: input_file},
         file_stem=Path(morphology_name).stem,
         measurement_kinds=measurements,
-        strict_metrics=True,
+        metrics=MetricsMode.required,
     )
 
     return MorphologyRegistrationResponse(
