@@ -9,8 +9,8 @@ from pydantic import AliasChoices, BeforeValidator, Field, field_validator, mode
 
 from app.schemas.base import Schema
 from obi_one.scientific.library.morphology_formats import (
-    SINGLE_POINT_SOMA_EXTENSIONS,
     MorphologyExtension,
+    check_single_point_soma_extensions,
 )
 
 
@@ -101,15 +101,8 @@ class MorphologyMetadata(Schema):
         cls, value: dict[MorphologyExtension, bool] | None
     ) -> dict[MorphologyExtension, bool] | None:
         """Reject a single-point soma for .asc and .h5, which morphio could not read back."""
-        if value and (
-            unsupported := sorted(
-                ext
-                for ext, single in value.items()
-                if single and ext not in SINGLE_POINT_SOMA_EXTENSIONS
-            )
-        ):
-            msg = f"A single-point soma can only be written to .swc, not {', '.join(unsupported)}"
-            raise ValueError(msg)
+        if value:
+            check_single_point_soma_extensions(value)
         return value
 
     @model_validator(mode="before")

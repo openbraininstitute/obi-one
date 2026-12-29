@@ -315,7 +315,7 @@ class TestConvertMorphology:
         """morphio could not read back a single-point soma written to .asc or .h5."""
         input_file = self._input(tmp_path, ".swc")
 
-        with pytest.raises(ValueError, match=r"cannot be written to \.asc, \.h5"):
+        with pytest.raises(ValueError, match=r"can only be written to \.swc, not \.asc, \.h5$"):
             convert_morphology(
                 input_file,
                 output_dir=tmp_path,

@@ -19,8 +19,8 @@ from neurom.exceptions import NeuroMError
 from app.errors import invalid_config_error
 from obi_one.scientific.library.morphology_formats import (
     MORPHOLOGY_EXTENSIONS,
-    SINGLE_POINT_SOMA_EXTENSIONS,
     MorphologyExtension,
+    check_single_point_soma_extensions,
 )
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 from obi_one.scientific.library.morphology_metrics import (
@@ -170,7 +170,8 @@ def convert_morphology(
 
     Each converted file is read back and must have the sections and points of the input, since
     morph-tool does not report a failed write of an .swc or .asc file and would otherwise leave a
-    truncated one.
+    truncated one. A single-point soma can only be asked for formats that can hold one
+    (``check_single_point_soma_extensions``).
 
     Returns:
         The converted files, by extension.
@@ -179,16 +180,8 @@ def convert_morphology(
         MorphologyFileError: when the file cannot be loaded or converted (bad structure).
         OSError: for server-side failures, such as a file that could not be written, with errno
             ENOSPC when the disk is full.
-        ValueError: when a single-point soma is asked for a format that cannot hold one.
-
     """
-    if unsupported := sorted(
-        ext
-        for ext, single in single_point_soma_by_ext.items()
-        if single and ext not in SINGLE_POINT_SOMA_EXTENSIONS
-    ):
-        msg = f"A single-point soma cannot be written to {', '.join(unsupported)}"
-        raise ValueError(msg)
+    check_single_point_soma_extensions(single_point_soma_by_ext)
     file_extension = input_file.suffix
     output_stem = output_stem or input_file.stem
     target_exts = target_exts or sorted(MORPHOLOGY_EXTENSIONS - {file_extension})
