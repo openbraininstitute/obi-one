@@ -37,6 +37,8 @@ def validate_neuron_file(
         force_lower_case=True,
     )
 
+    # Files on disk are named after the input, and after the upload only in the zip, so that a
+    # name that fits as the upload but not with a longer extension is not written to disk.
     # Server-side failures during conversion (OSError, e.g. a full disk) are not file errors:
     # they propagate to the application catch-all and become a structured 500 (507).
     with morphology_service.file_errors_as_invalid_request(
@@ -48,12 +50,14 @@ def validate_neuron_file(
             input_file=input_morphology,
             output_dir=input_morphology.parent,
             single_point_soma_by_ext=DEFAULT_SINGLE_POINT_SOMA_BY_EXT,
-            output_stem=Path(upload_name).stem,
         )
 
     zip_file = temp_dir / "morph_archive.zip"
     file_service.create_zip_file(
-        input_files=morphology.values(), output_file=zip_file, delete_input=True
+        input_files=morphology.values(),
+        output_file=zip_file,
+        delete_input=True,
+        stem=Path(upload_name).stem,
     )
 
     return FileResponse(

@@ -67,6 +67,22 @@ def test_validate_neuron_file_names_the_files_after_the_upload(client, morpholog
         assert sorted(zf.namelist()) == ["Cell 42.asc", "Cell 42.h5"]
 
 
+@pytest.mark.parametrize("extension", [".h5", ".swc"])
+def test_validate_neuron_file_accepts_the_longest_name(client, extension):
+    """A 255-byte name is not written to disk, where <stem>.asc would be 256 bytes."""
+    stem = "a" * (255 - len(extension))
+    content = (DATA_DIR / f"minimal_morphology{extension}").read_bytes()
+    files = {"file": (f"{stem}{extension}", BytesIO(content), "application/octet-stream")}
+
+    response = client.post(ROUTE, files=files)
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    with zipfile.ZipFile(BytesIO(response.content)) as zf:
+        assert sorted(zf.namelist()) == sorted(
+            f"{stem}{ext}" for ext in {".asc", ".h5", ".swc"} - {extension}
+        )
+
+
 def test_validate_neuron_file_converts_to_readable_files(client, morphology_asc, tmp_path):
     """The removed single_point_soma flag is ignored, so no unreadable .h5 is returned."""
     files = {"file": ("neuron.asc", BytesIO(morphology_asc), "application/octet-stream")}

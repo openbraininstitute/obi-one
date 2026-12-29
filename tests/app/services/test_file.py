@@ -131,6 +131,19 @@ def test_create_zip_file_with_all_inputs(tmp_path):
     assert b.exists()
 
 
+def test_create_zip_file_names_the_files_with_the_given_stem(tmp_path):
+    files = [tmp_path / "input.h5", tmp_path / "input.asc"]
+    for path in files:
+        path.write_text(path.suffix)
+    out = tmp_path / "out.zip"
+
+    test_module.create_zip_file(files, out, delete_input=False, stem="Cell 42")
+
+    with zipfile.ZipFile(out) as zf:
+        assert sorted(zf.namelist()) == ["Cell 42.asc", "Cell 42.h5"]
+        assert zf.read("Cell 42.asc") == b".asc"
+
+
 def test_create_zip_file_delete_input_removes_source_files(tmp_path):
     a = tmp_path / "a.txt"
     a.write_text("aaa")

@@ -132,16 +132,24 @@ def save_upload_file(
     return output_file
 
 
-def create_zip_file(input_files: Iterable[Path], output_file: Path, *, delete_input: bool) -> None:
+def create_zip_file(
+    input_files: Iterable[Path],
+    output_file: Path,
+    *,
+    delete_input: bool,
+    stem: str | None = None,
+) -> None:
     """Create a zip file from the given input files, optionally deleting them once consumed.
 
     Args:
         input_files: iterable of files to include in the zip file.
         output_file: path of the output zip file.
         delete_input: whether to delete the input files after adding them to the zip file.
+        stem: stem of the files in the zip file, with their extensions; by default their names.
     """
     with zipfile.ZipFile(output_file, "w", zipfile.ZIP_DEFLATED) as zip_file:
         for input_file in input_files:
-            zip_file.write(input_file, arcname=input_file.name)
+            arcname = input_file.name if stem is None else f"{stem}{input_file.suffix}"
+            zip_file.write(input_file, arcname=arcname)
             if delete_input:
                 input_file.unlink()
