@@ -367,6 +367,9 @@ def test_register_morphology_metrics_success(client, morphology_json, monkeypatc
         response = client.post(f"{ROUTE}/{entity_id}/register")
 
     assert response.status_code == 200
+    (analysed_file,) = mock_run.call_args.args
+    assert analysed_file.name == "morphology.h5"
+    mock_reg.assert_called_once_with(entitysdk_client_mock, entity_id, KINDS)
     assert response.json() == {
         "measurement_entity_id": str(measurement_id),
         "measurement_kinds": KINDS,
