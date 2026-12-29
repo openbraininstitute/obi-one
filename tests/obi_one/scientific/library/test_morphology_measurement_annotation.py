@@ -69,6 +69,22 @@ class TestPathLengthCache:
             neurom.get("partition_asymmetry_length", morphology, neurite_type=neurom.BASAL_DENDRITE)
         )
 
+    def test_cached_labels_without_a_cached_value_fall_back_to_neurom(self, tmp_path, monkeypatch):
+        path = tmp_path / "cell.swc"
+        path.write_text(Y_SWC, encoding="utf-8")
+        morphology = neurom.load_morphology(path)
+        monkeypatch.setattr(
+            module,
+            "CACHED_PATH_LENGTH_METRICS",
+            module.CACHED_PATH_LENGTH_METRICS | {"new_path_length_metric"},
+        )
+
+        result = module._cached_path_length_measurement(
+            "new_path_length_metric", morphology, neurom.BASAL_DENDRITE, {}
+        )
+
+        assert result is module._CACHE_MISS
+
     def test_all_neurites_are_matched_without_a_type(self, mixed_subtree_morphology):
         assert module._matching_neurites(mixed_subtree_morphology, None) == list(
             mixed_subtree_morphology.neurites
