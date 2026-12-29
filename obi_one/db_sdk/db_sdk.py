@@ -41,7 +41,7 @@ def get_identifiable[T: Identifiable](
 
 
 def get_identifiable_or_none[T: Identifiable](
-    *, client: Client, identifiable_id: UUID | str, identifiable_type: type[T]
+    *, client: Client, identifiable_id: UUID, identifiable_type: type[T]
 ) -> T | None:
     """Return the entity with the given id, or None if there is none the user can see.
 

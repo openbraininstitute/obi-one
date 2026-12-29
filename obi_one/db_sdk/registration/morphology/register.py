@@ -232,8 +232,8 @@ def _register_morphometrics_of(
     analysis_path: Path | None,
 ) -> MeasurementAnnotation | None:
     """Register the given morphometrics, or those of the file, if there is one."""
-    if measurement_kinds is None:
-        if analysis_path is None or not analysis_path.exists():
-            return None
-        measurement_kinds = compute_morphometrics(analysis_path)
-    return register_morphometrics(client, entity_id, measurement_kinds)
+    if measurement_kinds is not None:
+        return register_morphometrics(client, entity_id, measurement_kinds)
+    if analysis_path is None or not analysis_path.exists():
+        return None
+    return register_morphometrics(client, entity_id, compute_morphometrics(analysis_path))
