@@ -7,19 +7,16 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import entitysdk.client
-import entitysdk.exception
-import httpx2
 import pytest
 from entitysdk.models.asset import Asset
 from entitysdk.models.cell_morphology import CellMorphology
 from entitysdk.types import AssetLabel
-from entitysdk.utils.http import HTTPResponse, HTTPStatusError
 
 from app.dependencies.entitysdk import get_client
 from app.errors import ApiError
 from app.services.morphology_metrics import compute_measurement_kinds
 
-from tests.utils import COLLINEAR_SWC, DATA_DIR, TOKEN_USER_1
+from tests.utils import COLLINEAR_SWC, DATA_DIR, TOKEN_USER_1, sdk_error
 
 ROUTE = "/declared/neuron-morphology-metrics"
 KINDS = [
@@ -250,17 +247,6 @@ METRICS_ENDPOINTS = [
     ("GET", "/measurement-kinds"),
     ("POST", "/register"),
 ]
-
-
-def sdk_error(status: int | None) -> entitysdk.exception.EntitySDKError:
-    """An EntitySDKError as entitysdk raises it: from the HTTP error if the database answered."""
-    error = entitysdk.exception.EntitySDKError(f"HTTP error {status}")
-    if status is not None:
-        request = httpx2.Request("GET", "http://entitycore.test")
-        error.__cause__ = HTTPStatusError(
-            "error", request=request, response=HTTPResponse(status, request=request)
-        )
-    return error
 
 
 @pytest.mark.parametrize(("method", "suffix"), METRICS_ENDPOINTS)

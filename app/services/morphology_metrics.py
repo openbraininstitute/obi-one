@@ -4,7 +4,6 @@ from uuid import UUID
 
 import entitysdk.client
 from entitysdk.downloaders.cell_morphology import MORPHOLOGY_CONTENT_TYPES
-from entitysdk.exception import EntitySDKError
 from entitysdk.models.cell_morphology import CellMorphology
 from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import AssetLabel, MorphologyFormat
@@ -21,29 +20,24 @@ from app.services.morphology import (
     load_neurom_morphology,
     run_morphology_analysis,
 )
-from obi_one.db_sdk.assets import is_not_found
+from obi_one.db_sdk.db_sdk import get_identifiable_or_none
 from obi_one.db_sdk.registration.morphology.register import register_morphometrics
 from obi_one.scientific.library.morphology_metrics import MorphologyMetricsOutput
 
 
 def _get_morphology(cell_morphology_id: UUID, db_client: entitysdk.client.Client) -> CellMorphology:
-    """Get the morphology, failing the request with a 404 if there is none with this id.
-
-    entitysdk reports every failed request as an EntitySDKError, caused by the HTTP error when the
-    database answered; only its 404 (no such morphology, or one the user cannot see) is a 404 here,
-    any other failure propagates unchanged.
-    """
-    try:
-        return db_client.get_entity(entity_id=cell_morphology_id, entity_type=CellMorphology)
-    except EntitySDKError as err:
-        if not is_not_found(err):
-            raise
+    """Get the morphology, failing the request with a 404 if there is none the user can see."""
+    morphology = get_identifiable_or_none(
+        client=db_client, identifiable_id=cell_morphology_id, identifiable_type=CellMorphology
+    )
+    if morphology is None:
         msg = f"Cell morphology {cell_morphology_id} not found."
         raise ApiError(
             message=msg,
             error_code=ApiErrorCode.NOT_FOUND,
             http_status_code=HTTPStatus.NOT_FOUND,
-        ) from err
+        )
+    return morphology
 
 
 def fetch_morphology_asset(

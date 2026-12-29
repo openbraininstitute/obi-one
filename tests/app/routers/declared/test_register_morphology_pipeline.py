@@ -44,6 +44,7 @@ from tests.utils import (
     PROJECT_HEADERS,
     failing_writes,
     ignored_file_size_signal,
+    sdk_error,
 )
 
 ROUTE = "/declared/register-morphology-with-calculated-metrics"
@@ -80,19 +81,19 @@ class SdkSpy:
         self.local_names: set[str] = set()
         self.morphometrics: list[list] = []
         self.db_client = MagicMock(entitysdk.client.Client)
-        self.db_client.search_entity.side_effect = self.search_entity
+        self.db_client.get_entity.side_effect = self.get_entity
         self.db_client.register_entity.side_effect = self.register_entity
 
-    def search_entity(self, *, entity_type, query):
-        found = None
-        if entity_type not in self.missing:
-            model = (
-                PlaceholderCellMorphologyProtocol
-                if entity_type is CellMorphologyProtocol
-                else entity_type
-            )
-            found = self.found[entity_type] = model.model_construct(id=query["id"])
-        return MagicMock(one_or_none=MagicMock(return_value=found))
+    def get_entity(self, *, entity_id, entity_type):
+        if entity_type in self.missing:
+            raise sdk_error(HTTPStatus.NOT_FOUND)
+        model = (
+            PlaceholderCellMorphologyProtocol
+            if entity_type is CellMorphologyProtocol
+            else entity_type
+        )
+        found = self.found[entity_type] = model.model_construct(id=entity_id)
+        return found
 
     def register_entity(self, *, entity):
         fields = {
@@ -362,11 +363,11 @@ def test_referenced_entities_are_fetched_by_id(client, sdk):
     }
     post(client, "cell.swc", read_morphology(".swc"), ids)
 
-    searches = {
-        (call.kwargs["entity_type"], str(call.kwargs["query"]["id"]))
-        for call in sdk.db_client.search_entity.call_args_list
+    lookups = {
+        (call.kwargs["entity_type"], str(call.kwargs["entity_id"]))
+        for call in sdk.db_client.get_entity.call_args_list
     }
-    assert searches == {
+    assert lookups == {
         (CellMorphologyProtocol, PROTOCOL_ID),
         (Subject, ids["subject_id"]),
         (BrainRegion, ids["brain_region_id"]),
@@ -382,7 +383,7 @@ def test_referenced_entities_are_fetched_by_id(client, sdk):
 def test_unreferenced_entities_are_not_fetched(client, sdk):
     post(client, "cell.swc", read_morphology(".swc"))
 
-    assert [call.kwargs["entity_type"] for call in sdk.db_client.search_entity.call_args_list] == [
+    assert [call.kwargs["entity_type"] for call in sdk.db_client.get_entity.call_args_list] == [
         CellMorphologyProtocol
     ]
     fields = sdk.registered[0][0]
@@ -397,7 +398,7 @@ def test_missing_protocol_id_is_rejected_before_the_file_is_saved(client, sdk, t
     assert [detail["loc"] for detail in response.json()["details"]] == [
         ["body", "metadata", "cell_morphology_protocol_id"]
     ]
-    sdk.db_client.search_entity.assert_not_called()
+    sdk.db_client.get_entity.assert_not_called()
     assert sdk.registered == []
     assert list(temp_root.iterdir()) == []
 
@@ -443,7 +444,7 @@ def test_malformed_reference_id_is_rejected_without_a_lookup(client, sdk, field)
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
-    sdk.db_client.search_entity.assert_not_called()
+    sdk.db_client.get_entity.assert_not_called()
     assert sdk.registered == []
 
 

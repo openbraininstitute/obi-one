@@ -19,16 +19,16 @@ SUBJECT_ID = uuid.uuid4()
 def client():
     """Client finding every referenced entity."""
 
-    def search_entity(*, entity_type, query):
+    def get_entity(*, entity_id, entity_type):
         model = (
             PlaceholderCellMorphologyProtocol
             if entity_type is CellMorphologyProtocol
             else entity_type
         )
-        return MagicMock(one_or_none=MagicMock(return_value=model.model_construct(id=query["id"])))
+        return model.model_construct(id=entity_id)
 
     client = MagicMock()
-    client.search_entity.side_effect = search_entity
+    client.get_entity.side_effect = get_entity
     return client
 
 

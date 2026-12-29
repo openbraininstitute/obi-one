@@ -30,7 +30,7 @@ from app.services.morphology import (
     name_files_as_uploaded,
     run_morphology_analysis,
 )
-from obi_one.db_sdk.db_sdk import find_identifiable
+from obi_one.db_sdk.db_sdk import get_identifiable_or_none
 from obi_one.db_sdk.registration.morphology.register import (
     delete_morphology,
     register_morphometrics,
@@ -43,7 +43,7 @@ def _find_reference[T: Identifiable](
     client: Client, entity_class: type[T], entity_id: UUID, field: str
 ) -> T:
     """Return the referenced entity, failing the request with a 422 if it does not exist."""
-    entity = find_identifiable(
+    entity = get_identifiable_or_none(
         client=client, identifiable_id=entity_id, identifiable_type=entity_class
     )
     if entity is None:

@@ -23,6 +23,7 @@ from entitysdk.types import (
 from entitysdk.utils.filesystem import create_dir
 
 from obi_one.core.exception import OBIONEError
+from obi_one.db_sdk.assets import is_not_found
 
 L = logging.getLogger(__name__)
 
@@ -39,13 +40,19 @@ def get_identifiable[T: Identifiable](
     return resource
 
 
-def find_identifiable[T: Identifiable](
+def get_identifiable_or_none[T: Identifiable](
     *, client: Client, identifiable_id: UUID | str, identifiable_type: type[T]
 ) -> T | None:
-    """Return the entity with the given id, or None if none matches."""
-    return client.search_entity(
-        entity_type=identifiable_type, query={"id": identifiable_id}
-    ).one_or_none()
+    """Return the entity with the given id, or None if there is none the user can see.
+
+    Any other failure of the request propagates.
+    """
+    try:
+        return client.get_entity(entity_id=identifiable_id, entity_type=identifiable_type)
+    except EntitySDKError as err:
+        if is_not_found(err):
+            return None
+        raise
 
 
 def get_entity_asset_by_label(*, client: Client, config: Entity, asset_label: AssetLabel) -> Asset:

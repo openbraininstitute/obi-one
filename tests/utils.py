@@ -6,7 +6,10 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
+import entitysdk.exception
 import h5py
+import httpx2
+from entitysdk.utils.http import HTTPResponse, HTTPStatusError
 
 from obi_one.core.info import Info
 from obi_one.scientific.from_id.electrical_cell_recording_from_id import (
@@ -195,3 +198,14 @@ def failing_writes(function: Callable, max_file_size: int = 32) -> Callable:
         return call_with_limit(*args, **kwargs)
 
     return wrapper
+
+
+def sdk_error(status: int | None) -> entitysdk.exception.EntitySDKError:
+    """An EntitySDKError as entitysdk raises it: from the HTTP error if the database answered."""
+    error = entitysdk.exception.EntitySDKError(f"HTTP error {status}")
+    if status is not None:
+        request = httpx2.Request("GET", "http://entitycore.test")
+        error.__cause__ = HTTPStatusError(
+            "error", request=request, response=HTTPResponse(status, request=request)
+        )
+    return error
