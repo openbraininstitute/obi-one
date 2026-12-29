@@ -73,8 +73,9 @@ class MorphologyMetadata(Schema):
         description="Also accepted as `location`; both names together are rejected.",
     )
     license_id: UUID | None = None
-    subject_id: UUID | None = None
-    brain_region_id: UUID | None = None
+    # Required by entitycore for a cell morphology.
+    subject_id: UUID
+    brain_region_id: UUID
     cell_morphology_protocol_id: UUID
     repair_pipeline_state: RepairPipelineType | None = None
     published_in: str | None = None

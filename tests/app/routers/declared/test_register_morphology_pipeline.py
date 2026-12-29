@@ -57,7 +57,15 @@ SDK_CALLS_AFTER_REGISTRATION = {
     "register_morphometrics": f"{REGISTER}.register_morphometrics",
 }
 VALIDATION_ERROR = "Validation error"
-VALID_METADATA = json.dumps({"cell_morphology_protocol_id": PROTOCOL_ID})
+SUBJECT_ID = "0b8f1d6e-2c4a-4f3e-9a7b-5d1c3e2f4a6b"
+BRAIN_REGION_ID = "3e5c7a9b-1d2f-4b6a-8c0e-7f9a1b3c5d7e"
+# The references a request must give.
+REQUIRED_METADATA = {
+    "cell_morphology_protocol_id": PROTOCOL_ID,
+    "subject_id": SUBJECT_ID,
+    "brain_region_id": BRAIN_REGION_ID,
+}
+VALID_METADATA = json.dumps(REQUIRED_METADATA)
 
 
 class SdkSpy:
@@ -171,9 +179,9 @@ def read_morphology(extension: str) -> bytes:
 
 
 def post(client, filename: str, content: bytes, metadata: dict | str | None = None):
-    """Post a file, with a valid protocol id unless the metadata is given as a raw string."""
+    """Post a file, with the required references unless the metadata is given as a raw string."""
     if not isinstance(metadata, str):
-        metadata = json.dumps({"cell_morphology_protocol_id": PROTOCOL_ID} | (metadata or {}))
+        metadata = json.dumps(REQUIRED_METADATA | (metadata or {}))
     return client.post(ROUTE, data={"metadata": metadata}, files={"file": (filename, content)})
 
 
@@ -384,24 +392,30 @@ def test_referenced_entities_are_fetched_by_id(client, sdk):
     assert fields["license"] is sdk.found[License]
 
 
-def test_unreferenced_entities_are_not_fetched(client, sdk):
+def test_license_is_optional(client, sdk):
     post(client, "cell.swc", read_morphology(".swc"))
 
     assert [call.kwargs["entity_type"] for call in sdk.db_client.get_entity.call_args_list] == [
-        CellMorphologyProtocol
+        CellMorphologyProtocol,
+        Subject,
+        BrainRegion,
     ]
-    fields = sdk.registered[0][0]
-    assert all(fields[name] is None for name in ("subject", "brain_region", "license"))
+    assert sdk.registered[0][0]["license"] is None
 
 
-def test_missing_protocol_id_is_rejected_before_the_file_is_saved(client, sdk, temp_root):
-    response = post(client, "cell.swc", read_morphology(".swc"), "{}")
+@pytest.mark.parametrize(
+    "missing", [*([field] for field in REQUIRED_METADATA), list(REQUIRED_METADATA)]
+)
+def test_missing_reference_is_rejected_before_the_file_is_saved(client, sdk, temp_root, missing):
+    metadata = {field: value for field, value in REQUIRED_METADATA.items() if field not in missing}
+
+    response = post(client, "cell.swc", read_morphology(".swc"), json.dumps(metadata))
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.json()["error_code"] == ApiErrorCode.INVALID_REQUEST
-    assert [detail["loc"] for detail in response.json()["details"]] == [
-        ["body", "metadata", "cell_morphology_protocol_id"]
-    ]
+    assert sorted(detail["loc"] for detail in response.json()["details"]) == sorted(
+        ["body", "metadata", field] for field in missing
+    )
     sdk.db_client.get_entity.assert_not_called()
     assert sdk.registered == []
     assert list(temp_root.iterdir()) == []
@@ -844,7 +858,7 @@ def test_control_character_in_the_file_name_is_rejected(client, sdk, temp_root, 
         [
             b"--" + boundary + b"\r\n",
             b'Content-Disposition: form-data; name="metadata"\r\n\r\n',
-            json.dumps({"cell_morphology_protocol_id": PROTOCOL_ID}).encode() + b"\r\n",
+            VALID_METADATA.encode() + b"\r\n",
             b"--" + boundary + b"\r\n",
             b'Content-Disposition: form-data; name="file"; filename="ce'
             + control

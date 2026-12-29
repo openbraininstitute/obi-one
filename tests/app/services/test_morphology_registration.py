@@ -13,6 +13,7 @@ from app.services.morphology_registration import build_morphology
 
 PROTOCOL_ID = uuid.uuid4()
 SUBJECT_ID = uuid.uuid4()
+BRAIN_REGION_ID = uuid.uuid4()
 
 
 @pytest.fixture
@@ -33,7 +34,14 @@ def client():
 
 
 def metadata(**fields):
-    return MorphologyMetadata(cell_morphology_protocol_id=PROTOCOL_ID, **fields)
+    return MorphologyMetadata(
+        **{
+            "cell_morphology_protocol_id": PROTOCOL_ID,
+            "subject_id": SUBJECT_ID,
+            "brain_region_id": BRAIN_REGION_ID,
+        }
+        | fields
+    )
 
 
 class TestBuildMorphology:
@@ -53,7 +61,6 @@ class TestBuildMorphology:
             metadata(
                 description="description",
                 authorized_public=True,
-                subject_id=SUBJECT_ID,
                 brain_location=[1, 2, 3],
                 published_in="a paper",
                 repair_pipeline_state="raw",
@@ -69,7 +76,7 @@ class TestBuildMorphology:
         assert morphology.cell_morphology_protocol.id == PROTOCOL_ID
         assert isinstance(morphology.subject, Subject)
         assert morphology.subject.id == SUBJECT_ID
-        assert morphology.brain_region is None
+        assert morphology.brain_region.id == BRAIN_REGION_ID
         assert morphology.license is None
 
     def test_morphology_is_active_and_unregistered(self, client):

@@ -84,8 +84,8 @@ def build_morphology(
             metadata.cell_morphology_protocol_id,
             "cell_morphology_protocol_id",
         ),
-        subject=_find_optional_reference(client, Subject, metadata.subject_id, "subject_id"),
-        brain_region=_find_optional_reference(
+        subject=_find_reference(client, Subject, metadata.subject_id, "subject_id"),
+        brain_region=_find_reference(
             client, BrainRegion, metadata.brain_region_id, "brain_region_id"
         ),
         license=_find_optional_reference(client, License, metadata.license_id, "license_id"),
