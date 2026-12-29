@@ -22,7 +22,7 @@ from obi_one.scientific.library.morphology_formats import (
 )
 from obi_one.scientific.library.morphology_measurement_annotation import compute_morphometrics
 from obi_one.scientific.library.morphology_metrics import (
-    MORPHOLOGY_METRICS,
+    MorphologyMetricError,
     MorphologyMetricsOutput,
 )
 
@@ -87,12 +87,6 @@ DEFAULT_SINGLE_POINT_SOMA_BY_EXT: dict[MorphologyExtension, bool] = {
     ".asc": False,
 }
 SOMA_RADIUS_THRESHOLD = 100.0
-# Metrics NeuroM cannot compute without a soma.
-SOMA_METRICS: Final[frozenset[str]] = frozenset({"circularity", "length_fraction_above_soma"})
-# Metrics computed on the convex hull of the points projected on the xy plane. NeuroM's
-# convex_hull returns None when those points do not span an area (fewer than three, or
-# collinear), and the metric then fails on the hull's attributes.
-HULL_METRICS: Final[frozenset[str]] = frozenset({"circularity"})
 
 ANSI_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;]*m")
 # A write that fails with less free space than this is attributed to a full disk.
@@ -275,35 +269,12 @@ def compute_morphology_metrics(
     """Compute the given metrics of a morphology, or all of them if none are given.
 
     Raises:
-        MorphologyFileError: when a metric cannot be computed for this morphology: one that
-            needs a soma for a morphology without one, or one computed on the convex hull of a
-            morphology whose points do not span an area on the xy plane.
+        MorphologyFileError: when a metric cannot be computed for this morphology.
     """
-    metrics = list(metrics or MORPHOLOGY_METRICS)
-    if len(neurom_morphology.soma.points) == 0 and (
-        soma_metrics := sorted(SOMA_METRICS.intersection(metrics))
-    ):
-        msg = f"Cannot compute {', '.join(soma_metrics)}: the morphology has no soma."
-        raise MorphologyFileError(msg)
     try:
         return MorphologyMetricsOutput.from_morphology(neurom_morphology, metrics)
-    except NeuroMError as e:
-        msg = f"Morphology analysis failed: {e!s}"
-        raise MorphologyFileError(msg) from e
-    except AttributeError as e:
-        hull_metrics = sorted(HULL_METRICS.intersection(metrics))
-        if not hull_metrics or not _is_missing_hull_error(e):
-            raise
-        msg = (
-            f"Cannot compute {', '.join(hull_metrics)}: the points of the morphology do not span "
-            "an area on the xy plane."
-        )
-        raise MorphologyFileError(msg) from e
-
-
-def _is_missing_hull_error(error: AttributeError) -> bool:
-    """Whether NeuroM failed on the convex hull it could not build (it returns None)."""
-    return error.obj is None and error.name in {"volume", "area"}
+    except MorphologyMetricError as e:
+        raise MorphologyFileError(str(e)) from e
 
 
 def load_neurom_morphology(morphology_path: Path) -> neurom.core.Morphology:

@@ -21,7 +21,7 @@ from app.errors import ApiError
 from app.schemas.morphology_format import MorphologyFormat
 from app.services.morphology_metrics import compute_measurement_kinds
 
-from tests.utils import DATA_DIR, TOKEN_USER_1
+from tests.utils import COLLINEAR_SWC, DATA_DIR, TOKEN_USER_1
 
 ROUTE = "/declared/neuron-morphology-metrics"
 KINDS = [
@@ -204,10 +204,7 @@ def test_get_circularity_of_a_morphology_without_an_area_is_rejected(
 ):
     entitysdk_client_mock = make_sdk_client()
     entitysdk_client_mock.get_entity.return_value = CellMorphology.model_validate(morphology_json)
-    # A soma and a dendrite along z: the points project onto a single point of the xy plane.
-    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(
-        b"1 1 0 0 0 1 -1\n2 3 0 0 10 1 1\n3 3 0 0 20 1 2\n"
-    )
+    entitysdk_client_mock.fetch_file.side_effect = fake_fetch(COLLINEAR_SWC.encode())
     monkeypatch.setitem(client.app.dependency_overrides, get_client, lambda: entitysdk_client_mock)
 
     response = client.get(f"{ROUTE}/{uuid.uuid4()}")

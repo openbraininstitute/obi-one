@@ -28,6 +28,8 @@ EXAMPLES_DIR = Path(__file__).parents[1] / "examples"
 CIRCUIT_DIR = EXAMPLES_DIR / "data" / "tiny_circuits"
 SINGLE_NEURON_CIRCUIT_DIR = EXAMPLES_DIR / "data" / "single_neuron_circuits"
 MATRIX_DIR = EXAMPLES_DIR / "data" / "connectivity_matrices"
+# A soma at the origin with one dendrite along z: its points project onto a single xy point.
+COLLINEAR_SWC = "1 1 0 0 0 1 -1\n2 3 0 0 10 1 1\n3 3 0 0 20 1 2\n"
 
 VIRTUAL_LAB_ID = "9c6fba01-2c6f-4eac-893f-f0dc665605c5"
 PROJECT_ID = "ee86d4a0-eaca-48ca-9788-ddc450250b15"
