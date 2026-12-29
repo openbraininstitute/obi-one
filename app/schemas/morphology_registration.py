@@ -49,6 +49,10 @@ BrainLocationInput = Annotated[
 ]
 
 
+# Fields of the subject, which clients sent for the morphology.
+SUBJECT_FIELDS = frozenset({"species_id", "strain_id"})
+
+
 class MorphologyRegistrationResponse(Schema):
     entity_id: UUID
     measurement_entity_id: UUID | None
@@ -84,14 +88,6 @@ class MorphologyMetadata(Schema):
     # Sent by core-web-app but not used: the project and virtual lab come from the request headers.
     project_id: UUID | None = None
     virtual_lab_id: UUID | None = None
-    # Sent by UploadScripts and accepted on main, but a morphology has no species or strain: they
-    # are its subject's. Ignored with a warning until the clients stop sending them.
-    species_id: str | None = Field(
-        default=None, deprecated=True, description="Ignored: give the subject as `subject_id`."
-    )
-    strain_id: str | None = Field(
-        default=None, deprecated=True, description="Ignored: give the subject as `subject_id`."
-    )
     # Merged over DEFAULT_SINGLE_POINT_SOMA_BY_EXT.
     single_point_soma_by_ext: dict[MorphologyExtension, bool] | None = Field(
         default=None,
@@ -115,6 +111,22 @@ class MorphologyMetadata(Schema):
             msg = f"A single-point soma can only be written to .swc, not {', '.join(unsupported)}"
             raise ValueError(msg)
         return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_species_and_strain(cls, data: Any) -> Any:
+        """Reject species_id and strain_id, which main accepted and ignored.
+
+        Unknown fields are rejected anyway; this says what to send instead.
+        """
+        if isinstance(data, dict) and (given := sorted(SUBJECT_FIELDS & data.keys())):
+            verb = "is" if len(given) == 1 else "are"
+            msg = (
+                f"{' and '.join(given)} {verb} not accepted: a morphology's species and strain "
+                "are those of its subject, given as subject_id"
+            )
+            raise ValueError(msg)
+        return data
 
     @model_validator(mode="before")
     @classmethod

@@ -916,27 +916,29 @@ def test_unknown_metadata_field_is_rejected(client, sdk):
 
 # Sent by UploadScripts and accepted on main, though a morphology's species is its subject's.
 @pytest.mark.parametrize(
-    ("fields", "logged"),
+    ("fields", "message"),
     [
-        ({"species_id": "a-species"}, "species_id"),
-        ({"strain_id": "a-strain"}, "strain_id"),
-        ({"species_id": "a-species", "strain_id": "a-strain"}, "species_id and strain_id"),
+        ({"species_id": "a-species"}, "species_id is not accepted"),
+        ({"strain_id": "a-strain"}, "strain_id is not accepted"),
+        (
+            {"species_id": "a-species", "strain_id": "a-strain"},
+            "species_id and strain_id are not accepted",
+        ),
     ],
 )
-def test_species_and_strain_are_ignored_with_a_warning(client, sdk, caplog, fields, logged):
+def test_species_and_strain_are_rejected(client, sdk, temp_root, fields, message):
     response = post(client, "cell.swc", read_morphology(".swc"), fields)
 
-    assert response.status_code == HTTPStatus.OK, response.json()
-    assert sdk.registered[0][1] == EntityLifecycleStatus.active
-    assert not {"species_id", "strain_id"} & sdk.registered[0][0].keys()
-    assert f"Ignoring {logged} of morphology 'cell.swc'" in caplog.text
-
-
-def test_species_and_strain_are_not_logged_when_absent(client, sdk, caplog):
-    post(client, "cell.swc", read_morphology(".swc"))
-
-    assert sdk.registered
-    assert "Ignoring" not in caplog.text
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    (detail,) = response.json()["details"]
+    assert detail["loc"] == ["body", "metadata"]
+    assert detail["msg"] == (
+        f"Value error, {message}: a morphology's species and strain are those of its subject, "
+        "given as subject_id"
+    )
+    sdk.db_client.get_entity.assert_not_called()
+    assert sdk.registered == []
+    assert list(temp_root.iterdir()) == []
 
 
 def test_unknown_single_point_soma_extension_is_rejected(client, sdk):
