@@ -8,7 +8,6 @@ from entitysdk.exception import EntitySDKError
 from entitysdk.models.cell_morphology import CellMorphology
 from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import AssetLabel
-from entitysdk.utils.http import HTTPStatusError
 
 from app.errors import ApiError, ApiErrorCode
 from app.schemas.morphology_format import MorphologyFormat
@@ -23,6 +22,7 @@ from app.services.morphology import (
     load_neurom_morphology,
     run_morphology_analysis,
 )
+from obi_one.db_sdk.assets import is_not_found
 from obi_one.db_sdk.registration.morphology.register import register_morphometrics
 from obi_one.scientific.library.morphology_metrics import MorphologyMetricsOutput
 
@@ -37,7 +37,7 @@ def _get_morphology(cell_morphology_id: UUID, db_client: entitysdk.client.Client
     try:
         return db_client.get_entity(entity_id=cell_morphology_id, entity_type=CellMorphology)
     except EntitySDKError as err:
-        if not _is_not_found(err):
+        if not is_not_found(err):
             raise
         msg = f"Cell morphology {cell_morphology_id} not found."
         raise ApiError(
@@ -45,11 +45,6 @@ def _get_morphology(cell_morphology_id: UUID, db_client: entitysdk.client.Client
             error_code=ApiErrorCode.NOT_FOUND,
             http_status_code=HTTPStatus.NOT_FOUND,
         ) from err
-
-
-def _is_not_found(error: EntitySDKError) -> bool:
-    cause = error.__cause__
-    return isinstance(cause, HTTPStatusError) and cause.response.status_code == HTTPStatus.NOT_FOUND
 
 
 def fetch_morphology_asset(
