@@ -1,7 +1,7 @@
 """Behavior tests for /declared/register-morphology-with-calculated-metrics.
 
 Only the entitysdk-facing calls are replaced: the client, and the upload and morphometrics
-helpers, patched where the registration service and db_sdk use them (SDK_CALLS_AFTER_REGISTRATION).
+helpers, patched where db_sdk uses them (SDK_CALLS_AFTER_REGISTRATION).
 Upload handling, temp files, conversion and the morphometrics run on the real minimal
 morphologies, so the assertions are on behavior; moving those helpers means updating the patch
 targets.
@@ -56,9 +56,8 @@ ALL_EXTENSIONS = {".swc", ".h5", ".asc"}
 REGISTER = "obi_one.db_sdk.registration.morphology.register"
 # The calls made after the morphology is registered, patched with the spy methods of the same name.
 SDK_CALLS_AFTER_REGISTRATION = {
-    "upload_original": f"{SERVICE}.upload_morphology_file",
     "upload_morphology_file": f"{REGISTER}.upload_morphology_file",
-    "register_morphometrics": f"{SERVICE}.register_morphometrics",
+    "register_morphometrics": f"{REGISTER}.register_morphometrics",
 }
 VALIDATION_ERROR = "Validation error"
 VALID_METADATA = json.dumps({"cell_morphology_protocol_id": PROTOCOL_ID})
@@ -76,8 +75,7 @@ class SdkSpy:
         self.missing: set[type] = set()
         self.found: dict[type, object] = {}
         self.registered: list[tuple[dict, EntityLifecycleStatus]] = []  # (fields, lifecycle status)
-        self.content_uploads: list[tuple[str, bytes]] = []
-        self.file_uploads: list[tuple[str, int]] = []  # (file name, size)
+        self.uploads: list[tuple[str, bytes]] = []  # (file name, content), the original first
         self.analyzed_suffixes: list[str] = []
         self.upload_dirs: set[Path] = set()
         self.local_names: set[str] = set()
@@ -115,14 +113,21 @@ class SdkSpy:
         self.registered.append((fields, entity.lifecycle_status))
         return entity.model_copy(update={"id": self.entity_id})
 
-    def upload_original(self, _client, _entity_id, file_path, *, file_name, **_kwargs):
-        self.content_uploads.append((file_name, Path(file_path).read_bytes()))
-
     def upload_morphology_file(self, _client, _entity_id, file_path, *, file_name, **_kwargs):
         # The file is removed after the request, so record what is needed while it exists.
-        self.file_uploads.append((file_name, Path(file_path).stat().st_size))
+        self.uploads.append((file_name, Path(file_path).read_bytes()))
         self.local_names.add(Path(file_path).name)
         self.upload_dirs.add(Path(file_path).parent)
+
+    @property
+    def content_uploads(self) -> list[tuple[str, bytes]]:
+        """The upload of the original file, which is uploaded first."""
+        return self.uploads[:1]
+
+    @property
+    def file_uploads(self) -> list[tuple[str, int]]:
+        """The uploads of the converted files, as (file name, size)."""
+        return [(name, len(content)) for name, content in self.uploads[1:]]
 
     def register_morphometrics(self, _client, entity_id, measurements):
         self.morphometrics.append(measurements)
@@ -735,7 +740,7 @@ class TestFailureAfterRegistration:
     def test_entity_id_is_reported_when_it_cannot_be_deleted(
         self, client, sdk, monkeypatch, caplog, error, status, error_code, message
     ):
-        monkeypatch.setattr(f"{SERVICE}.register_morphometrics", MagicMock(side_effect=error))
+        monkeypatch.setattr(f"{REGISTER}.register_morphometrics", MagicMock(side_effect=error))
         # As for a public morphology, which only service maintainers can delete.
         sdk.db_client.delete_entity.side_effect = EntitySDKError("delete failed")
 
@@ -759,7 +764,7 @@ class TestFailureAfterRegistration:
             http_status_code=HTTPStatus.BAD_GATEWAY,
             details={"step": "morphometrics"},
         )
-        monkeypatch.setattr(f"{SERVICE}.register_morphometrics", MagicMock(side_effect=error))
+        monkeypatch.setattr(f"{REGISTER}.register_morphometrics", MagicMock(side_effect=error))
         sdk.db_client.delete_entity.side_effect = EntitySDKError("delete failed")
 
         response = post(client, "cell.swc", read_morphology(".swc"))
@@ -797,7 +802,7 @@ def test_invalid_morphology_is_kept_as_disqualified_on_opt_in(client, sdk, temp_
 
 def test_disqualified_entity_is_deleted_when_its_upload_fails(client, sdk, monkeypatch):
     monkeypatch.setattr(
-        f"{SERVICE}.upload_morphology_file", MagicMock(side_effect=EntitySDKError("failed"))
+        f"{REGISTER}.upload_morphology_file", MagicMock(side_effect=EntitySDKError("failed"))
     )
 
     response = post(client, "cell.swc", b"not a morphology", {"store_if_invalid": True})
@@ -811,7 +816,7 @@ def test_disqualified_entity_is_deleted_when_its_upload_fails(client, sdk, monke
 
 def test_disqualified_entity_id_is_reported_when_it_cannot_be_deleted(client, sdk, monkeypatch):
     monkeypatch.setattr(
-        f"{SERVICE}.upload_morphology_file", MagicMock(side_effect=EntitySDKError("failed"))
+        f"{REGISTER}.upload_morphology_file", MagicMock(side_effect=EntitySDKError("failed"))
     )
     sdk.db_client.delete_entity.side_effect = EntitySDKError("delete failed")
 
@@ -853,7 +858,7 @@ def test_longest_file_name_is_accepted(client, sdk, temp_root):
     assert response.status_code == HTTPStatus.OK, response.json()
     assert sdk.content_uploads == [(f"{stem}.swc", read_morphology(".swc"))]
     assert sdk.uploaded_names == {f"{stem}.h5", f"{stem}.asc"}
-    assert sdk.local_names == {"input.h5", "input.asc"}
+    assert sdk.local_names == {"input.swc", "input.h5", "input.asc"}
     assert list(temp_root.iterdir()) == []
 
 

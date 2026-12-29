@@ -28,10 +28,7 @@ from app.services.morphology import (
 )
 from obi_one.db_sdk.db_sdk import get_identifiable_or_none
 from obi_one.db_sdk.registration.morphology.register import (
-    delete_morphology_on_error,
-    register_morphometrics,
-    upload_morphology_file,
-    upload_morphology_files,
+    register_morphology_with_assets_and_metrics,
 )
 
 
@@ -101,11 +98,6 @@ def build_morphology(
     )
 
 
-def _register(client: Client, morphology: CellMorphology) -> UUID:
-    registered = client.register_entity(entity=morphology)
-    return registered.id
-
-
 def _register_disqualified_morphology(
     client: Client,
     morphology: CellMorphology,
@@ -123,15 +115,16 @@ def _register_disqualified_morphology(
         morphology_name,
         validation_error,
     )
-    entity_id = _register(
+    registered = register_morphology_with_assets_and_metrics(
         client,
         morphology.model_copy(update={"lifecycle_status": EntityLifecycleStatus.disqualified}),
+        {},
+        named_files={morphology_name: input_file},
+        strict_metrics=True,
     )
-    with delete_morphology_on_error(client, entity_id):
-        upload_morphology_file(client, entity_id, input_file, file_name=morphology_name)
 
     return MorphologyRegistrationResponse(
-        entity_id=entity_id,
+        entity_id=registered.morphology.id,
         measurement_entity_id=None,
         morphology_name=morphology_name,
         lifecycle_status=EntityLifecycleStatus.disqualified,
@@ -148,18 +141,22 @@ def _register_valid_morphology(
     measurements: list[MeasurementKind],
 ) -> MorphologyRegistrationResponse:
     """Register a morphology with its original and converted files and its morphometrics."""
-    entity_id = _register(client, morphology)
-    with delete_morphology_on_error(client, entity_id):
-        upload_morphology_file(client, entity_id, input_file, file_name=morphology_name)
-        # The .asc variant is required by the simulator (bluecellulab).
-        upload_morphology_files(
-            client, entity_id, converted_files, file_stem=Path(morphology_name).stem
-        )
-        measurement_annotation = register_morphometrics(client, entity_id, measurements)
+    # The .asc variant is required by the simulator (bluecellulab).
+    registered = register_morphology_with_assets_and_metrics(
+        client,
+        morphology,
+        converted_files,
+        named_files={morphology_name: input_file},
+        file_stem=Path(morphology_name).stem,
+        measurement_kinds=measurements,
+        strict_metrics=True,
+    )
 
     return MorphologyRegistrationResponse(
-        entity_id=entity_id,
-        measurement_entity_id=measurement_annotation.id,
+        entity_id=registered.morphology.id,
+        measurement_entity_id=(
+            registered.measurement_annotation.id if registered.measurement_annotation else None
+        ),
         morphology_name=morphology_name,
         lifecycle_status=EntityLifecycleStatus.active,
         validation_error=None,

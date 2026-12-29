@@ -1,8 +1,9 @@
 """Register cell morphologies with assets and morphometrics."""
 
 import logging
-from collections.abc import Generator, Iterable
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -148,18 +149,48 @@ def delete_morphology_on_error(client: Client, entity_id: UUID) -> Generator[Non
         raise
 
 
+@dataclass(frozen=True)
+class RegisteredMorphology:
+    """A registered CellMorphology and the annotation of its morphometrics, if registered."""
+
+    morphology: CellMorphology
+    measurement_annotation: MeasurementAnnotation | None
+
+
 def register_morphology_with_assets_and_metrics(
     client: Client,
     morphology: CellMorphology,
-    morphology_files: dict[str, Path],
+    morphology_files: Iterable[Path],
     *,
+    named_files: Mapping[str, Path] | None = None,
+    file_stem: str | None = None,
     metrics_source_path: Path | None = None,
-    extra_assets: dict[AssetLabel, Path] | None = None,
-) -> CellMorphology:
-    """Register a CellMorphology entity, upload assets, and compute metrics.
+    extra_assets: Mapping[AssetLabel, Path] | None = None,
+    measurement_kinds: list[MeasurementKind] | None = None,
+    strict_metrics: bool = False,
+) -> RegisteredMorphology:
+    """Register a CellMorphology entity, upload its assets, and register its morphometrics.
 
-    The morphology is deleted again if an asset cannot be uploaded. A failure to compute or
-    register the morphometrics is only logged.
+    The morphology is deleted again if an asset cannot be uploaded, and, with ``strict_metrics``,
+    if its morphometrics cannot be computed or registered; without, that failure is only logged.
+    If it cannot be deleted either, a ``MorphologyNotDeletedError`` is raised instead of the error
+    of the failed step.
+
+    Args:
+        client: entitysdk client.
+        morphology: the entity to register.
+        morphology_files: morphology files, uploaded as morphology assets named
+            ``<file_stem><extension>``, or after the file if ``file_stem`` is not given.
+        named_files: morphology files uploaded first, as morphology assets named by their keys.
+        file_stem: stem of the assets of ``morphology_files``.
+        metrics_source_path: the file to compute the morphometrics of, by default the .h5 or .swc
+            file of ``morphology_files``. No morphometrics are registered when there is none.
+        extra_assets: files uploaded as assets with the given labels.
+        measurement_kinds: morphometrics to register, instead of computing them.
+        strict_metrics: whether a failure of the morphometrics fails the registration.
+
+    Raises:
+        RuntimeError: when the registered morphology has no id.
     """
     registered_morphology = client.register_entity(entity=morphology)
     entity_id = registered_morphology.id
@@ -167,20 +198,42 @@ def register_morphology_with_assets_and_metrics(
         msg = "Registered morphology entity has no id"
         raise RuntimeError(msg)
 
+    morphology_files = list(morphology_files)
+    analysis_path = metrics_source_path or next(
+        (path for ext in (".h5", ".swc") for path in morphology_files if path.suffix == ext), None
+    )
+    measurement_annotation = None
     with delete_morphology_on_error(client, entity_id):
-        upload_morphology_files(client, entity_id, morphology_files.values())
+        for file_name, file_path in (named_files or {}).items():
+            upload_morphology_file(client, entity_id, file_path, file_name=file_name)
+        upload_morphology_files(client, entity_id, morphology_files, file_stem=file_stem)
         for asset_label, file_path in (extra_assets or {}).items():
             upload_morphology_file(client, entity_id, file_path, asset_label=asset_label)
+        if strict_metrics:
+            measurement_annotation = _register_morphometrics_of(
+                client, entity_id, measurement_kinds, analysis_path
+            )
 
-    analysis_path = metrics_source_path
-    if analysis_path is None:
-        analysis_path = morphology_files.get(".h5") or morphology_files.get(".swc")
-
-    if analysis_path and analysis_path.exists():
+    if not strict_metrics:
         try:
-            measurement_kinds = compute_morphometrics(analysis_path)
-            register_morphometrics(client, entity_id, measurement_kinds)
+            measurement_annotation = _register_morphometrics_of(
+                client, entity_id, measurement_kinds, analysis_path
+            )
         except Exception:  # ruff: ignore[blind-except]
             L.warning("Morphometrics computation failed for %s", entity_id, exc_info=True)
 
-    return registered_morphology
+    return RegisteredMorphology(registered_morphology, measurement_annotation)
+
+
+def _register_morphometrics_of(
+    client: Client,
+    entity_id: UUID,
+    measurement_kinds: list[MeasurementKind] | None,
+    analysis_path: Path | None,
+) -> MeasurementAnnotation | None:
+    """Register the given morphometrics, or those of the file, if there is one."""
+    if measurement_kinds is None:
+        if analysis_path is None or not analysis_path.exists():
+            return None
+        measurement_kinds = compute_morphometrics(analysis_path)
+    return register_morphometrics(client, entity_id, measurement_kinds)

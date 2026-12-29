@@ -1,10 +1,10 @@
 import uuid
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from entitysdk.exception import EntitySDKError
 from entitysdk.models import MeasurementAnnotation
+from entitysdk.models.measurement_annotation import MeasurementKind
 from entitysdk.types import AssetLabel
 
 from obi_one.core.exception import OBIONEError
@@ -52,11 +52,11 @@ COMPUTE_MORPHOMETRICS = "obi_one.db_sdk.registration.morphology.register.compute
 
 @pytest.fixture
 def morphology_files(tmp_path):
-    files = {}
+    files = []
     for ext in (".swc", ".h5"):
         path = tmp_path / f"morph{ext}"
         path.write_bytes(b"data")
-        files[ext] = path
+        files.append(path)
     return files
 
 
@@ -75,8 +75,9 @@ def test_register_morphology_with_assets_and_metrics(morphology_files, tmp_path)
             extra_assets={AssetLabel.morphology_with_spines: spines_file},
         )
 
-    assert result is registered
-    compute.assert_called_once_with(morphology_files[".h5"])
+    assert result.morphology is registered
+    assert result.measurement_annotation is client.register_entity.return_value
+    compute.assert_called_once_with(morphology_files[1])
     assert client.upload_file.call_count == 3
     assert client.upload_file.call_args.kwargs["asset_label"] == AssetLabel.morphology_with_spines
     measurement = client.register_entity.call_args_list[-1].kwargs["entity"]
@@ -92,7 +93,8 @@ def test_register_morphology_with_assets_and_metrics_metrics_failure(morphology_
     with patch(COMPUTE_MORPHOMETRICS, side_effect=RuntimeError("bad morphology")):
         result = register_morphology_with_assets_and_metrics(client, MagicMock(), morphology_files)
 
-    assert result is registered
+    assert result.morphology is registered
+    assert result.measurement_annotation is None
     client.register_entity.assert_called_once()
 
 
@@ -241,14 +243,121 @@ def test_register_morphology_with_assets_and_metrics_uses_the_given_metrics_sour
     compute.assert_called_once_with(source)
 
 
-@pytest.mark.parametrize("files", [{}, {".asc": Path("missing.asc")}])
+@pytest.mark.parametrize("files", [[], ["morph.asc"]])
 def test_register_morphology_with_assets_and_metrics_without_a_file_to_analyse(tmp_path, files):
     client = MagicMock()
     client.register_entity.return_value = MagicMock(id=uuid.uuid4())
-    files = {ext: tmp_path / path for ext, path in files.items()}
+    files = [tmp_path / name for name in files]
 
     with patch(COMPUTE_MORPHOMETRICS) as compute:
-        register_morphology_with_assets_and_metrics(client, MagicMock(), files)
+        result = register_morphology_with_assets_and_metrics(client, MagicMock(), files)
 
     compute.assert_not_called()
     client.register_entity.assert_called_once()
+    assert result.measurement_annotation is None
+
+
+def test_register_morphology_with_assets_and_metrics_analyses_the_swc_without_an_h5(tmp_path):
+    client = MagicMock()
+    client.register_entity.return_value = MagicMock(id=uuid.uuid4())
+    files = [tmp_path / "morph.asc", tmp_path / "morph.swc"]
+    for path in files:
+        path.write_bytes(b"data")
+
+    with patch(COMPUTE_MORPHOMETRICS, return_value=[]) as compute:
+        register_morphology_with_assets_and_metrics(client, MagicMock(), files)
+
+    compute.assert_called_once_with(files[1])
+
+
+def test_register_morphology_with_assets_and_metrics_names_the_assets(morphology_files, tmp_path):
+    client = MagicMock()
+    client.register_entity.return_value = MagicMock(id=uuid.uuid4())
+    original = tmp_path / "input.swc"
+    original.write_bytes(b"data")
+
+    with patch(COMPUTE_MORPHOMETRICS, return_value=[]):
+        register_morphology_with_assets_and_metrics(
+            client,
+            MagicMock(),
+            morphology_files,
+            named_files={"Cell 1.SWC": original},
+            file_stem="Cell 1",
+        )
+
+    assert [
+        (call.kwargs["file_path"], call.kwargs["file_name"])
+        for call in client.upload_file.call_args_list
+    ] == [
+        (original, "Cell 1.SWC"),
+        (morphology_files[0], "Cell 1.swc"),
+        (morphology_files[1], "Cell 1.h5"),
+    ]
+
+
+def test_register_morphology_with_assets_and_metrics_registers_the_given_metrics(
+    morphology_files,
+):
+    client = MagicMock()
+    registered = MagicMock(id=uuid.uuid4())
+    client.register_entity.return_value = registered
+    kinds = [
+        MeasurementKind(structural_domain="soma", pref_label="soma_radius", measurement_items=[])
+    ]
+
+    with patch(COMPUTE_MORPHOMETRICS) as compute:
+        register_morphology_with_assets_and_metrics(
+            client, MagicMock(), morphology_files, measurement_kinds=kinds
+        )
+
+    compute.assert_not_called()
+    measurement = client.register_entity.call_args_list[-1].kwargs["entity"]
+    assert measurement.measurement_kinds == kinds
+    assert measurement.entity_id == registered.id
+
+
+class TestStrictMetrics:
+    @pytest.fixture
+    def client(self):
+        client = MagicMock()
+        self.registered = MagicMock(id=uuid.uuid4())
+        client.register_entity.side_effect = [self.registered, EntitySDKError("metrics failed")]
+        return client
+
+    def test_failed_metrics_delete_the_morphology(self, client, morphology_files):
+        with (
+            patch(COMPUTE_MORPHOMETRICS, return_value=[]),
+            pytest.raises(EntitySDKError, match="metrics failed"),
+        ):
+            register_morphology_with_assets_and_metrics(
+                client, MagicMock(), morphology_files, strict_metrics=True
+            )
+
+        client.delete_entity.assert_called_once_with(
+            entity_id=self.registered.id, entity_type=register_module.CellMorphology
+        )
+
+    def test_a_morphology_that_cannot_be_deleted_is_named(self, client, morphology_files):
+        client.delete_entity.side_effect = EntitySDKError("delete failed")
+
+        with (
+            patch(COMPUTE_MORPHOMETRICS, return_value=[]),
+            pytest.raises(register_module.MorphologyNotDeletedError) as excinfo,
+        ):
+            register_morphology_with_assets_and_metrics(
+                client, MagicMock(), morphology_files, strict_metrics=True
+            )
+
+        assert excinfo.value.entity_id == self.registered.id
+        assert str(excinfo.value.__cause__) == "metrics failed"
+
+    def test_failed_metrics_are_only_logged_otherwise(self, client, morphology_files, caplog):
+        with patch(COMPUTE_MORPHOMETRICS, return_value=[]):
+            result = register_morphology_with_assets_and_metrics(
+                client, MagicMock(), morphology_files
+            )
+
+        assert result.morphology is self.registered
+        assert result.measurement_annotation is None
+        client.delete_entity.assert_not_called()
+        assert f"Morphometrics computation failed for {self.registered.id}" in caplog.text
