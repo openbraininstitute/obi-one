@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime
+from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -17,7 +18,7 @@ from obi_one.db_sdk import circuit as circuit_module, db_sdk as test_module
 from obi_one.scientific.from_id.circuit_from_id import CircuitFromID
 from obi_one.scientific.library.circuit import Circuit
 
-from tests.utils import CIRCUIT_DIR, PROJECT_ID, VIRTUAL_LAB_ID
+from tests.utils import CIRCUIT_DIR, PROJECT_ID, VIRTUAL_LAB_ID, sdk_error
 
 
 @pytest.fixture
@@ -82,6 +83,47 @@ def test_get_identifiable_raises_when_id_missing():
             identifiable_id=uuid4(),
             identifiable_type=SimulationExecution,
         )
+
+
+def test_get_identifiable_or_none():
+    identifiable_id = uuid4()
+    resource = Mock(id=identifiable_id)
+    client = Mock()
+    client.get_entity.return_value = resource
+
+    result = test_module.get_identifiable_or_none(
+        client=client, identifiable_id=identifiable_id, identifiable_type=SimulationExecution
+    )
+
+    assert result is resource
+    client.get_entity.assert_called_once_with(
+        entity_id=identifiable_id, entity_type=SimulationExecution
+    )
+
+
+def test_get_identifiable_or_none_returns_none_when_not_found():
+    client = Mock()
+    client.get_entity.side_effect = sdk_error(HTTPStatus.NOT_FOUND)
+
+    result = test_module.get_identifiable_or_none(
+        client=client, identifiable_id=uuid4(), identifiable_type=SimulationExecution
+    )
+
+    assert result is None
+
+
+@pytest.mark.parametrize("status", [HTTPStatus.FORBIDDEN, HTTPStatus.INTERNAL_SERVER_ERROR, None])
+def test_get_identifiable_or_none_raises_other_errors(status):
+    client = Mock()
+    error = sdk_error(status)
+    client.get_entity.side_effect = error
+
+    with pytest.raises(EntitySDKError) as excinfo:
+        test_module.get_identifiable_or_none(
+            client=client, identifiable_id=uuid4(), identifiable_type=SimulationExecution
+        )
+
+    assert excinfo.value is error
 
 
 def test_get_entity_asset_by_label(client, mock_entity_with_assets):

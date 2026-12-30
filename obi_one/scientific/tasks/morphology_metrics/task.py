@@ -7,6 +7,7 @@ import entitysdk
 from obi_one.core.exception import OBIONEError
 from obi_one.core.task import Task
 from obi_one.scientific.library.morphology_metrics import (
+    MorphologyMetricError,
     MorphologyMetricsOutput,
 )
 from obi_one.scientific.tasks.morphology_metrics.config import MorphologyMetricsSingleConfig
@@ -31,6 +32,9 @@ class MorphologyMetricsTask(Task):
             )
             L.info(morphology_metrics)
 
+        except MorphologyMetricError:
+            # Already says what is wrong with the morphology.
+            raise
         except Exception as e:
             message = f"Internal Server Error: {e}"
             raise OBIONEError(message) from e

@@ -3,13 +3,11 @@
 from obi_one.db_sdk.registration.morphology.register import (
     register_morphology_with_assets_and_metrics,
     register_morphometrics,
-    upload_morphology_content,
     upload_morphology_file,
 )
 
 __all__ = [
     "register_morphology_with_assets_and_metrics",
     "register_morphometrics",
-    "upload_morphology_content",
     "upload_morphology_file",
 ]

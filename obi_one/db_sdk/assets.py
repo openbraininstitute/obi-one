@@ -22,7 +22,7 @@ ENTITYSDK_TIMEOUT = HTTPTimeout(
 
 
 def is_not_found(err: EntitySDKError) -> bool:
-    """Whether the request failed because the file is not there (HTTP 404).
+    """Whether the request failed because what it asked for is not there (HTTP 404).
 
     entitysdk raises ``EntitySDKError`` for every failure, chained from the HTTP error;
     only the chained response tells a missing file from an outage or a refused token.

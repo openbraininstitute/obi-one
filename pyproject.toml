@@ -40,7 +40,7 @@ dependencies = [
     "bluepysnap>=3.0.12",
     "caveclient>=7.11.0",
     "morph_spines>=1.1.0",
-    "morph-tool",
+    "morph-tool>=2.12.0",
     "neurom",
     "libsonata>=0.3.1",  # NEST circuits since 0.2.3, Brian2 population checks since 0.3.1
     "obi-auth>=1.0.0",

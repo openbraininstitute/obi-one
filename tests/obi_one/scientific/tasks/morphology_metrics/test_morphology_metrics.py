@@ -4,7 +4,10 @@ import pytest
 
 from obi_one.core.exception import OBIONEError
 from obi_one.scientific.from_id.cell_morphology_from_id import CellMorphologyFromID
-from obi_one.scientific.library.morphology_metrics import MorphologyMetricsOutput
+from obi_one.scientific.library.morphology_metrics import (
+    MorphologyMetricError,
+    MorphologyMetricsOutput,
+)
 from obi_one.scientific.tasks.morphology_metrics.config import (
     MorphologyMetricsScanConfig,
     MorphologyMetricsSingleConfig,
@@ -55,3 +58,18 @@ def test_morphology_metrics_task_execute_wraps_errors(monkeypatch):
 
     with pytest.raises(OBIONEError, match="Internal Server Error: load failed"):
         MorphologyMetricsTask(config=config).execute(db_client=Mock())
+
+
+def test_morphology_metrics_task_execute_keeps_metric_errors(monkeypatch):
+    morph = CellMorphologyFromID(id_str="morphology-id")
+    config = MorphologyMetricsSingleConfig(
+        initialize=MorphologyMetricsScanConfig.Initialize(morphology=morph)
+    )
+    error = MorphologyMetricError("Cannot compute circularity: the morphology has no soma.")
+    monkeypatch.setattr(CellMorphologyFromID, "neurom_morphology", Mock())
+    monkeypatch.setattr(MorphologyMetricsOutput, "from_morphology", Mock(side_effect=error))
+
+    with pytest.raises(MorphologyMetricError) as excinfo:
+        MorphologyMetricsTask(config=config).execute(db_client=Mock())
+
+    assert excinfo.value is error

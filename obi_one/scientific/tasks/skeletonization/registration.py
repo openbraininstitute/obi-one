@@ -116,11 +116,11 @@ def register_output_resource(
         license=license,
     )
 
-    morphology_files = {
-        ".swc": outputs.swc_morphology_file,
-        ".h5": outputs.h5_morphology_file,
-        ".asc": outputs.asc_morphology_file,
-    }
+    morphology_files = [
+        outputs.swc_morphology_file,
+        outputs.h5_morphology_file,
+        outputs.asc_morphology_file,
+    ]
 
     extra_assets = {}
     if outputs.h5_combined_morphology_file is not None:
@@ -132,7 +132,7 @@ def register_output_resource(
         morphology_files=morphology_files,
         metrics_source_path=outputs.h5_morphology_file,
         extra_assets=extra_assets,
-    )
+    ).morphology
 
     client.register_entity(
         entity=models.Derivation(

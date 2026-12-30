@@ -83,28 +83,6 @@ def _update_entity_id_recursive(obj: dict | list, entity_id: str) -> None:
             _update_entity_id_recursive(item, entity_id)
 
 
-def find_pref_labels_by_domain(
-    value: dict | list,
-    results: defaultdict[str, list[list[str]]],
-) -> None:
-    """Recursively search for pref_label and structural_domain in nested JSON."""
-    if isinstance(value, dict):
-        if "pref_label" in value and "structural_domain" in value:
-            try:
-                domain = value["structural_domain"]
-                label = value["pref_label"]
-                units = value["measurement_items"][0]["unit"]
-                results[domain].append([label, units])
-            except (KeyError, IndexError):
-                pass
-        for v in value.values():
-            find_pref_labels_by_domain(v, results)
-
-    elif isinstance(value, list):
-        for item in value:
-            find_pref_labels_by_domain(item, results)
-
-
 def create_analysis_dict(
     obj: dict | list,
     results: defaultdict[str, list[list[str]]] | None = None,

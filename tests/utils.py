@@ -1,7 +1,15 @@
+import resource
 import shutil
+import signal
+import threading
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 
+import entitysdk.exception
 import h5py
+import httpx2
+from entitysdk.utils.http import HTTPResponse, HTTPStatusError
 
 from obi_one.core.info import Info
 from obi_one.scientific.from_id.electrical_cell_recording_from_id import (
@@ -23,6 +31,8 @@ EXAMPLES_DIR = Path(__file__).parents[1] / "examples"
 CIRCUIT_DIR = EXAMPLES_DIR / "data" / "tiny_circuits"
 SINGLE_NEURON_CIRCUIT_DIR = EXAMPLES_DIR / "data" / "single_neuron_circuits"
 MATRIX_DIR = EXAMPLES_DIR / "data" / "connectivity_matrices"
+# A soma at the origin with one dendrite along z: its points project onto a single xy point.
+COLLINEAR_SWC = "1 1 0 0 0 1 -1\n2 3 0 0 10 1 1\n3 3 0 0 20 1 2\n"
 
 VIRTUAL_LAB_ID = "9c6fba01-2c6f-4eac-893f-f0dc665605c5"
 PROJECT_ID = "ee86d4a0-eaca-48ca-9788-ddc450250b15"
@@ -146,3 +156,56 @@ def emodel_optimisation_scan_data(**optimization_settings) -> dict:
         },
         "optimization_settings": optimization_settings,
     }
+
+
+@contextmanager
+def ignored_file_size_signal() -> Generator[None]:
+    """Ignore SIGXFSZ, so that a write past RLIMIT_FSIZE fails instead of killing the process.
+
+    Signal handlers can only be set from the main thread: use this around a request whose
+    handler runs a ``failing_writes`` function in a worker thread.
+    """
+    previous_handler = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGXFSZ, previous_handler)
+
+
+def failing_writes(function: Callable, max_file_size: int = 32) -> Callable:
+    """Wrap a function so that its file writes fail past ``max_file_size`` bytes.
+
+    Writes fail with EFBIG, as they would with ENOSPC on a full disk; a writer that ignores the
+    error leaves a truncated file. Only the call is affected, so test output is still captured.
+    Off the main thread, SIGXFSZ must already be ignored (see ``ignored_file_size_signal``).
+    """
+
+    def call_with_limit(*args, **kwargs):
+        previous_limit = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (max_file_size, previous_limit[1]))
+        try:
+            return function(*args, **kwargs)
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, previous_limit)
+
+    def wrapper(*args, **kwargs):
+        if threading.current_thread() is threading.main_thread():
+            with ignored_file_size_signal():
+                return call_with_limit(*args, **kwargs)
+        if signal.getsignal(signal.SIGXFSZ) != signal.SIG_IGN:
+            msg = "SIGXFSZ must be ignored, or the failing write kills the process"
+            raise RuntimeError(msg)
+        return call_with_limit(*args, **kwargs)
+
+    return wrapper
+
+
+def sdk_error(status: int | None) -> entitysdk.exception.EntitySDKError:
+    """An EntitySDKError as entitysdk raises it: from the HTTP error if the database answered."""
+    error = entitysdk.exception.EntitySDKError(f"HTTP error {status}")
+    if status is not None:
+        request = httpx2.Request("GET", "http://entitycore.test")
+        error.__cause__ = HTTPStatusError(
+            "error", request=request, response=HTTPResponse(status, request=request)
+        )
+    return error

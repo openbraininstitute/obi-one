@@ -1,13 +1,12 @@
-import io
 import logging
-from typing import Annotated, Self
-from uuid import UUID
+from collections.abc import Iterable
+from typing import Annotated, Final, Self
 
-import entitysdk
 import neurom
-from entitysdk.models.cell_morphology import CellMorphology
-from neurom import load_morphology
+from neurom.exceptions import NeuroMError
 from pydantic import BaseModel, Field
+
+from obi_one.core.exception import OBIONEError
 
 L = logging.getLogger(__name__)
 
@@ -35,6 +34,16 @@ MORPHOLOGY_METRICS = [
     "section_branch_orders",
     "section_strahler_orders",
 ]
+# Metrics NeuroM cannot compute without a soma.
+SOMA_METRICS: Final[frozenset[str]] = frozenset({"circularity", "length_fraction_above_soma"})
+# Metrics computed on the convex hull of the points projected on the xy plane. NeuroM's
+# convex_hull returns None when those points do not span an area (fewer than three, or
+# collinear), and the metric then fails on the hull's attributes.
+HULL_METRICS: Final[frozenset[str]] = frozenset({"circularity"})
+
+
+class MorphologyMetricError(OBIONEError, ValueError):
+    """A metric cannot be computed for this morphology."""
 
 
 class MorphologyMetricsOutput(BaseModel):
@@ -220,37 +229,40 @@ class MorphologyMetricsOutput(BaseModel):
     ]
 
     @classmethod
-    def from_morphology(cls, neurom_morphology: neurom.core.Morphology) -> Self:
-        values = {metric: neurom.get(metric, neurom_morphology) for metric in MORPHOLOGY_METRICS}
+    def from_morphology(
+        cls, neurom_morphology: neurom.core.Morphology, metrics: Iterable[str] | None = None
+    ) -> Self:
+        """Compute the given metrics of a morphology, or all of them if none are given.
+
+        Raises:
+            MorphologyMetricError: when NeuroM fails on the morphology, or a metric cannot be
+                computed for it: one that needs a soma for a morphology without one, or one
+                computed on the convex hull of a morphology whose points do not span an area on
+                the xy plane.
+        """
+        metrics = list(metrics or MORPHOLOGY_METRICS)
+        if len(neurom_morphology.soma.points) == 0 and (
+            soma_metrics := sorted(SOMA_METRICS.intersection(metrics))
+        ):
+            msg = f"Cannot compute {', '.join(soma_metrics)}: the morphology has no soma."
+            raise MorphologyMetricError(msg)
+        try:
+            values = {metric: neurom.get(metric, neurom_morphology) for metric in metrics}
+        except NeuroMError as e:
+            msg = f"Morphology analysis failed: {e!s}"
+            raise MorphologyMetricError(msg) from e
+        except AttributeError as e:
+            hull_metrics = sorted(HULL_METRICS.intersection(metrics))
+            if not hull_metrics or not _is_missing_hull_error(e):
+                raise
+            msg = (
+                f"Cannot compute {', '.join(hull_metrics)}: the points of the morphology do not "
+                "span an area on the xy plane."
+            )
+            raise MorphologyMetricError(msg) from e
         return cls(**values)
 
 
-def get_morphology_metrics(
-    cell_morphology_id: str,
-    db_client: entitysdk.client.Client,
-    requested_metrics: list[str] | None = None,
-) -> MorphologyMetricsOutput:
-    morphology = db_client.get_entity(
-        entity_id=UUID(cell_morphology_id), entity_type=CellMorphology
-    )
-
-    for asset in morphology.assets:
-        if asset.content_type == "application/swc":
-            if asset.id is None:
-                msg = "Asset must have an id"
-                raise ValueError(msg)
-            content = db_client.download_content(
-                entity_id=morphology.id,
-                entity_type=CellMorphology,
-                asset_id=asset.id,
-            ).decode(encoding="utf-8")
-
-            neurom_morphology = load_morphology(io.StringIO(content), reader="swc")
-
-            if requested_metrics:
-                values = {
-                    metric: neurom.get(metric, neurom_morphology) for metric in requested_metrics
-                }
-                return MorphologyMetricsOutput(**values)
-            return MorphologyMetricsOutput.from_morphology(neurom_morphology)
-    return None  # ty:ignore[invalid-return-type]
+def _is_missing_hull_error(error: AttributeError) -> bool:
+    """Whether NeuroM failed on the convex hull it could not build (it returns None)."""
+    return error.obj is None and error.name in {"volume", "area"}
