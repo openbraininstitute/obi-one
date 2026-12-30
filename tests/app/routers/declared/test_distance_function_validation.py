@@ -42,6 +42,14 @@ def test_validate_reports_error_span_for_an_unsafe_function(client):
     assert fn[body["from"] : body["to"]] == "os.system('x')"
 
 
+def test_validate_reports_what_the_exported_hoc_does_not_support(client):
+    fn = "{value} * min({distance}, 200.)"
+    body = client.post(ROUTE, json={"function": fn}).json()
+    assert body["valid"] is False
+    assert "exported HOC model does not support" in body["error"]
+    assert fn[body["from"] : body["to"]] == "min({distance}, 200.)"
+
+
 def test_validate_accepts_declared_parameters(client):
     response = client.post(
         ROUTE,

@@ -74,6 +74,27 @@ The checks run in this order, and all mirror the backend exactly:
    - `{step_begin}` and `{step_end}` are runtime placeholders filled by BluePyEModel for the
      `step` distribution. They are always allowed and never listed in `parameters`.
 
+7. Same meaning in HOC. The function is also written as text into the exported `model.hoc`, so what
+   HOC does not evaluate as Python does is reported (see `hoc_compatibility.py`). The endpoint
+   checks this, and so does campaign creation; reading a saved config does not. Not supported,
+   with what to write instead:
+
+   | Not supported | Write instead |
+   | --- | --- |
+   | `min(a, b)` | `(a + b - abs(a - b))/2.` |
+   | `max(a, b)` | `(a + b + abs(a - b))/2.` |
+   | `min(1., max(0., x))` | `(1. + abs(x) - abs(x - 1.))/2.` |
+   | `100. < {distance} < 500.`, `a and b` | `({distance} > 100.) & ({distance} < 500.)` |
+   | `a or b`, `a \| b` | `((a) + (b) > 0.)` |
+   | `not a` | `(1. - (a))` |
+   | `math.pi`, `math.e`, `math.tau` | the number |
+   | `math.pow(x, 2.)` | `x*x` |
+   | `math.fabs(x)` | `abs(x)` |
+   | `math.tan(x)` | `math.sin(x)/math.cos(x)` |
+   | `math.asin acos sinh cosh log2 log1p expm1 hypot degrees radians` | the formula given in the error message |
+   | `math.fmod remainder copysign inf nan`, `//`, `%` | no equivalent |
+   | `{distance}` more than twice | a form that uses it at most twice |
+
 When a saved config is validated, the backend also requires `parameters` to have exactly one entry per parameter of the function.
 
 ### Example Pydantic implementation
