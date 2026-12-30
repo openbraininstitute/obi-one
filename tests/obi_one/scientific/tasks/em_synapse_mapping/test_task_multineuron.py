@@ -11,6 +11,8 @@ import pytest
 
 from obi_one.scientific.from_id.cell_morphology_from_id import CellMorphologyFromID
 from obi_one.scientific.from_id.named_tuple_from_id import EMSynapseMappingInputNamedTuple
+from obi_one.scientific.library.circuit import ensure_mechanisms_dir
+from obi_one.scientific.library.map_em_synapses._defaults import sonata_config_for
 from obi_one.scientific.tasks.em_synapse_mapping.task import (
     EMSynapseMappingTask,
 )
@@ -181,7 +183,7 @@ class TestEMSynapseMappingTask:
             ),
             patch(f"{_TASK_MODULE}.write_nodes"),
             patch(f"{_TASK_MODULE}.write_edges"),
-            patch(f"{_TASK_MODULE}.sonata_config_for", return_value={"version": 2.3}),
+            patch(f"{_TASK_MODULE}.sonata_config_for", side_effect=sonata_config_for),
             patch(
                 f"{_TASK_MODULE}.register_output",
                 return_value="circuit-id",
@@ -239,7 +241,7 @@ class TestEMSynapseMappingTask:
             ),
             patch(f"{_TASK_MODULE}.write_nodes"),
             patch(f"{_TASK_MODULE}.write_edges"),
-            patch(f"{_TASK_MODULE}.sonata_config_for", return_value={}),
+            patch(f"{_TASK_MODULE}.sonata_config_for", side_effect=sonata_config_for),
             patch(f"{_TASK_MODULE}.register_output", return_value="cid"),
             patch.object(EMSynapseMappingTask, "_update_execution_activity"),
         ):
@@ -303,7 +305,7 @@ class TestEMSynapseMappingTask:
             patch(f"{_TASK_MODULE}.write_nodes") as mock_write_nodes,
             patch(f"{_TASK_MODULE}.write_edges") as mock_write_edges,
             patch(
-                f"{_TASK_MODULE}.sonata_config_for", return_value={"version": 2.3}
+                f"{_TASK_MODULE}.sonata_config_for", side_effect=sonata_config_for
             ) as mock_sonata,
             patch(f"{_TASK_MODULE}.register_output", return_value="circuit-id"),
             patch.object(EMSynapseMappingTask, "_update_execution_activity"),
@@ -338,3 +340,57 @@ class TestEMSynapseMappingTask:
         # node_sets.json references the custom biophysical population.
         node_sets = json.loads((tmp_path / "out" / "SONATA" / "node_sets.json").read_text())
         assert node_sets["All"]["population"] == "my_bio_nodes"
+
+    @pytest.mark.parametrize(
+        ("pre_ids_per_neuron", "expected_edge_population"),
+        [
+            pytest.param(([222], [111]), "physical_connections", id="internal_only"),
+            pytest.param(([], []), None, id="no_synapses"),
+        ],
+    )
+    def test_execute_stages_mechanisms_without_external_edges(
+        self, tmp_path, mock_db_client, pre_ids_per_neuron, expected_edge_population
+    ):
+        """Mechanisms are staged when there is no virtual-afferent edge population."""
+        task = _make_task(tmp_path)
+        resolved = _make_resolved_pair()
+        coll_bio = _FakeCollection(len(resolved))
+
+        em_ds = _resolved_em_dataset()
+        em_ds.dataset_from_id.synapse_info_df.side_effect = [
+            (_synapses_df(pre_ids, rn.pt_root_id), "notice")
+            for pre_ids, rn in zip(pre_ids_per_neuron, resolved, strict=True)
+        ]
+
+        with (
+            patch.dict(os.environ, {"CAVECLIENT_MICRONS_API_KEY": "fake-key"}),
+            patch.object(EMSynapseMappingTask, "_get_execution_activity", return_value=None),
+            patch(
+                f"{_TASK_MODULE}.resolve_list_neurons",
+                return_value=(resolved, em_ds, coll_bio, None),
+            ),
+            patch(f"{_TASK_MODULE}.merge_spiny_morphologies"),
+            patch(
+                f"{_TASK_MODULE}.map_afferents_to_spiny_morphology",
+                side_effect=[(_mapped_df(len(pre_ids)), 0.5) for pre_ids in pre_ids_per_neuron],
+            ),
+            patch(f"{_TASK_MODULE}.plot_mapping_stats", return_value=Mock(savefig=Mock())),
+            patch(f"{_TASK_MODULE}.plt"),
+            patch(f"{_TASK_MODULE}.write_nodes"),
+            patch(f"{_TASK_MODULE}.write_edges"),
+            patch(
+                f"{_TASK_MODULE}.ensure_mechanisms_dir", wraps=ensure_mechanisms_dir
+            ) as mock_ensure_mechanisms_dir,
+            patch(f"{_TASK_MODULE}.register_output", return_value="circuit-id"),
+            patch.object(EMSynapseMappingTask, "_update_execution_activity"),
+        ):
+            task.execute(db_client=mock_db_client)
+
+        config_path = tmp_path / "out" / "SONATA" / "circuit_config.json"
+        mock_ensure_mechanisms_dir.assert_called_once_with(config_path, expected_edge_population)
+        config = json.loads(config_path.read_text())
+        assert config["components"]["mechanisms_dir"] == "$BASE_DIR/mod"
+        assert {path.name for path in config_path.parent.joinpath("mod").glob("*.mod")} == {
+            "ProbAMPANMDA_EMS.mod",
+            "ProbGABAAB_EMS.mod",
+        }
