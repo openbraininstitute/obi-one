@@ -63,8 +63,6 @@ class CircuitStatsLevelOfDetail(IntEnum):
     full = 3
 
 
-MAX_UNIQUE_VALUES = {
-    CircuitStatsLevelOfDetail.basic: 25,
-    CircuitStatsLevelOfDetail.advanced: 50,
-    CircuitStatsLevelOfDetail.full: 100,
-}
+# Enumerated node properties with more unique values than this are left out of
+# `property_unique_values` and `property_value_counts`.
+MAX_UNIQUE_VALUES = 300

@@ -212,6 +212,10 @@ def number_of_nodes_per_unique_value_from_population(
     for name in pop.enumeration_names:
         prop_vals = pop.enumeration_values(name)
         if len(prop_vals) <= max_unique_values:
+            if pop.size == 0:
+                # libsonata rejects selecting all nodes of an empty population
+                vals_dict[name] = dict.fromkeys(prop_vals, 0)
+                continue
             prop_idx = pop.get_enumeration(name, pop.select_all())
 
             prop_counts = (
@@ -324,16 +328,15 @@ def properties_from_nodes_files(
             np_file_path = circ.nodes[nodepop].h5_filepath
             remote_path = Path(np_file_path).relative_to(temp_dir)
             properties_dict[nodepop] = {k: {} for k in lst_req_props}
-            max_uv = MAX_UNIQUE_VALUES[lod]
             with TemporaryAsset(remote_path, db_client, circuit_id, str(asset_id)) as fn:
                 pop_obj = NodeStorage(fn).open_population(nodepop)
                 properties_dict[nodepop]["population_length"] = pop_obj.size
                 properties_dict[nodepop]["property_list"] = list(pop_obj.attribute_names)
                 properties_dict[nodepop]["property_unique_values"] = (
-                    unique_node_property_values_from_population(pop_obj, max_uv)
+                    unique_node_property_values_from_population(pop_obj, MAX_UNIQUE_VALUES)
                 )
                 properties_dict[nodepop]["property_value_counts"] = (
-                    number_of_nodes_per_unique_value_from_population(pop_obj, max_uv)
+                    number_of_nodes_per_unique_value_from_population(pop_obj, MAX_UNIQUE_VALUES)
                 )
                 if nodepop in get_names_of_typed_node_populations(config, TYPES_OF_BIOPHYS_NODES):
                     properties_dict[nodepop]["dynamics_param_names"] = (
