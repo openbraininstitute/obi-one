@@ -52,6 +52,7 @@ The terms were fitted with non-negative least squares on relative errors over 76
 
 | Field | Value | Represents | How it was obtained |
 |---|---|---|---|
+| `neurodamus_version` | 4.3.0 | The neurodamus version the terms were fitted at. | The latest version of the fit; 4.2.11 uses the same memory (see the measurements). `projects/benchmarks/circuit_simulation_memory` refits the terms for another version. |
 | `per_rank_gb` | 34.9 MB | An MPI rank: NEURON, neurodamus, Python and MPI, before any cell. | Fit; 1 to 16 ranks on the same 48 rCA1 cells. |
 | `per_replay_spike_per_rank_gb` | 41.4 B | A spike of the replay files, on every rank: each reads all the files whole while it sets the replay up, about 2.6 copies of the 16 bytes of a spike. | Not fitted: the exact peak (`VmHWM`) of a rank, 16 ranks, 13.4M spikes against 267k. With fewer ranks a rank's share of the model hides this transient. |
 | `per_rank_with_lfp_gb` | 6.5 MB | What a rank adds with an LFP report, whatever the electrodes. | Fit; LFP with 16 to 1,024 electrodes on 48 and 128 rCA1 and 400 SSCX cells, neurodamus 4.3.0. |
