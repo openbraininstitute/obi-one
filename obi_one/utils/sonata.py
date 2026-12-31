@@ -1,11 +1,12 @@
 import itertools
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 import h5py
 import libsonata
 import numpy as np
+from numpy.typing import ArrayLike
 
 # HDF5 chunk length of the spike datasets: 128 kB of float64 / uint64 values.
 SPIKE_FILE_CHUNK_SIZE = 2**14
@@ -22,7 +23,7 @@ def write_simulation_config(config: dict, output_path: Path) -> None:
 
 
 def write_spike_chunks(
-    gids_by_population: dict[str, list[int]],
+    gids_by_population: Mapping[str, Sequence[int] | np.ndarray],
     chunks: Iterable[tuple[np.ndarray, np.ndarray]],
     spike_file: Path,
 ) -> None:
@@ -102,3 +103,22 @@ def _append(dataset: h5py.Dataset, values: np.ndarray) -> None:
     size = dataset.shape[0]
     dataset.resize((size + values.size,))
     dataset[size:] = values
+
+
+def write_spike_arrays(
+    spike_arrays_by_population: Mapping[str, tuple[ArrayLike, ArrayLike]],
+    spike_file: Path,
+) -> None:
+    """Writes `(node_ids, timestamps)` of each population to a SONATA spike file, sorted by time."""
+    Path(spike_file).parent.mkdir(parents=True, exist_ok=True)
+
+    with h5py.File(spike_file, "w") as f:
+        for population, (node_ids, times) in spike_arrays_by_population.items():
+            sort_idx = np.argsort(times, kind="stable")
+            sorted_times = np.asarray(times, dtype=np.float64)[sort_idx]
+            sorted_gids = np.asarray(node_ids, dtype=np.uint64)[sort_idx]
+
+            pop = f.create_group(f"/spikes/{population}")
+            ts = pop.create_dataset("timestamps", data=sorted_times)
+            pop.create_dataset("node_ids", data=sorted_gids)
+            ts.attrs["units"] = "ms"

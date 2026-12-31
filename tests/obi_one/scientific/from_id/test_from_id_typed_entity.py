@@ -14,6 +14,7 @@ from obi_one.scientific.from_id.extracellular_recording_array_from_id import (
 )
 from obi_one.scientific.from_id.ion_channel_model_from_id import IonChannelModelFromID
 from obi_one.scientific.from_id.memodel_from_id import MEModelFromID
+from obi_one.scientific.from_id.spike_report_file_from_id import SpikeReportFileFromID
 
 FROM_ID_CLASSES = (
     MEModelFromID,
@@ -21,6 +22,7 @@ FROM_ID_CLASSES = (
     ETypeClassFromID,
     IonChannelModelFromID,
     SimulatableExtracellularRecordingArrayFromID,
+    SpikeReportFileFromID,
 )
 
 

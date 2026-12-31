@@ -100,6 +100,8 @@ SPIKE_STIMULI = [
     "InterSpikeIntervalDistributionSpikeStimulus",
     "SpikeTimeDistributionSpikeStimulus",
 ]
+# Replays an uploaded file, so it needs the database: covered in test_spike_file_stimulus.py.
+SPIKE_FILE_STIMULI = ["SpikeFileStimulus"]
 
 # The two distribution-driven spike stimuli need a distribution block to point at.
 NEEDS_DISTRIBUTION = {
@@ -110,7 +112,7 @@ NEEDS_DISTRIBUTION = {
 
 class TestUnionCoverage:
     def test_every_circuit_stimulus_is_exercised(self):
-        covered = set(CONTINUOUS_STIMULI) | set(SPIKE_STIMULI)
+        covered = set(CONTINUOUS_STIMULI) | set(SPIKE_STIMULI) | set(SPIKE_FILE_STIMULI)
 
         assert union_member_names(CircuitStimulusUnion) - covered == set()
 
@@ -133,6 +135,7 @@ class TestUnionCoverage:
             "MultiPulseCurrentClampSomaticStimulus",
             "SimulationDtSinusoidalCurrentClampSomaticStimulus",
             *SPIKE_STIMULI,
+            *SPIKE_FILE_STIMULI,
         }
 
     def test_nest_accepts_the_current_injections_and_the_spike_replays(self):
@@ -147,6 +150,7 @@ class TestUnionCoverage:
             "MultiPulseCurrentClampSomaticStimulus",
             "SimulationDtSinusoidalCurrentClampSomaticStimulus",
             *SPIKE_STIMULI,
+            *SPIKE_FILE_STIMULI,
         }
 
     def test_ion_channel_only_adds_the_voltage_clamps(self):

@@ -41,7 +41,7 @@ from obi_one.scientific.unions_and_references.timestamps import (
 # Could be in Stimulus class rather than repeated in SomaticStimulus and SpikeStimulus
 # But for now this keeps it below the other Block references in get_populationthe GUI
 # Eventually we can make the GUI always show the Block references at the top
-_TIMESTAMPS_OFFSET_FIELD = Field(
+TIMESTAMPS_OFFSET_FIELD = Field(
     default=0.0,
     title="Timestamp offset",
     description="The offset of the stimulus relative to each timestamp in milliseconds (ms).",
@@ -73,7 +73,7 @@ class StimulusWithTimestamps(BaseStimulus):
         },
     )
 
-    timestamp_offset: float | list[float] = _TIMESTAMPS_OFFSET_FIELD
+    timestamp_offset: float | list[float] = TIMESTAMPS_OFFSET_FIELD
 
     def _offset_timestamps(self) -> list[float]:
         timestamps_block = resolve_timestamps_ref_to_timestamps_block(

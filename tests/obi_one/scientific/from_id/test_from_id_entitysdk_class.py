@@ -17,6 +17,7 @@ from entitysdk.models import (
     MEModel,
     SimulatableExtracellularRecordingArray,
     Species,
+    SpikeReportFile,
     TaskConfig,
     TaskResult,
 )
@@ -40,6 +41,7 @@ from obi_one.scientific.from_id.ion_channel_model_from_id import IonChannelModel
 from obi_one.scientific.from_id.ion_channel_recording_from_id import IonChannelRecordingFromID
 from obi_one.scientific.from_id.memodel_from_id import MEModelFromID
 from obi_one.scientific.from_id.species_from_id import SpeciesFromID
+from obi_one.scientific.from_id.spike_report_file_from_id import SpikeReportFileFromID
 from obi_one.scientific.from_id.task_config_from_id import TaskConfigFromID
 from obi_one.scientific.from_id.task_result_from_id import TaskResultFromID
 
@@ -62,6 +64,7 @@ ENTITYSDK_CLASS_CASES = (
     (TaskConfigFromID, TaskConfig),
     (TaskResultFromID, TaskResult),
     (SimulatableExtracellularRecordingArrayFromID, SimulatableExtracellularRecordingArray),
+    (SpikeReportFileFromID, SpikeReportFile),
 )
 
 
